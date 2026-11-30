@@ -36,5 +36,10 @@ export interface FeatureScreenProps {
 }
 
 export type FeatureScreen = ComponentType<FeatureScreenProps>;
+/**
+ * 機能の設定画面に足す独自の欄。web.tsx で `export function SettingsPanel(props: FeatureScreenProps)` を書き出すと、
+ * 宣言した設定項目(feature.ts の settings)の下に表示される。宣言だけでは表せない設定(一覧の編集など)に使う。
+ */
+export type FeatureSettingsPanel = ComponentType<FeatureScreenProps>;
 /** 共通のグラフ部品(棒グラフ・折れ線グラフ) */
 export { BarChart, LineChart, type BarChartProps, type LineChartProps, type LinePoint } from "./charts";

@@ -2,7 +2,7 @@
 import type { FeatureScreenLoader } from "../core/web/FeatureShell";
 import { registeredFeatures } from "./registry";
 
-const loaders = import.meta.glob<{ default: Awaited<ReturnType<FeatureScreenLoader>>["default"] }>("./*/web.tsx");
+const loaders = import.meta.glob<Awaited<ReturnType<FeatureScreenLoader>>>("./*/web.tsx");
 
 export const featureScreenLoaders: Record<string, FeatureScreenLoader> = Object.fromEntries(
   registeredFeatures.flatMap(({ meta, folder }) => {

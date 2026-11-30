@@ -1092,6 +1092,35 @@ button.button--small {
   border-top: none;
 }
 
+/* 小見出しと「初期値に戻す」を並べる */
+.settings-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 18px 0 2px;
+  padding-top: 10px;
+  border-top: 2px solid var(--border);
+}
+
+.settings-group-head:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.settings-group-head .settings-group {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+/* 機能が設定画面に足す、独自の欄 */
+.settings-extra {
+  margin-top: var(--space-4);
+}
+
 /* グラフ(charts.tsx) */
 .ui-chart {
   margin: var(--space-2) 0 var(--space-3);

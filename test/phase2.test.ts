@@ -45,6 +45,14 @@ describe("設定の値の検査", () => {
     expect(validateSettingValue(secret, null)).toEqual({ ok: true, value: null });
   });
 
+  it("時刻は HH:MM だけ受け付ける", () => {
+    const def: SettingDef = { key: "t", label: "時刻", scope: "user", type: "time", default: "20:00" };
+    expect(validateSettingValue(def, "07:30")).toEqual({ ok: true, value: "07:30" });
+    expect(validateSettingValue(def, "7:30").ok).toBe(false);
+    expect(validateSettingValue(def, "24:00").ok).toBe(false);
+    expect(validateSettingValue(def, null).ok).toBe(false);
+  });
+
   it("日付は YYYY-MM-DD か null", () => {
     expect(validateSettingValue(date, "2026-11-25").ok).toBe(true);
     expect(validateSettingValue(date, null).ok).toBe(true);

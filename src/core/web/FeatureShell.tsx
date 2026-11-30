@@ -7,7 +7,15 @@ import { Header } from "./Header";
 import { Link } from "./router";
 import { SettingsSections } from "./settings/SettingsSections";
 
-export type FeatureScreenLoader = () => Promise<{ default: ComponentType<FeatureScreenProps> }>;
+export type FeatureScreenLoader = () => Promise<{
+  default: ComponentType<FeatureScreenProps>;
+  /** 機能の設定画面に、宣言した設定項目の下へ足す独自の欄(web.tsx が SettingsPanel を書き出したときだけ) */
+  SettingsPanel?: ComponentType<FeatureScreenProps>;
+}>;
+
+function Empty(_props: FeatureScreenProps) {
+  return null;
+}
 
 function NoScreen({ feature }: FeatureScreenProps) {
   return <p className="message">「{feature.name}」の画面はまだありません。</p>;
@@ -23,6 +31,10 @@ export function FeatureShell({
   path: string;
 }) {
   const Screen = useMemo(() => (loader ? lazy(loader) : NoScreen), [loader]);
+  const Extra = useMemo<ComponentType<FeatureScreenProps>>(
+    () => (loader ? lazy(async () => ({ default: (await loader()).SettingsPanel ?? Empty })) : Empty),
+    [loader],
+  );
   const subPath = path.slice(`/${feature.id}`.length) || "/";
   const featureApi = useMemo(
     () => (p: string, init?: RequestInit) => apiFetch(`/api/f/${feature.id}${p.startsWith("/") ? p : `/${p}`}`, init),
@@ -43,6 +55,11 @@ export function FeatureShell({
             <Link href="/settings/">アプリ全体の設定 ›</Link>
           </div>
           <SettingsSections only={feature.id} />
+          <Suspense fallback={null}>
+            <div className="settings-extra">
+              <Extra feature={feature} apiFetch={featureApi} subPath={subPath} />
+            </div>
+          </Suspense>
         </main>
       </div>
     );

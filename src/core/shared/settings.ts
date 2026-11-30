@@ -24,12 +24,19 @@ interface SettingBase {
   scope: SettingScope;
   /** 設定画面で、まとめて見出しを付ける単位(例: 「睡眠」)。同じ group の項目は並べて書く */
   group?: string;
+  /**
+   * true の項目がある group には、設定画面の小見出しの横に「初期値に戻す」が付く。
+   * 押すと、その group の resettable な項目を、すべて既定値に戻す。
+   */
+  resettable?: boolean;
 }
 
 export type SettingDef =
   | (SettingBase & { type: "boolean"; default: boolean })
   | (SettingBase & { type: "minutes"; default: number; min?: number; max?: number })
   | (SettingBase & { type: "timeRanges"; default: TimeRange[] })
+  /** 1日の中の時刻("HH:MM"、日本時間)。毎日決まった時刻に通知する、など */
+  | (SettingBase & { type: "time"; default: string })
   | (SettingBase & { type: "date"; default: string | null })
   | (SettingBase & { type: "text"; default: string })
   /** 数値(単位付き)。default が null なら「未設定」から始まり、クリアもできる */
@@ -87,6 +94,9 @@ export function validateSettingValue(def: SettingDef, input: unknown): Validatio
       }
       return { ok: true, value: ranges };
     }
+    case "time":
+      if (typeof input !== "string" || !TIME_PATTERN.test(input)) return fail("時刻は HH:MM の形で指定してください");
+      return { ok: true, value: input };
     case "date": {
       if (input === null) return { ok: true, value: null };
       if (typeof input !== "string" || !DATE_PATTERN.test(input) || Number.isNaN(Date.parse(`${input}T00:00:00Z`))) {
