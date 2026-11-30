@@ -67,6 +67,30 @@ export async function readSetting(
   return row ? (JSON.parse(row.value) as SettingValue) : defaultValue(def);
 }
 
+/** 同じ名前空間の複数の設定を、1回の問い合わせで読む(保存されていなければ既定値)。 */
+export async function readSettings(
+  db: D1Database,
+  namespace: string,
+  defs: readonly SettingDef[],
+  userId: number | null,
+): Promise<Record<string, SettingValue>> {
+  const result: Record<string, SettingValue> = {};
+  if (defs.length === 0) return result;
+  const owners = [...new Set(defs.map((d) => ownerId(d, userId)))];
+  const rows = await db
+    .prepare(
+      `SELECT key, user_id, value FROM core_settings WHERE namespace = ? AND key IN (${defs.map(() => "?").join(",")}) ` +
+        `AND user_id IN (${owners.map(() => "?").join(",")})`,
+    )
+    .bind(namespace, ...defs.map((d) => d.key), ...owners)
+    .all<{ key: string; user_id: number; value: string }>();
+  for (const def of defs) {
+    const row = rows.results.find((r) => r.key === def.key && r.user_id === ownerId(def, userId));
+    result[def.key] = row ? (JSON.parse(row.value) as SettingValue) : defaultValue(def);
+  }
+  return result;
+}
+
 /** 1つの設定の値と、保存した時刻を読む(保存されていなければ既定値と null)。 */
 export async function readSettingWithMeta(
   db: D1Database,
@@ -166,6 +190,11 @@ export interface FeatureSettings {
   get(key: string, userId?: number): Promise<SettingValue>;
   /** 値と、保存した時刻(未保存なら null)を読む。秘密の値を保存した日を知りたいときなどに使う。 */
   getWithMeta(key: string, userId?: number): Promise<{ value: SettingValue; updatedAt: string | null }>;
+  /**
+   * 複数の設定を、1回の問い合わせでまとめて読む(D1 の問い合わせの回数の節約。定期実行で何人分も読むときなど)。
+   * ユーザーごとの設定は userId の値を、夫婦共通の設定は共通の値を返す。userId が無いときは、ユーザーごとの設定を含められない。
+   */
+  getMany(keys: readonly string[], userId?: number): Promise<Record<string, SettingValue>>;
 }
 
 export function featureSettings(db: D1Database, registry: readonly SettingsNamespace[], namespace: string): FeatureSettings {
@@ -177,5 +206,6 @@ export function featureSettings(db: D1Database, registry: readonly SettingsNames
   return {
     get: (key, userId) => readSetting(db, namespace, defOf(key), userId ?? null),
     getWithMeta: (key, userId) => readSettingWithMeta(db, namespace, defOf(key), userId ?? null),
+    getMany: (keys, userId) => readSettings(db, namespace, keys.map(defOf), userId ?? null),
   };
 }

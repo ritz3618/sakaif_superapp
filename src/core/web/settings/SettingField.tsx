@@ -3,6 +3,7 @@
  *   boolean    → スイッチ(押すとすぐ保存)
  *   minutes    → 「時間」「分」を選ぶ(選ぶとすぐ保存)
  *   timeRanges → 開始・終了の時刻の行を、追加・削除して「保存」
+ *   time       → 時刻を選んで「保存」
  *   date       → 日付を選んで「保存」/「クリア」
  *   text       → 文字を入れて「保存」
  *   number     → 数値を入れて「保存」(未設定にできる項目は「クリア」も)
@@ -20,7 +21,7 @@ import {
 import { apiJson } from "../api";
 import { errorMessage, formatJst } from "./common";
 
-async function save(item: SettingItem, value: SettingValue): Promise<void> {
+export async function saveSetting(item: SettingItem, value: SettingValue): Promise<void> {
   const checked = validateSettingValue(item.def, value);
   if (!checked.ok) throw new Error(checked.error);
   await apiJson("/api/core/settings", {
@@ -37,7 +38,7 @@ export function SettingField({ item, onSaved }: { item: SettingItem; onSaved: ()
     setBusy(true);
     setMessage(null);
     try {
-      await save(item, value);
+      await saveSetting(item, value);
       setMessage(done);
       onSaved();
     } catch (error) {
@@ -72,6 +73,7 @@ export function SettingField({ item, onSaved }: { item: SettingItem; onSaved: ()
       {def.type === "timeRanges" && (
         <TimeRangesInput key={item.updatedAt ?? "default"} value={item.value as TimeRange[]} disabled={busy} onSave={(v) => run(v)} />
       )}
+      {def.type === "time" && <TimeInput key={item.updatedAt ?? "default"} value={item.value as string} disabled={busy} onSave={(v) => run(v)} />}
       {def.type === "date" && <DateInput key={item.updatedAt ?? "default"} value={item.value as string | null} disabled={busy} onSave={(v) => run(v)} />}
       {def.type === "number" && (
         <NumberInput
@@ -176,6 +178,18 @@ function TimeRangesInput({
           保存
         </button>
       </div>
+    </div>
+  );
+}
+
+function TimeInput({ value, disabled, onSave }: { value: string; disabled: boolean; onSave: (v: string) => void }) {
+  const [time, setTime] = useState(value);
+  return (
+    <div className="setting__inputs">
+      <input type="time" value={time} disabled={disabled} onChange={(e) => setTime(e.target.value)} />
+      <button type="button" disabled={disabled || !time || time === value} onClick={() => onSave(time)}>
+        保存
+      </button>
     </div>
   );
 }

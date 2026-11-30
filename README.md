@@ -3,6 +3,8 @@
 家族用スーパーアプリ(複数の機能を1つに載せる Web アプリの器)。Cloudflare Workers + D1 で動く PWA。
 最初の機能は「育児ログ」。ぴよログのデータフィードを5分おきに取得して D1 に保存し、経過時間・今日と昨日を過去1週間と比べた表・最近の体温など・今日と昨日の時間の帯の表示と、授乳・おむつ替え・フィード期限の通知を行う。
 過去の記録は、ぴよログの「月ごとのテキスト」を画面から取り込める。保存した記録は CSV で書き出せる。
+2つ目の機能は「天気・気圧」。登録した地点の気圧の予報(Open-Meteo、気象庁のモデル)を1時間ごとに取得して、気圧の変化を判定してグラフに出し、
+症状の記録・記録からの基準の集計・毎日の事前の通知を行う。
 育児ログは、SwitchBot(Hub 2 など)の室温・湿度も5分おきに読み、画面に出す(基準の外なら注意、通知は初期値オフ)。値は共通データ(source "switchbot")に置き、ほかの機能からも使える。
 
 - 要件と決定事項: 引き継ぎメモ(Claude Docs)
@@ -23,8 +25,9 @@ src/
   features/
     registry*.ts       機能のフォルダを自動で集める
     piyolog/           育児ログ。feature.ts(宣言)/ server.ts / web.tsx / migrations/*.sql
+    weather/           天気・気圧(取得部分は server/provider.ts の形で差し替えられる)
     stock/             ストック管理(外部のWebアプリを開くカード。行き先を押した人の設定から組み立てる)
-    dummy/             ダミー1〜7(ホームのカードを9枚にするための仮の機能)
+    dummy/             ダミー1〜6(ホームのカードを9枚にするための仮の機能)
 public/sw.js           Service Worker(通知の受信、タップしたときの画面遷移)
 test/                  単体テストと、境界ルールの検査
 ```
@@ -34,9 +37,11 @@ test/                  単体テストと、境界ルールの検査
 1. `src/features/<フォルダ名>/feature.ts` に、`defineFeature({ id, name, kind, color, order })` を書く。これだけでホームに並ぶ。
 2. 必要なら `server.ts`(`defineFeatureServer`)、`web.tsx`(画面)、`migrations/0001_*.sql` を足す。
    - 設定: `feature.ts` の `settings` に項目を宣言すると、設定画面に自動で出る。
-     種類は `boolean` / `minutes` / `timeRanges` / `date` / `text` / `number`(単位付き) / `select`(選択肢) /
-     `secret`(秘密の値は画面に表示されない)。
-     保存先は `scope: "shared"`(夫婦共通)か `"user"`(ユーザーごと)。サーバー側では `ctx.settings.get(key, userId?)` で読む。
+     種類は `boolean` / `minutes` / `timeRanges` / `time`(毎日の時刻) / `date` / `text` / `number`(単位付き) / `select`(選択肢) /
+     `secret`(秘密の値は画面に表示されない)。`resettable: true` の項目がある group には「初期値に戻す」が付く。
+     保存先は `scope: "shared"`(夫婦共通)か `"user"`(ユーザーごと)。サーバー側では `ctx.settings.get(key, userId?)` で読む
+     (いくつも読むときは `ctx.settings.getMany(keys, userId?)` で1回の問い合わせにまとめる)。
+     宣言だけでは表せない設定(一覧の編集など)は、web.tsx で `SettingsPanel` を書き出すと、機能の設定画面の下に出る。
      機能の設定は、その機能の設定画面(`/<機能ID>/settings/`。機能の画面の右上の「設定」から開く)に出る。
      アプリ全体の設定画面には、共通の設定と、各機能の設定画面へのリンクが並ぶ。`group` を付けると、小見出しで分かれる。
      機能の画面の中の `/settings/` は共通部分が使うので、機能は自分の画面に使わない。

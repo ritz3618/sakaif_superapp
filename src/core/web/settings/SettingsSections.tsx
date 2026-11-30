@@ -4,12 +4,45 @@
  * - 機能の設定画面(only = 機能ID): その機能の設定だけを表示する。項目に group があれば、小見出しで分ける。
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { NAMESPACE_CORE, type SettingSection } from "../../shared/settings";
+import { NAMESPACE_CORE, defaultValue, type SettingItem, type SettingSection } from "../../shared/settings";
 import { featureSettingsPath } from "../../shared/feature";
 import { apiJson } from "../api";
 import { Link } from "../router";
 import { errorMessage } from "./common";
-import { SettingField } from "./SettingField";
+import { SettingField, saveSetting } from "./SettingField";
+
+/** group の小見出し。resettable な項目があれば「初期値に戻す」を付ける */
+function GroupHeading({ group, items, onSaved }: { group: string; items: SettingItem[]; onSaved: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const targets = items.filter((i) => i.def.group === group && i.def.resettable && i.def.type !== "secret");
+  const changed = targets.filter((i) => JSON.stringify(i.value) !== JSON.stringify(defaultValue(i.def)));
+  const reset = async () => {
+    if (!window.confirm(`「${group}」を初期値に戻しますか?`)) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      for (const item of changed) await saveSetting(item, defaultValue(item.def));
+      setMessage("初期値に戻しました");
+      onSaved();
+    } catch (error) {
+      setMessage(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="settings-group-head">
+      <h3 className="settings-group">{group}</h3>
+      {targets.length > 0 && (
+        <button type="button" className="button--secondary button--small" disabled={busy || changed.length === 0} onClick={reset}>
+          初期値に戻す
+        </button>
+      )}
+      {message && <span className="setting__message">{message}</span>}
+    </div>
+  );
+}
 
 function useSections() {
   const [sections, setSections] = useState<SettingSection[] | null>(null);
@@ -29,7 +62,7 @@ function SectionItems({ section, onSaved }: { section: SettingSection; onSaved: 
     <>
       {section.items.map((item) => {
         const group = item.def.group;
-        const heading = group && group !== lastGroup ? <h3 className="settings-group">{group}</h3> : null;
+        const heading = group && group !== lastGroup ? <GroupHeading group={group} items={section.items} onSaved={onSaved} /> : null;
         lastGroup = group;
         return (
           <Fragment key={`${item.namespace}.${item.def.key}`}>
