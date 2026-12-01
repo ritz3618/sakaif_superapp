@@ -100,3 +100,53 @@ export function dailyMessage(
   if (lowHours.length > 0) lines.push(`低い気圧(${thresholds.lowPressure}hPa未満)の時間があります`);
   return { title: `気圧の予報(${placeName})`, body: lines.join("\n") };
 }
+
+/** 吹き出しの帯の書き方(「13〜16時に警戒」) */
+function bandPhrase(band: Band): string {
+  return `${hourLabel(band.from)}〜${hourLabel(band.to, true)}時に${LEVEL_LABEL[band.level]}`;
+}
+
+/** 段階に合わせた、ひとこと(医療上の助言はしない) */
+const ADVICE: Record<Band["level"], string> = {
+  severe: "大きく下がります。無理をしない予定にしておくと安心です。",
+  moderate: "下がる時間があります。早めに休めるようにしておくと安心です。",
+  slight: "少し下がる時間があります。気になる人は気にかけておきましょう。",
+  rise: "気圧が上がる時間があります。体調の変化に気をつけて。",
+};
+
+/**
+ * 気圧の画面の吹き出し(今日がどんな日か)。細かい予報の帯から作る。
+ * - 今日の残りの時間に帯があれば、時間と段階(強い順に3つまで)と、いちばん強い段階のひとこと。
+ * - 帯が今日の過ぎた時間にしか無ければ「今日の大きな変化は過ぎました」。どちらも無ければ「1日を通じて穏やか」。
+ * - 18時を過ぎたら、明日の予報も添える。低い気圧の時間があれば、それも添える。
+ */
+export function todayComment(points: readonly HourPoint[], thresholds: Thresholds, now: number): string {
+  if (points.length === 0) return "地点を登録すると、今日の気圧の見通しをお知らせします。";
+  const bands = fineBands(points, thresholds);
+  const today = jstDayStart(now);
+  const tomorrow = today + DAY_MS;
+  const todays = bandsWithin(bands, today, tomorrow);
+  const ahead = todays.filter((b) => b.to > now);
+  const pick = (list: readonly Band[]) =>
+    [...list]
+      .sort((a, b) => LEVEL_RANK[b.level] - LEVEL_RANK[a.level] || a.from - b.from)
+      .slice(0, 3)
+      .sort((a, b) => a.from - b.from);
+  const strongest = (list: readonly Band[]) =>
+    list.reduce<Band | null>((best, b) => (!best || LEVEL_RANK[b.level] > LEVEL_RANK[best.level] ? b : best), null);
+  const parts: string[] = [];
+  if (ahead.length > 0) {
+    parts.push(`今日は${pick(ahead).map(bandPhrase).join("、")}。${ADVICE[strongest(ahead)!.level]}`);
+  } else if (todays.length > 0) {
+    parts.push("今日の大きな変化は過ぎました。この先は落ち着いています。");
+  } else {
+    parts.push("今日は1日を通じて気圧の変化が小さく、穏やかに過ごせそうです。");
+  }
+  const lowToday = points.some((p) => p.at >= Math.max(today, now - HOUR_MS) && p.at < tomorrow && p.pressure !== null && p.pressure < thresholds.lowPressure);
+  if (lowToday) parts.push(`気圧は低め(${thresholds.lowPressure}hPa 未満)の時間があります。`);
+  if (jstHourOf(now) >= 18) {
+    const next = bandsWithin(bands, tomorrow, tomorrow + DAY_MS);
+    parts.push(next.length > 0 ? `明日は${pick(next).map(bandPhrase).join("、")}。` : "明日も大きな変化はなさそうです。");
+  }
+  return parts.join("");
+}

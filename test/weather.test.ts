@@ -12,7 +12,7 @@ import {
   toBands,
 } from "../src/features/weather/shared/judge";
 import { learnCandidates, type ExposureHour } from "../src/features/weather/shared/learning";
-import { bandsWithin, dailyMessage, dayWord, homeLine, jstDayStart } from "../src/features/weather/shared/summary";
+import { bandsWithin, dailyMessage, dayWord, homeLine, jstDayStart, todayComment } from "../src/features/weather/shared/summary";
 import type { HourPoint } from "../src/features/weather/shared/types";
 import { summarizeDay, summarizeDays } from "../src/features/weather/shared/weather-kind";
 import { buildUrl, parseResponse, weatherKindFromWmo } from "../src/features/weather/server/open-meteo";
@@ -254,6 +254,15 @@ describe("ホームのカードと毎日の通知", () => {
     expect(message.body).toBe(
       "今日(9〜24時): 警戒 11〜16時(−3.0hPa)\n明日: 大きな変化なし",
     );
+  });
+  it("吹き出し: この先の帯と、いちばん強い段階のひとこと", () => {
+    expect(todayComment(points, DEFAULT_THRESHOLDS, at(8))).toBe("今日は11〜16時に警戒。大きく下がります。無理をしない予定にしておくと安心です。");
+  });
+  it("吹き出し: 帯が過ぎたあと、帯が無い日、18時以降の明日の予報", () => {
+    expect(todayComment(points, DEFAULT_THRESHOLDS, at(17))).toBe("今日の大きな変化は過ぎました。この先は落ち着いています。");
+    const calm = series(Array(60).fill(1012));
+    expect(todayComment(calm, DEFAULT_THRESHOLDS, at(9))).toBe("今日は1日を通じて気圧の変化が小さく、穏やかに過ごせそうです。");
+    expect(todayComment(calm, DEFAULT_THRESHOLDS, at(19))).toBe("今日は1日を通じて気圧の変化が小さく、穏やかに過ごせそうです。明日も大きな変化はなさそうです。");
   });
   it("帯を区間の中に切り詰める", () => {
     const band = { level: "severe" as const, from: at(22), to: at(26), change: -3, rough: false };

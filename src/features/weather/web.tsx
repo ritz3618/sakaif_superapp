@@ -73,12 +73,14 @@ function ViewTabs({ view, featureId }: { view: View; featureId: string }) {
     { view: "records", label: "記録", href: `/${featureId}/records/` },
   ];
   return (
-    <div className="weather-viewtabs">
+    <div className="weather-viewbar">
+      <div className="weather-viewtabs">
       {tabs.map((t) => (
         <Link key={t.view} href={t.href} className={t.view === view ? "weather-viewtab weather-viewtab--on" : "weather-viewtab"} aria-current={t.view === view ? "page" : undefined}>
           {t.label}
         </Link>
       ))}
+      </div>
     </div>
   );
 }
@@ -148,7 +150,7 @@ export default function WeatherScreen({ apiFetch, feature, subPath }: FeatureScr
       <PlaceTabs state={state} featureId={feature.id} onSelect={(id) => void select(id)} />
       <ViewTabs view={view} featureId={feature.id} />
       {error && <p className="weather-error">最新の状態を読み込めませんでした: {error}</p>}
-      {view === "pressure" && <PressureView state={state} apiFetch={apiFetch} now={now} onActive={onActive} />}
+      {view === "pressure" && <PressureView state={state} apiFetch={apiFetch} now={now} onActive={onActive} featureId={feature.id} />}
       {view === "forecast" && <ForecastView state={state} now={now} />}
       {view === "records" && <RecordsView state={state} apiFetch={apiFetch} now={now} />}
       {notice && (

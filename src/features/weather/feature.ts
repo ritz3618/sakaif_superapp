@@ -1,19 +1,22 @@
 import { defineFeature } from "../../core/shared/feature";
 
 /**
- * 天気・気圧(気圧の変化と天気を見て、症状を記録する機能)の宣言。要件は引き継ぎメモの10節。
+ * さぶーる(天気・気圧。気圧の変化と天気を見て、症状を記録する機能)の宣言。要件は引き継ぎメモの10節。
  * 判定の基準は夫婦共通(10-5e)。記録からの基準の反映・事前の通知・地点の自動切り替えは本人ごと。
  */
 const hPa = { unit: "hPa", step: 0.1 } as const;
 
 export default defineFeature({
   id: "weather",
-  name: "天気・気圧",
-  shortName: "気圧",
+  // 表示名は「さぶーる」(2026-12-01 ユーザー決定)。機能ID・URL・テーブル名の接頭辞は weather のまま
+  name: "さぶーる",
+  shortName: "さぶーる",
   kind: "internal",
   color: "#3F7FB5",
   order: 20,
   notifications: [{ type: "daily_forecast", label: "事前の警戒(毎日)" }],
+  // 気圧の画面の吹き出しの横に置くキャラクター。設定の「アイコン」で登録する(リポジトリには置かない)
+  images: [{ id: "character", label: "気圧の画面のキャラクター" }],
   settings: [
     {
       key: "dropSlight",

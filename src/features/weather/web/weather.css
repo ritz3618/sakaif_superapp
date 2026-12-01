@@ -98,12 +98,21 @@
   color: var(--accent);
 }
 
-/* ---- 気圧・天気・記録の切り替え ---- */
+/* ---- 気圧・天気・記録の切り替え(スクロールしても、共通ヘッダーの下に残す) ---- */
+.weather-viewbar {
+  position: sticky;
+  top: var(--header-h);
+  z-index: 9;
+  margin: 0 -16px;
+  padding: 6px 16px 4px;
+  background: var(--bg);
+}
+
 .weather-viewtabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 4px;
-  margin: 8px 0 4px;
+  margin: 0;
   padding: 3px;
   border-radius: var(--radius-md);
   background: var(--border);
@@ -371,6 +380,22 @@
   stroke-linecap: round;
 }
 
+.weather-chart__line--coarse {
+  stroke-dasharray: 2 6;
+  stroke-width: 3;
+}
+
+.weather-chart__seam {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.weather-chart__seam-label {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
 .weather-chart__low {
   fill: var(--weather-line);
   opacity: 0.55;
@@ -540,14 +565,76 @@
   margin: 10px 0 6px;
 }
 
+/* ボタンの場所は、4つのときの大きさ(2段 × 46px + 間)で固定する。数が増えたら、列と段を増やして小さくする */
 .weather-symptoms__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 8px;
+  height: 100px;
+}
+
+.weather-symptoms__grid--r3 {
+  gap: 4px 6px;
+}
+
+.weather-symptoms__grid--c3 .weather-symptom,
+.weather-symptoms__grid--c4 .weather-symptom {
+  font-size: var(--font-sm);
+}
+
+.weather-symptoms__grid--r3 .weather-symptom {
+  font-size: var(--font-xs);
+  border-width: 1.5px;
+}
+
+/* 3列・4列のとき、続いているボタンは、上に名前と経過時間、下に「治った」を並べる */
+.weather-symptoms__grid--c3 .weather-symptom--active,
+.weather-symptoms__grid--c4 .weather-symptom--active {
+  flex-direction: column;
+}
+
+.weather-symptoms__grid--c3 .weather-symptom__main,
+.weather-symptoms__grid--c4 .weather-symptom__main {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+}
+
+.weather-symptoms__grid--c3 .weather-symptom__cure,
+.weather-symptoms__grid--c4 .weather-symptom__cure {
+  min-width: 0;
+  min-height: 18px;
+  border-left: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.5);
+  font-size: 11px;
+}
+
+/* 3段(9個以上)のときは、経過時間を省いて名前と「治った」だけにする */
+.weather-symptoms__grid--r3 .weather-symptom--active {
+  flex-direction: row;
+}
+
+.weather-symptoms__grid--r3 .weather-symptom__elapsed {
+  display: none;
+}
+
+.weather-symptoms__grid--r3 .weather-symptom__main {
+  padding: 0 4px;
+}
+
+.weather-symptoms__grid--r3 .weather-symptom__cure {
+  min-width: 30px;
+  padding: 0 2px;
+  font-size: 10px;
+  border-top: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.5);
 }
 
 .weather-symptom {
-  min-height: 46px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 4px;
+  overflow: hidden;
   border: 2px solid var(--feature-color);
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -567,12 +654,12 @@
 .weather-symptom__main {
   flex: 1;
   min-width: 0;
-  min-height: 42px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-items: flex-start;
-  padding: 4px 8px;
+  padding: 2px 6px;
   border: none;
   border-radius: 0;
   background: none;
@@ -581,24 +668,28 @@
 }
 
 .weather-symptom__name {
-  font-size: var(--font-sm);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: inherit;
   font-weight: 700;
 }
 
+/* ボタンの高さは決まっているので、経過時間は1行に収める */
 .weather-symptom__elapsed {
-  font-size: 11px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
   font-weight: 400;
   line-height: 1.25;
 }
 
-/* 「続いている」と経過時間は、途中で切らずに折り返す */
-.weather-symptom__elapsed > span {
-  display: inline-block;
-}
-
 .weather-symptom__cure {
   flex: none;
-  min-width: 48px;
+  min-width: 42px;
   padding: 0 6px;
   border: none;
   border-left: 1px solid rgba(255, 255, 255, 0.5);
@@ -690,6 +781,82 @@
   border-color: var(--feature-color);
   background: var(--feature-color);
   color: #fff;
+}
+
+/* ---- キャラクターと吹き出し ---- */
+.weather-talk {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 8px;
+}
+
+.weather-character {
+  flex: none;
+  width: 64px;
+  height: 64px;
+}
+
+.weather-character img,
+.weather-character__default {
+  display: block;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+}
+
+.weather-character__cloud {
+  fill: var(--weather-cloud);
+}
+
+.weather-character__eye {
+  fill: var(--text);
+}
+
+.weather-character__mouth {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.weather-character__cheek {
+  fill: #ff8fab;
+  opacity: 0.6;
+}
+
+.weather-talk__bubble {
+  position: relative;
+  flex: 1;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  font-size: var(--font-sm);
+  line-height: 1.5;
+}
+
+/* 吹き出しの、キャラクター側の三角 */
+.weather-talk__bubble::before,
+.weather-talk__bubble::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  border-style: solid;
+  transform: translateY(-50%);
+}
+
+.weather-talk__bubble::before {
+  left: -9px;
+  border-width: 8px 9px 8px 0;
+  border-color: transparent var(--border) transparent transparent;
+}
+
+.weather-talk__bubble::after {
+  left: -7px;
+  border-width: 7px 8px 7px 0;
+  border-color: transparent var(--surface) transparent transparent;
 }
 
 /* ---- 共通の小さな部品 ---- */
