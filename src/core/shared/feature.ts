@@ -55,6 +55,11 @@ export interface FeatureMeta {
     /** ボタンに出すアイコンの画像(https)。省略すると、名前の文字を出す */
     icon?: string;
   };
+  /**
+   * 機能の画面に置く画像(キャラクターなど)。設定の「アイコン」に並び、夫婦のどちらかが好きな画像を登録できる
+   * (リポジトリには置かない)。画面では featureImageUrl(機能ID, id) で読む。登録が無ければ 404 になるので、画面は既定の表示に切り替える。
+   */
+  images?: { id: string; label: string }[];
 }
 
 const DATA_SOURCE_PATTERN = /^[a-z][a-z0-9._-]{1,40}$/;
@@ -99,6 +104,18 @@ export function headerLinkIconId(featureId: string): string {
   return `${featureId}-link`;
 }
 
+/** 機能の画像(images)の、アイコンとしての ID */
+export function featureImageId(featureId: string, imageId: string): string {
+  return `${featureId}-img-${imageId}`;
+}
+
+/** 機能の画像(images)の URL(180×180 の PNG。登録が無ければ 404) */
+export function featureImageUrl(featureId: string, imageId: string): string {
+  return `/pwa/${featureImageId(featureId, imageId)}/icon-180.png?custom=1`;
+}
+
+const IMAGE_ID_PATTERN = /^[a-z][a-z0-9]{1,20}$/;
+
 /** 宣言の誤りを、メッセージの配列で返す(空なら問題なし)。 */
 export function validateFeatures(features: readonly FeatureMeta[]): string[] {
   const errors: string[] = [];
@@ -131,6 +148,12 @@ export function validateFeatures(features: readonly FeatureMeta[]): string[] {
     }
     if (f.headerLink && (!/^https:\/\//.test(f.headerLink.url) || (f.headerLink.icon && !/^https:\/\//.test(f.headerLink.icon)))) {
       errors.push(`${f.id}: headerLink の url と icon は https で始めてください`);
+    }
+    const imageIds = new Set<string>();
+    for (const image of f.images ?? []) {
+      if (!IMAGE_ID_PATTERN.test(image.id)) errors.push(`機能 "${f.id}" の画像の ID "${image.id}" は英小文字で始まる英小文字・数字にしてください`);
+      if (imageIds.has(image.id)) errors.push(`機能 "${f.id}" の画像の ID "${image.id}" が重複しています`);
+      imageIds.add(image.id);
     }
     if (f.kind === "external" && !f.url) {
       errors.push(`外部リンクの機能 "${f.id}" に url がありません`);

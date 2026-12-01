@@ -4,6 +4,8 @@
  * - 折れ線は1本だけ(グラフは1つに1つの値)。背景を判定の段階で塗り分け、斜線の帯の中に矢印と段階の名前を出す。
  * - 過ぎた時間は灰色にし、今の時刻に赤い縦線を引く。押すと、その時刻の値が上に出る。
  * - 横にスクロールする。縦軸の目盛り(5hPa ごと)は左に重ねて固定する。
+ * - 細かい予報(約3日先まで)と、その先の粗い予報(7日目まで)を1本につなげる。粗い予報の部分は線を点線にし、
+ *   気温と天気は6時間ごと、帯は6時間ごとの目安にする(12-01 ユーザーの依頼で、別の画面から1本のグラフにした)。
  */
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
 import { HOUR_MS, LEVEL_LABEL, pressureAt } from "../shared/judge";
@@ -29,8 +31,6 @@ export interface PressureChartProps {
   to: number;
   /** 1時間の幅(px) */
   hourWidth: number;
-  /** 気温とアイコンを出す間隔(時間) */
-  every: number;
   now: number;
   selected: number;
   onSelect(at: number): void;
@@ -39,6 +39,8 @@ export interface PressureChartProps {
   scrollTarget: number;
   /** 同じ時刻でも、値が変わればもう一度スクロールを合わせる */
   scrollKey?: number;
+  /** スクロールしたとき、見えている範囲の左から3割の位置の時刻を知らせる(日付のタブの表示に使う) */
+  onViewAt?(at: number): void;
   plotHeight?: number;
 }
 
@@ -60,13 +62,13 @@ export function PressureChart({
   from,
   to,
   hourWidth,
-  every,
   now,
   selected,
   onSelect,
   lowPressure,
   scrollTarget,
   scrollKey = 0,
+  onViewAt,
   plotHeight = 170,
 }: PressureChartProps) {
   const id = useId().replace(/:/g, "");
@@ -78,7 +80,9 @@ export function PressureChart({
     cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
       const el = scroller.current;
-      if (el) setView({ left: el.scrollLeft, width: el.clientWidth });
+      if (!el) return;
+      setView({ left: el.scrollLeft, width: el.clientWidth });
+      onViewAt?.(from + ((el.scrollLeft + el.clientWidth * 0.3 - PAD_X) / hourWidth) * HOUR_MS);
     });
   };
   const visible = useMemo(() => points.filter((p) => p.at >= from && p.at <= to), [points, from, to]);
@@ -98,20 +102,27 @@ export function PressureChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scrollTarget, scrollKey, from, hourWidth]);
 
-  const path = useMemo(() => {
-    let d = "";
-    let prev: number | null = null;
+  // 細かい予報の線と、粗い予報の線(点線)を分けて描く。境目はつなげる
+  const paths = useMemo(() => {
+    const result = { fine: "", coarse: "" };
+    let prev: HourPoint | null = null;
     for (const p of visible) {
       if (p.pressure === null) {
         prev = null;
         continue;
       }
-      d += `${prev !== null && p.at - prev === HOUR_MS ? "L" : "M"} ${x(p.at).toFixed(1)} ${y(p.pressure).toFixed(1)} `;
-      prev = p.at;
+      const key = p.resolution;
+      const joined = prev !== null && prev.pressure !== null && p.at - prev.at === HOUR_MS;
+      if (joined && prev!.resolution === key) result[key] += `L ${x(p.at).toFixed(1)} ${y(p.pressure).toFixed(1)} `;
+      else if (joined) result[key] += `M ${x(prev!.at).toFixed(1)} ${y(prev!.pressure!).toFixed(1)} L ${x(p.at).toFixed(1)} ${y(p.pressure).toFixed(1)} `;
+      else result[key] += `M ${x(p.at).toFixed(1)} ${y(p.pressure).toFixed(1)} `;
+      prev = p;
     }
-    return d;
+    return result;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, lo, hi, from, hourWidth]);
+  const coarseStart = visible.find((p) => p.resolution === "coarse")?.at ?? null;
+  const resolutionAt = useMemo(() => new Map(visible.map((p) => [p.at, p.resolution])), [visible]);
 
   const ticks: number[] = [];
   for (let at = from; at <= to; at += HOUR_MS) ticks.push(at);
@@ -194,7 +205,8 @@ export function PressureChart({
           {ticks.map((at) => {
             const h = jstHourOf(at);
             const major = h % 3 === 0;
-            const showLabel = every >= 6 ? h % 6 === 0 : major;
+            const coarse = resolutionAt.get(at) === "coarse";
+            const showLabel = coarse ? h % 6 === 0 : major;
             return (
               <g key={at}>
                 <line x1={x(at)} x2={x(at)} y1={DAY_H + TICK_H - (major ? 9 : 5)} y2={DAY_H + TICK_H} className="weather-chart__tick" />
@@ -203,13 +215,13 @@ export function PressureChart({
                     {h % 12 === 0 ? `${h}時` : h}
                   </text>
                 )}
-                {major && every < 6 && <line x1={x(at)} x2={x(at)} y1={HEAD} y2={HEAD + plotHeight} className="weather-chart__vline" />}
+                {(coarse ? h % 6 === 0 : major) && <line x1={x(at)} x2={x(at)} y1={HEAD} y2={HEAD + plotHeight} className="weather-chart__vline" />}
               </g>
             );
           })}
-          {/* 気温と天気(every 時間ごと) */}
+          {/* 気温と天気(細かい予報は3時間ごと、粗い予報は6時間ごと) */}
           {visible
-            .filter((p) => jstHourOf(p.at) % every === 0)
+            .filter((p) => jstHourOf(p.at) % (p.resolution === "coarse" ? 6 : 3) === 0)
             .map((p) => (
               <g key={p.at}>
                 {p.temperature !== null && (
@@ -221,7 +233,17 @@ export function PressureChart({
               </g>
             ))}
           {/* 気圧の折れ線 */}
-          <path d={path} className="weather-chart__line" />
+          <path d={paths.fine} className="weather-chart__line" />
+          <path d={paths.coarse} className="weather-chart__line weather-chart__line--coarse" />
+          {/* ここから粗い予報(目安) */}
+          {coarseStart !== null && (
+            <g>
+              <line x1={x(coarseStart)} x2={x(coarseStart)} y1={DAY_H + TICK_H} y2={HEAD + plotHeight} className="weather-chart__seam" />
+              <text x={x(coarseStart) + 4} y={HEAD + plotHeight - 6} className="weather-chart__seam-label">
+                ここから6時間ごとの目安
+              </text>
+            </g>
+          )}
           {/* 低い気圧の印(線の下の帯) */}
           {lowRuns.map((p) => (
             <rect key={p.at} x={x(p.at) - hourWidth / 2} y={HEAD + plotHeight + 3} width={hourWidth} height={LOW_H - 5} className="weather-chart__low" />

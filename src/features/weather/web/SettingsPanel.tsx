@@ -239,6 +239,11 @@ export function SettingsPanel({ apiFetch, feature }: FeatureScreenProps) {
         <p className="note">地点の登録・名前・並び順は、地点の管理で変えられます(夫婦共通)。</p>
         <Link href={`/${feature.id}/places/`}>地点の管理を開く ›</Link>
       </section>
+      <section className="panel">
+        <h3 className="settings-group">キャラクター</h3>
+        <p className="note">気圧の画面の吹き出しの横に出す画像は、アイコンの設定で登録できます(夫婦共通)。登録しないときは、雲の絵が出ます。</p>
+        <Link href="/settings/icons/">アイコンの設定を開く ›</Link>
+      </section>
     </div>
   );
 }

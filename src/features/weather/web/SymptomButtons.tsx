@@ -4,6 +4,8 @@
  * - 押したボタンは「続いている ○時間○分」に変わり、横に「治った」を出す。
  * - 「治った」を押さずに3時間以内に同じボタンを押したときだけ、「まだ続いている」「新しく始まった」の2択を出す。
  * - 詳しくは任意で、強さ・始まった時刻のずれ・薬を選ぶだけ(文字の入力なし)。
+ * - ボタンの場所の大きさは、4つのときの大きさ(2列×2段)のまま変えない。ボタンが増えたら、列と段を増やして
+ *   1つずつを小さくする(12-01 ユーザーの依頼)。
  */
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../../../core/web/feature-api";
@@ -134,6 +136,18 @@ function DetailSheet({ record, apiFetch, onDone }: { record: SymptomRecord; apiF
   );
 }
 
+/** ボタンが小さいときの経過時間(1:05) */
+function shortDuration(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60000));
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+/** ボタンの数から、列と段を決める(場所の大きさは変えない) */
+export function symptomGrid(count: number): { cols: number; rows: number } {
+  const cols = count <= 4 ? 2 : count <= 6 ? 3 : 4;
+  return { cols, rows: Math.max(1, Math.ceil(count / cols)) };
+}
+
 export function SymptomButtons({
   symptoms,
   active,
@@ -154,6 +168,7 @@ export function SymptomButtons({
   const [detail, setDetail] = useState<SymptomRecord | null>(null);
   const [choice, setChoice] = useState<SymptomRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const grid = symptomGrid(symptoms.length);
 
   const run = async (key: number, action: () => Promise<Response>) => {
     setBusy(key);
@@ -184,7 +199,10 @@ export function SymptomButtons({
 
   return (
     <div className="weather-symptoms">
-      <div className="weather-symptoms__grid">
+      <div
+        className={`weather-symptoms__grid weather-symptoms__grid--c${grid.cols} weather-symptoms__grid--r${grid.rows}`}
+        style={{ gridTemplateColumns: `repeat(${grid.cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${grid.rows}, minmax(0, 1fr))` }}
+      >
         {symptoms.map((s) => {
           const running = active.find((r) => r.symptomId === s.id);
           if (!running) {
@@ -199,7 +217,7 @@ export function SymptomButtons({
               <button type="button" className="weather-symptom__main" disabled={busy !== null} onClick={() => press(s)}>
                 <span className="weather-symptom__name">{s.label}</span>
                 <span className="weather-symptom__elapsed">
-                  <span>続いている</span> <span>{duration(now - Date.parse(running.startedAt))}</span>
+                  {grid.cols <= 2 ? `続いている ${duration(now - Date.parse(running.startedAt))}` : shortDuration(now - Date.parse(running.startedAt))}
                 </span>
               </button>
               <button

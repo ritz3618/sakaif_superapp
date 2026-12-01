@@ -8,8 +8,8 @@ import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 
 describe("機能レジストリ", () => {
-  it("ホームには、育児ログ・天気・気圧・ストック管理とダミー1〜6の合計9個が、この順に並ぶ", () => {
-    expect(features.map((f) => f.name)).toEqual(["育児ログ", "天気・気圧", "ストック管理", ...Array.from({ length: 6 }, (_, i) => `ダミー${i + 1}`)]);
+  it("ホームには、育児ログ・さぶーる(天気・気圧)・ストック管理とダミー1〜6の合計9個が、この順に並ぶ", () => {
+    expect(features.map((f) => f.name)).toEqual(["育児ログ", "さぶーる", "ストック管理", ...Array.from({ length: 6 }, (_, i) => `ダミー${i + 1}`)]);
   });
 
   it("宣言に誤りがない", () => {

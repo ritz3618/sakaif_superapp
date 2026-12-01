@@ -15,7 +15,7 @@ import type { FeatureMeta } from "../shared/feature";
 import { featurePath } from "../shared/feature";
 import { bytesToBase64 } from "./encoding";
 import { renderDefaultIcon } from "./png";
-import { headerLinkIconId } from "../shared/feature";
+import { featureImageId, headerLinkIconId } from "../shared/feature";
 
 export interface PwaTarget {
   id: string;
@@ -81,7 +81,18 @@ export function iconTargets(features: readonly FeatureMeta[]): PwaTarget[] {
       path: f.headerLink!.url,
       isApp: false,
     }));
-  return [...pwaTargets(features), ...external, ...links];
+  // 機能の画面に置く画像(images)。設定の「アイコン」から登録できる
+  const images = features.flatMap((f) =>
+    (f.images ?? []).map<PwaTarget>((image) => ({
+      id: featureImageId(f.id, image.id),
+      name: `${f.name}(${image.label})`,
+      shortName: image.label,
+      color: f.color,
+      path: `/${f.id}/`,
+      isApp: false,
+    })),
+  );
+  return [...pwaTargets(features), ...external, ...links, ...images];
 }
 
 /** 登録(アップロード)されたアイコンだけを返す。無ければ null */
