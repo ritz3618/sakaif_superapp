@@ -26,6 +26,7 @@ import {
   syncFeed,
 } from "./server/service";
 import { messages } from "./messages";
+import { buildWidget } from "./server/widget";
 import { DIAPER_TYPES, FEEDING_TYPES, PIYOLOG_SOURCE } from "./shared/records";
 import { TextImportError } from "./shared/text-import";
 
@@ -136,6 +137,9 @@ export default defineFeatureServer({
       });
     });
   },
+
+  // iPhone のウィジェット: 授乳・おむつ・活動限界と、基準の外の室温・湿度(引き継ぎメモ 12 節)
+  widget: buildWidget,
 
   /** ホームのカードの1行(例: 「授乳 2時間10分前(次 11:40)・おむつ 45分前」) */
   async homeSummary(ctx) {

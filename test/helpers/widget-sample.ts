@@ -1,0 +1,62 @@
+/**
+ * ウィジェットの見た目の確認とテストに使う、架空の値(実際の個人のデータではない)。
+ * 各機能の本物の計算(育児ログ・さぶーるの widget の値)から、/api/widget/data と同じ形を組み立てる。
+ */
+import type { WidgetResponse } from "../../src/core/shared/widget";
+import { OPEN_TEMPLATES } from "../../src/core/shared/widget";
+import { piyologWidget } from "../../src/features/piyolog/server/widget";
+import { DEFAULT_THRESHOLDS, HOUR_MS } from "../../src/features/weather/shared/judge";
+import type { HourPoint } from "../../src/features/weather/shared/types";
+import { weatherWidget } from "../../src/features/weather/shared/widget-values";
+
+const MINUTE = 60 * 1000;
+
+export type SampleScene = "calm" | "feeding" | "pressure";
+
+/** 場面ごとの架空の値。now は日本時間 2026-12-01 の 12:00(calm・feeding)か 18:00(pressure) */
+export function sampleResponse(scene: SampleScene): { now: number; data: WidgetResponse } {
+  const now = Date.parse(scene === "pressure" ? "2026-12-01T09:00:00Z" : "2026-12-01T03:00:00Z");
+  const hour0 = Math.floor(now / HOUR_MS) * HOUR_MS;
+  // 気圧: 今から2時間後から下がる(pressure)か、ずっと穏やか(それ以外)。72時間分
+  const dropAt = scene === "pressure" ? 2 : 1000;
+  const points: HourPoint[] = Array.from({ length: 80 }, (_, i) => {
+    const h = i - 6;
+    const base = 1016 + Math.sin(h / 5) * 0.8;
+    const drop = Math.min(Math.max(h - dropAt, 0), 4) * 1.1;
+    return { at: hour0 + h * HOUR_MS, pressure: base - drop, temperature: 10, weather: "clear", precipitation: 0, humidity: 50, isDay: true, resolution: "fine" };
+  });
+  const piyolog = piyologWidget(
+    {
+      feeding: { at: now - (scene === "feeding" ? 170 : 70) * MINUTE, value: 120, unit: "ml" },
+      diaper: { at: now - 45 * MINUTE },
+      sleep: { at: now - 50 * MINUTE, type: "WakeUp" },
+      feedingIntervalMinutes: 180,
+      diaperIntervalMinutes: 180,
+      activityLimitMinutes: 90,
+      room: scene === "feeding" ? [{ metric: "temperature", at: now - 5 * MINUTE, value: 19.2 }] : [],
+      roomThresholds: { temperatureLow: 20, temperatureHigh: 26, humidityLow: 40, humidityHigh: 60 },
+    },
+    now,
+  );
+  const weather = weatherWidget(points, DEFAULT_THRESHOLDS, now)!;
+  const order: Record<string, number> = { feeding: 10, diaper: 20, pressure: 30, awake: 40 };
+  const items = [
+    ...piyolog.items!.map((i) => ({ ...i, id: `piyolog.${i.key}`, path: "/piyolog/" })),
+    ...weather.items!.map((i) => ({ ...i, id: `weather.${i.key}`, path: "/weather/" })),
+  ].sort((a, b) => order[a.key]! - order[b.key]!);
+  return {
+    now,
+    data: {
+      v: 1,
+      now: new Date(now).toISOString(),
+      items,
+      charts: weather.charts!.map((c) => ({ ...c, id: `weather.${c.key}`, label: "気圧", path: "/weather/" })),
+      alerts: piyolog.alerts!.map((text) => ({ text, path: "/piyolog/" })),
+      line: weather.lines![0]!.text,
+      character: { version: 1 },
+      unread: scene === "feeding" ? 2 : 0,
+      open: { template: OPEN_TEMPLATES.webapp, host: "sabu6.example.invalid", shortcutName: "SABU6を開く" },
+      elapsed: "relative",
+    },
+  };
+}

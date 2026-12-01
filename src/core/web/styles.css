@@ -1347,3 +1347,35 @@ button.button--small {
   stroke: var(--surface);
   stroke-width: 2;
 }
+
+/* 設定の「ウィジェット」画面(コピーする数行と、手順の一覧) */
+.widget-copy__text {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.widget-steps {
+  margin: 6px 0 8px;
+  padding-left: 1.4em;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.widget-steps li {
+  margin-bottom: 6px;
+}
+
+.widget-steps code {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}

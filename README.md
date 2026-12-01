@@ -28,6 +28,7 @@ src/
     weather/           さぶーる(天気・気圧。取得部分は server/provider.ts の形で差し替えられる)
     stock/             ストック管理(外部のWebアプリを開くカード。行き先を押した人の設定から組み立てる)
     dummy/             ダミー1〜6(ホームのカードを9枚にするための仮の機能)
+src/core/server/widget/scriptable-widget.js   iPhone のウィジェット(Scriptable)の本体。/api/widget/script.js で配信する
 public/sw.js           Service Worker(通知の受信、タップしたときの画面遷移)
 test/                  単体テストと、境界ルールの検査
 ```
@@ -57,6 +58,12 @@ test/                  単体テストと、境界ルールの検査
    - 画面の上のボタン: `headerLink: { label, url, icon? }` で、機能の画面の共通ヘッダーに外部のアプリを開くボタンが出る
      (記録を入力するアプリなど。アプリ側が登録したリンクなら、iPhone ではそのアプリが立ち上がる)。
      ボタンのアイコンは、設定の「アイコン」で画像を登録でき(リポジトリには置かない)、無ければ icon、それも無ければ文字を出す。
+   - iPhone のウィジェット(Scriptable): `feature.ts` の `widget: { items: [{ key, label, order }], charts: [{ key, label }] }` で載せる項目とグラフを宣言し、
+     server.ts の `widget(ctx, now)` で値を返す(`core/shared/widget` の形)。共通部分が全機能の値を集め、Access の外の口 `/api/widget/data` で返す
+     (人ごとの合言葉で守る)。項目は全機能を通して `order` の順に並び、ロック画面は上から3つ、ホーム画面の中サイズは4つ。
+     経過時間は前回の時刻(`since`)を返し、iPhone 側で数える。目立たせ方が変わる時刻(`warnFrom`、小サイズで大きく出す `focusFrom`)も返す。
+     基準の外のときだけ出す短い文は `alerts`、さぶろーの一言の候補は `lines`。返す値は最小限にする(名前や細かい記録は返さない)。
+     Scriptable の本体は `src/core/server/widget/scriptable-widget.js`(main に入ると、iPhone では何もせずに反映される)。
    - 画面に置く画像: `images: [{ id, label }]` で、設定の「アイコン」に並び、好きな画像(180×180 の PNG)を登録できる。
      画面では `featureImageUrl(機能ID, id)` で読む(登録が無ければ 404 なので、既定の表示に切り替える)。
      キャラクター「さぶろー」の画像は共通部分が持つ(設定の「アイコン」の「キャラクター」。ホームの通知ボタンに使う)。

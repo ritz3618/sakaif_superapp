@@ -1,4 +1,5 @@
 import { FEATURE_NOTIFY_KEY, validateSettingDefs, type SettingDef } from "./settings";
+import { validateWidgetDef, type FeatureWidgetDef } from "./widget";
 
 /**
  * 機能(スーパーアプリに載せる1つのアプリ)の宣言。
@@ -60,6 +61,12 @@ export interface FeatureMeta {
    * (リポジトリには置かない)。画面では featureImageUrl(機能ID, id) で読む。登録が無ければ 404 になるので、画面は既定の表示に切り替える。
    */
   images?: { id: string; label: string }[];
+  /**
+   * iPhone のウィジェット(Scriptable)に載せる項目とグラフ。値は server.ts の widget(ctx) で返す。
+   * 項目は全機能を通して order の順に並び、ロック画面は上から3つ、ホーム画面の中サイズは4つを出す。
+   * グラフは、Scriptable のウィジェットの「Parameter」に label を書くと、そのグラフを出す。
+   */
+  widget?: FeatureWidgetDef;
 }
 
 const DATA_SOURCE_PATTERN = /^[a-z][a-z0-9._-]{1,40}$/;
@@ -125,7 +132,13 @@ export function validateFeatures(features: readonly FeatureMeta[]): string[] {
   const errors: string[] = [];
   const seen = new Set<string>();
   const sources = new Map<string, string>();
+  const chartLabels = new Map<string, string>();
   for (const f of features) {
+    for (const chart of f.widget?.charts ?? []) {
+      const owner = chartLabels.get(chart.label);
+      if (owner) errors.push(`ウィジェットのグラフの名前「${chart.label}」を、機能 "${owner}" と "${f.id}" の両方が使っています`);
+      chartLabels.set(chart.label, f.id);
+    }
     for (const ds of f.dataSources ?? []) {
       if (!DATA_SOURCE_PATTERN.test(ds.id)) errors.push(`機能 "${f.id}" の共通データの名前 "${ds.id}" は英小文字で始めてください`);
       const owner = sources.get(ds.id);
@@ -163,6 +176,7 @@ export function validateFeatures(features: readonly FeatureMeta[]): string[] {
       errors.push(`外部リンクの機能 "${f.id}" に url がありません`);
     }
     for (const e of validateSettingDefs(f.settings ?? [])) errors.push(`機能 "${f.id}": ${e}`);
+    for (const e of validateWidgetDef(f.widget ?? {})) errors.push(`機能 "${f.id}": ${e}`);
     if ((f.settings ?? []).some((d) => d.key === FEATURE_NOTIFY_KEY)) {
       errors.push(`機能 "${f.id}": 設定のキー "${FEATURE_NOTIFY_KEY}" は共通部分が使うため、使えません`);
     }

@@ -1,0 +1,286 @@
+/**
+ * iPhone のウィジェット(Scriptable で描く。引き継ぎメモ 12 節)の、共通の形。サーバーと画面の両方で使う。
+ *
+ * - 各機能が feature.ts の widget で「載せる項目とグラフ」を宣言し、server.ts の widget(ctx) で値を返す。
+ *   共通部分はそれを集めて、ウィジェット専用の読み取り口(/api/widget/data)で返すだけで、中身は知らない。
+ * - 経過時間は、前回の時刻(since)だけを返し、iPhone 側で数える(更新が遅れても表示は正しく進む)。
+ * - 目立たせ方が時間で変わるもの(授乳の目安が近い、など)は、その時刻(warnFrom、focusFrom)を返し、iPhone 側で判定する。
+ */
+
+/** 項目の目立たせ方。warn: 注意(色と「!」)、notice: 少し目立たせる、normal: ふつう */
+export type WidgetLevel = "normal" | "notice" | "warn";
+
+/** 機能が宣言する、ウィジェットに載せる項目(順番は order の小さい順。ロック画面は上から3つ、中サイズは4つ) */
+export interface WidgetItemDef {
+  /** 機能の中で一意な名前(英小文字・数字) */
+  key: string;
+  /** 設定画面に出す名前 */
+  label: string;
+  /** 全機能を通した並び順(小さいほど上) */
+  order: number;
+}
+
+/** 機能が宣言する、ウィジェットに出せるグラフ */
+export interface WidgetChartDef {
+  key: string;
+  /** Scriptable のウィジェットの「Parameter」に書く名前(全機能で一意) */
+  label: string;
+}
+
+export interface FeatureWidgetDef {
+  items?: WidgetItemDef[];
+  charts?: WidgetChartDef[];
+}
+
+/** 項目の今の値(機能の server.ts の widget が返す) */
+export interface WidgetItemValue {
+  key: string;
+  /** 行の見出し(例: 「授乳」)。状態で変わるときは、ここで変える(例: 「睡眠」) */
+  label: string;
+  /** 経過を数える基準の時刻(ISO)。iPhone 側で「2時間10分」のように進める */
+  since?: string | null;
+  /** 残りを数える目標の時刻(ISO)。過ぎたら「過ぎて〇分」と数える */
+  until?: string | null;
+  /** 値の文字(経過時間が無いときの本文、または経過時間の後ろ) */
+  text?: string | null;
+  /** 補足(例: 「次 11:40」) */
+  sub?: string | null;
+  /** 今の目立たせ方 */
+  level: WidgetLevel;
+  /** この時刻を過ぎたら warn にする(iPhone 側で判定) */
+  warnFrom?: string | null;
+  /** 小サイズで大きく出し始める時刻(これが無い項目は、小サイズに出さない) */
+  focusFrom?: string | null;
+  /** 小サイズで大きく出すときの見出しと補足。big が無ければ、経過時間(または残り)を大きく出す */
+  focus?: { title: string; big?: string | null; sub?: string | null } | null;
+}
+
+/** グラフの帯(注意の時間帯など) */
+export interface WidgetBand {
+  /** UTC ミリ秒 */
+  from: number;
+  to: number;
+  /** 帯の名前(例: 「注意」) */
+  label: string;
+  /** 1: 弱 2: 中 3: 強 */
+  strength: 1 | 2 | 3;
+  /** 上向きの変化の帯なら true(色を変える) */
+  up?: boolean;
+}
+
+/** グラフの今の値(機能の server.ts の widget が返す) */
+export interface WidgetChartValue {
+  key: string;
+  /** グラフの上の1行(例: 「気圧 1012hPa・次の注意 明日3時〜」) */
+  title: string;
+  unit: string;
+  /** [UTC ミリ秒, 値] の組(時刻の順) */
+  points: [number, number][];
+  bands: WidgetBand[];
+}
+
+/** 一言の候補。共通部分は priority がいちばん大きいものを選ぶ */
+export interface WidgetLine {
+  text: string;
+  priority: number;
+}
+
+/** 機能の server.ts の widget が返すもの */
+export interface FeatureWidgetData {
+  items?: WidgetItemValue[];
+  charts?: WidgetChartValue[];
+  /** 基準の外など、ふだんは出さず、そのときだけ目立たせる短い文(例: 「室温 19.2℃(下限 20℃)」) */
+  alerts?: string[];
+  /** さぶろーの一言の候補 */
+  lines?: WidgetLine[];
+}
+
+/** 押したときの開き方(人ごとの設定) */
+export type WidgetOpenMode = "webapp" | "shortcut" | "safari" | "custom";
+
+/** 経過時間の出し方。relative: 「2時間10分」(iOS が進める)/ timer: 「2:10:05」(iOS が進める)/ static: 更新したときの値 */
+export type WidgetElapsedStyle = "relative" | "timer" | "static";
+
+export interface WidgetOptions {
+  open: WidgetOpenMode;
+  /** ショートカット経由のときの、ショートカットの名前 */
+  shortcutName: string;
+  /** 自分で決めた形({host} と {path} を入れる) */
+  customTemplate: string;
+  elapsed: WidgetElapsedStyle;
+}
+
+export const DEFAULT_WIDGET_OPTIONS: WidgetOptions = {
+  open: "webapp",
+  shortcutName: "SABU6を開く",
+  customTemplate: "webapp://{host}{path}",
+  elapsed: "relative",
+};
+
+/** 押したときの URL の形。{host} はホスト名、{path} は開く画面のパス(/ で始まる) */
+export const OPEN_TEMPLATES: Record<Exclude<WidgetOpenMode, "custom">, string> = {
+  webapp: "webapp://{host}{path}",
+  shortcut: "shortcuts://run-shortcut?name={name}&input=text&text={path}",
+  safari: "https://{host}{path}",
+};
+
+export const OPEN_MODE_LABEL: Record<WidgetOpenMode, string> = {
+  webapp: "ホーム画面の SABU6(webapp://、非公式)",
+  shortcut: "ショートカット経由",
+  safari: "Safari",
+  custom: "自分で決めた形",
+};
+
+export const ELAPSED_STYLE_LABEL: Record<WidgetElapsedStyle, string> = {
+  relative: "2時間10分(iPhone が進める)",
+  timer: "2:10:05(iPhone が進める)",
+  static: "更新したときの値(進まない)",
+};
+
+/** 押したときの URL の形(人ごとの設定から) */
+export function openTemplate(options: WidgetOptions): string {
+  return options.open === "custom" ? options.customTemplate : OPEN_TEMPLATES[options.open];
+}
+
+/** 押したときの URL を組み立てる(Scriptable の本体も同じ計算をする。テストで両方を確かめる) */
+export function buildOpenUrl(template: string, host: string, path: string, shortcutName: string): string {
+  return template
+    .replace(/\{host\}/g, host)
+    .replace(/\{name\}/g, encodeURIComponent(shortcutName))
+    .replace(/\{path\}/g, template.startsWith("shortcuts:") ? encodeURIComponent(path) : path);
+}
+
+const OPEN_MODES: readonly WidgetOpenMode[] = ["webapp", "shortcut", "safari", "custom"];
+const ELAPSED_STYLES: readonly WidgetElapsedStyle[] = ["relative", "timer", "static"];
+
+/** 保存されていた値を、足りない分を既定で補って読む */
+export function normalizeWidgetOptions(value: unknown): WidgetOptions {
+  const v = (value && typeof value === "object" ? value : {}) as Partial<Record<keyof WidgetOptions, unknown>>;
+  return {
+    open: OPEN_MODES.includes(v.open as WidgetOpenMode) ? (v.open as WidgetOpenMode) : DEFAULT_WIDGET_OPTIONS.open,
+    shortcutName: typeof v.shortcutName === "string" && v.shortcutName.trim() ? v.shortcutName.trim() : DEFAULT_WIDGET_OPTIONS.shortcutName,
+    customTemplate:
+      typeof v.customTemplate === "string" && v.customTemplate.trim() ? v.customTemplate.trim() : DEFAULT_WIDGET_OPTIONS.customTemplate,
+    elapsed: ELAPSED_STYLES.includes(v.elapsed as WidgetElapsedStyle) ? (v.elapsed as WidgetElapsedStyle) : DEFAULT_WIDGET_OPTIONS.elapsed,
+  };
+}
+
+/** 画面から送られた設定の検査(誤りがあればメッセージ) */
+export function validateWidgetOptions(value: unknown): { ok: true; value: WidgetOptions } | { ok: false; error: string } {
+  if (!value || typeof value !== "object") return { ok: false, error: "設定の形式が正しくありません" };
+  const v = value as Record<string, unknown>;
+  if (!OPEN_MODES.includes(v.open as WidgetOpenMode)) return { ok: false, error: "開き方が正しくありません" };
+  if (!ELAPSED_STYLES.includes(v.elapsed as WidgetElapsedStyle)) return { ok: false, error: "経過時間の出し方が正しくありません" };
+  if (typeof v.shortcutName !== "string" || !v.shortcutName.trim() || v.shortcutName.length > 60) {
+    return { ok: false, error: "ショートカットの名前は1〜60文字にしてください" };
+  }
+  if (typeof v.customTemplate !== "string" || !/^[a-z][a-z0-9+.-]*:/i.test(v.customTemplate.trim()) || v.customTemplate.length > 300) {
+    return { ok: false, error: "自分で決めた形は「webapp://{host}{path}」のように、URL の形で書いてください" };
+  }
+  if (!v.customTemplate.includes("{path}")) return { ok: false, error: "自分で決めた形には {path} を入れてください" };
+  return { ok: true, value: normalizeWidgetOptions(v) };
+}
+
+/** ウィジェット専用の読み取り口が返すもの(/api/widget/data) */
+export interface WidgetResponse {
+  /** 形の版(Scriptable の本体が、知らない版なら更新を促す) */
+  v: 1;
+  /** サーバーの時刻(ISO) */
+  now: string;
+  /** 並び順に並べた項目。path は押したときに開く画面 */
+  items: (WidgetItemValue & { id: string; path: string })[];
+  charts: (WidgetChartValue & { id: string; label: string; path: string })[];
+  alerts: { text: string; path: string }[];
+  line: string | null;
+  /** キャラクターの画像(登録が無ければ null)。version が変わったときだけ取り直す */
+  character: { version: number } | null;
+  unread: number;
+  open: { template: string; host: string; shortcutName: string };
+  elapsed: WidgetElapsedStyle;
+}
+
+/** 設定の「ウィジェット」画面が読むもの(/api/core/widget) */
+export interface WidgetSettingsResponse {
+  key: { createdAt: string; lastUsedAt: string | null } | null;
+  options: WidgetOptions;
+  /** ウィジェットに出る項目とグラフ(宣言の一覧) */
+  items: { featureName: string; label: string }[];
+  charts: { featureName: string; label: string }[];
+}
+
+const DEF_KEY_PATTERN = /^[a-z][a-z0-9]{1,30}$/;
+
+/** 機能の宣言の誤り(feature.ts の検査から呼ぶ) */
+export function validateWidgetDef(def: FeatureWidgetDef): string[] {
+  const errors: string[] = [];
+  const keys = new Set<string>();
+  for (const item of def.items ?? []) {
+    if (!DEF_KEY_PATTERN.test(item.key)) errors.push(`ウィジェットの項目 "${item.key}" の名前は英小文字で始めてください`);
+    if (keys.has(item.key)) errors.push(`ウィジェットの項目 "${item.key}" が重複しています`);
+    if (!item.label.trim()) errors.push(`ウィジェットの項目 "${item.key}" の名前が空です`);
+    keys.add(item.key);
+  }
+  const chartKeys = new Set<string>();
+  for (const chart of def.charts ?? []) {
+    if (!DEF_KEY_PATTERN.test(chart.key)) errors.push(`ウィジェットのグラフ "${chart.key}" の名前は英小文字で始めてください`);
+    if (chartKeys.has(chart.key)) errors.push(`ウィジェットのグラフ "${chart.key}" が重複しています`);
+    if (!chart.label.trim()) errors.push(`ウィジェットのグラフ "${chart.key}" の名前が空です`);
+    chartKeys.add(chart.key);
+  }
+  return errors;
+}
+
+/** 合言葉に使う文字(読み間違えやすい 0/O、1/l/I を除く) */
+const KEY_ALPHABET = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+/** 合言葉の長さ(57文字から32文字 = 約187ビット) */
+export const WIDGET_KEY_LENGTH = 32;
+
+/** 合言葉を作る(暗号用の乱数から。偏りが出ないよう、使えない値は捨てて引き直す) */
+export function generateWidgetKey(randomBytes: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))): string {
+  const limit = Math.floor(256 / KEY_ALPHABET.length) * KEY_ALPHABET.length;
+  let out = "";
+  while (out.length < WIDGET_KEY_LENGTH) {
+    for (const byte of randomBytes(64)) {
+      if (byte >= limit) continue;
+      out += KEY_ALPHABET[byte % KEY_ALPHABET.length];
+      if (out.length === WIDGET_KEY_LENGTH) break;
+    }
+  }
+  return out;
+}
+
+/** 合言葉の形の検査(サーバーに問い合わせる前に、明らかに違うものを弾く) */
+export function looksLikeWidgetKey(value: string): boolean {
+  return value.length === WIDGET_KEY_LENGTH && [...value].every((ch) => KEY_ALPHABET.includes(ch));
+}
+
+/** Scriptable の本体の目印(取得したものが本体か、ログイン画面などかを見分ける) */
+export const WIDGET_SCRIPT_MARKER = "SABU6-WIDGET-SCRIPT";
+
+/** Scriptable の本体を置く URL */
+export const WIDGET_SCRIPT_PATH = "/api/widget/script.js";
+
+/**
+ * Scriptable に貼る数行。設定の「ウィジェット」画面が、開いている SABU6 の URL を入れて作る
+ * (URL はリポジトリに書かない)。合言葉は含めない(本体が初回に聞いて、iPhone のキーチェーンに保存する)。
+ * この数行はあとから自動で直せないので、なるべく何もしない形にしておく。
+ * 保存した本体は importModule で読む。絶対パスで読めなかったときに備え、同じファイルを Function で読む予備を付ける。
+ */
+export function widgetLoaderCode(origin: string): string {
+  return [
+    "// SABU6 のウィジェット(この数行は書き換えないでください)",
+    `const SABU6 = ${JSON.stringify(origin.replace(/\/+$/, ""))};`,
+    'const fm = FileManager.local(), file = fm.joinPath(fm.libraryDirectory(), "sabu6-widget.js");',
+    "try {",
+    `  const r = new Request(SABU6 + ${JSON.stringify(WIDGET_SCRIPT_PATH)});`,
+    '  r.headers = { "User-Agent": "SABU6-Widget" }; r.timeoutInterval = 15;',
+    "  const code = await r.loadString();",
+    `  if (r.response.statusCode === 200 && code.includes(${JSON.stringify(WIDGET_SCRIPT_MARKER)})) fm.writeString(file, code);`,
+    "} catch (e) {}",
+    "if (!fm.fileExists(file)) throw new Error(\"SABU6 に接続できませんでした。通信を確かめて、もう一度実行してください。\");",
+    "let main;",
+    "try { main = importModule(file).main; } catch (e) { const m = { exports: {} }; new Function(\"module\", \"exports\", fm.readString(file))(m, m.exports); main = m.exports.main; }",
+    "await main({ origin: SABU6 });",
+    "",
+  ].join("\n");
+}

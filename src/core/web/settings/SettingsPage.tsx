@@ -1,6 +1,6 @@
 /**
  * スーパーアプリの設定画面。
- * 上から: この端末と通知 / 宣言された設定(共通・機能ごと)/ ホームの並び順・アイコン / 通知の履歴 / 定期実行。
+ * 上から: この端末と通知 / 宣言された設定(共通・機能ごと)/ ホームの並び順・アイコン / iPhone のウィジェット / 定期実行。
  */
 import type { FeatureMeta } from "../../shared/feature";
 import { Header } from "../Header";
@@ -26,6 +26,15 @@ export function SettingsPage({ appName, features }: { appName: string; features:
             <li>
               <Link href="/settings/icons/">アイコン</Link>
               <span className="note">本体と各機能のアイコンに、好きな画像を使えます。</span>
+            </li>
+          </ul>
+        </section>
+        <section className="panel">
+          <h2>iPhone</h2>
+          <ul className="link-list">
+            <li>
+              <Link href="/settings/widget/">ウィジェット</Link>
+              <span className="note">ホーム画面とロック画面に、授乳・おむつ・気圧などを出します(Scriptable を使います)。</span>
             </li>
           </ul>
         </section>

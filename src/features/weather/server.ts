@@ -34,7 +34,7 @@ import {
   setLearned,
   updateRecord,
 } from "./server/repo";
-import { buildHomeSummary, buildLearning, buildState, refreshPlace, runScheduledJob, snapshotFor } from "./server/service";
+import { buildHomeSummary, buildLearning, buildState, buildWidget, refreshPlace, runScheduledJob, snapshotFor } from "./server/service";
 
 const MAX_NAME = 20;
 const MAX_SYMPTOM = 12;
@@ -342,6 +342,9 @@ export default defineFeatureServer({
   },
 
   homeSummary: (ctx) => buildHomeSummary(ctx, new Date()),
+
+  // iPhone のウィジェット: 選んでいる地点の、次の注意以上の時間帯と気圧のグラフ、さぶろーのひとこと(引き継ぎメモ 12 節)
+  widget: buildWidget,
 
   scheduled: {
     // 予報の取得の失敗が約30分続いたら、エラー通知を送る(3時間以上更新されていない地点があるときに失敗として数える)

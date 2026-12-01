@@ -2,6 +2,7 @@
  * Worker の本体(ルーティング)。どの機能が載っているかは引数で受け取り、個別の機能のことは知らない。
  *
  * - /pwa/<対象>/...     manifest とアイコン(ログイン確認なし。秘密情報は含まない)
+ * - /api/widget/...     iPhone のウィジェット(Access の外。合言葉で守る。routes/widget-routes.ts)
  * - /api/core/...       共通部分のAPI
  * - /api/f/<機能ID>/... 各機能のAPI
  * - それ以外             画面(index.html の先頭部分を、開いた画面用に書き換えて返す)
@@ -33,6 +34,7 @@ import {
 import { registerHomeRoutes } from "./routes/home-routes";
 import { registerNotificationRoutes } from "./routes/notification-routes";
 import { registerSettingsRoutes } from "./routes/settings-routes";
+import { registerWidgetPublicRoutes, registerWidgetSettingsRoutes } from "./routes/widget-routes";
 import { LAST_CRON_KEY } from "./scheduler";
 import { featureSettings, type SettingsNamespace } from "./settings";
 import { ownedSources, sharedData } from "./data";
@@ -104,6 +106,9 @@ export function createApp(deps: AppDependencies): Hono<AppBindings> {
     const cache = c.req.query("v") ? "private, max-age=31536000, immutable" : "private, max-age=3600";
     return new Response(png, { headers: { "Content-Type": "image/png", "Cache-Control": cache } });
   });
+
+  // ---- iPhone のウィジェット(Access の外に置く口。合言葉で守る。ログイン確認より前に置く) ----
+  registerWidgetPublicRoutes(app, { features: deps.features, servers: deps.servers, registry: deps.registry });
 
   // ---- ログイン確認(ここから下はログイン済みのみ) ----
   app.use("*", async (c, next) => {
@@ -180,6 +185,7 @@ export function createApp(deps: AppDependencies): Hono<AppBindings> {
   });
   registerSettingsRoutes(app, deps.features, deps.registry);
   registerNotificationRoutes(app, deps.features);
+  registerWidgetSettingsRoutes(app, deps.features);
 
   // ---- 通知の宛先登録(許可はスーパーアプリ本体で1回だけ行う) ----
   app.get("/api/core/push/public-key", async (c) => {

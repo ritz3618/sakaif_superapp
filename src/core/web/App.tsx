@@ -9,6 +9,7 @@ import { Link, usePath } from "./router";
 import { HomeOrderPage } from "./settings/HomeOrderPage";
 import { IconsPage } from "./settings/IconsPage";
 import { SettingsPage } from "./settings/SettingsPage";
+import { WidgetPage } from "./settings/WidgetPage";
 
 export interface AppProps {
   features: readonly FeatureMeta[];
@@ -22,6 +23,7 @@ export function App({ features, loaders }: AppProps) {
   if (path === NOTIFICATIONS_PATH) return <NotificationsPage />;
   if (path === "/settings/order/") return <HomeOrderPage />;
   if (path === "/settings/icons/") return <IconsPage />;
+  if (path === "/settings/widget/") return <WidgetPage />;
   if (path.startsWith("/settings/")) return <SettingsPage appName={APP_INFO.name} features={features} />;
 
   const id = path.split("/")[1] ?? "";
