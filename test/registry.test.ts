@@ -47,6 +47,7 @@ describe("マイグレーション", () => {
       "core/0002_push_app_context.sql",
       "core/0003_settings_notifications_jobs.sql",
       "core/0004_shared_records.sql",
+      "core/0005_notification_list.sql",
     ]);
     const statements = splitSqlStatements(coreMigrations[0]!.sql);
     expect(statements).toHaveLength(5);

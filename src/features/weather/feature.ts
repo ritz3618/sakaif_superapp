@@ -15,8 +15,7 @@ export default defineFeature({
   color: "#3F7FB5",
   order: 20,
   notifications: [{ type: "daily_forecast", label: "事前の警戒(毎日)" }],
-  // 気圧の画面の吹き出しの横に置くキャラクター。設定の「アイコン」で登録する(リポジトリには置かない)
-  images: [{ id: "character", label: "気圧の画面のキャラクター" }],
+  // 気圧の画面の吹き出しの横のキャラクターは、通知ボタンと同じ「さぶろー」の画像(共通部分のキャラクター)を使う(2026-12-01 ユーザー決定)
   settings: [
     {
       key: "dropSlight",

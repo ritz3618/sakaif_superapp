@@ -12,6 +12,12 @@ export function evaluate(metric: Metric, value: number, t: Thresholds): Warning 
 export const METRIC_LABEL: Record<Metric, string> = { temperature: "室温", humidity: "湿度" };
 export const METRIC_UNIT: Record<Metric, string> = { temperature: "℃", humidity: "%" };
 
+/** 通知に差し込む {状況}。例: 「室温 19.2℃(下限 20℃)」 */
+export function situationText(w: Warning): string {
+  const unit = METRIC_UNIT[w.metric];
+  return `${METRIC_LABEL[w.metric]} ${w.value}${unit}(${w.direction === "low" ? "下限" : "上限"} ${w.threshold}${unit})`;
+}
+
 /** 例: 「室温が18.5℃で、基準(20℃以上)を下回っています」 */
 export function warningText(w: Warning): string {
   const unit = METRIC_UNIT[w.metric];

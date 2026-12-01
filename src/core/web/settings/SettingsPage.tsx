@@ -6,7 +6,6 @@ import type { FeatureMeta } from "../../shared/feature";
 import { Header } from "../Header";
 import { Link } from "../router";
 import { DevicePanel } from "./DevicePanel";
-import { HistoryPanel } from "./HistoryPanel";
 import { SettingsSections } from "./SettingsSections";
 import { StatusPanel } from "./StatusPanel";
 
@@ -30,7 +29,6 @@ export function SettingsPage({ appName, features }: { appName: string; features:
             </li>
           </ul>
         </section>
-        <HistoryPanel />
         <StatusPanel />
       </main>
     </div>

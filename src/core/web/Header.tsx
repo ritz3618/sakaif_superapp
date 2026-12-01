@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { NotificationButton } from "./NotificationButton";
 import { Link } from "./router";
 
 /**
@@ -29,13 +30,23 @@ interface HeaderProps {
   settingsHref?: string;
   /** 右側に出す、外部のアプリを開くボタン(icons は、使いたい順のアイコンの URL) */
   appLink?: { label: string; url: string; icons: readonly string[] };
+  /** 左に出す通知ボタン(ホームだけ)。imageUrl はキャラクターの画像(無ければベルの絵) */
+  notifications?: { unread: number; imageUrl: string | null | undefined };
 }
 
 /** 共通ヘッダー。各機能の画面には、必ずホームへ戻るボタンが付く。 */
-export function Header({ title, showHome = false, showSettings = false, settingsHref = "/settings/", appLink }: HeaderProps) {
+export function Header({
+  title,
+  showHome = false,
+  showSettings = false,
+  settingsHref = "/settings/",
+  appLink,
+  notifications,
+}: HeaderProps) {
   return (
     <header className="app-header">
       <div className="app-header__side">
+        {notifications && <NotificationButton unread={notifications.unread} imageUrl={notifications.imageUrl} />}
         {showHome && (
           <Link href="/" className="header-button" aria-label="ホームに戻る">
             <span aria-hidden="true">‹</span> ホーム

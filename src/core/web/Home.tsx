@@ -56,7 +56,11 @@ export function Home({ appName }: { appName: string }) {
 
   return (
     <div className="page page--home">
-      <Header title={data?.appName ?? appName} showSettings />
+      <Header
+        title={data?.appName ?? appName}
+        showSettings
+        notifications={{ unread: data?.unreadNotifications ?? 0, imageUrl: data ? data.characterUrl : error ? null : undefined }}
+      />
       <main className="home">
         {error && <p className="message message--error">{error}</p>}
         {!data && !error && <p className="message">読み込み中…</p>}

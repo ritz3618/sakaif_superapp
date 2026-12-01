@@ -130,8 +130,7 @@ async function checkRoomAlerts(ctx: FeatureJobContext, now: Date): Promise<void>
       type: alert.type,
       to: "all",
       dedupeKey: alert.dedupeKey,
-      title: alert.title,
-      body: alert.body,
+      values: alert.values,
       url: `/${ctx.feature.id}/`,
       tag: `${ctx.feature.id}-${alert.type}`,
     });

@@ -6,7 +6,7 @@
  * 症状のボタンの下に、キャラクター(設定の「アイコン」で登録できる)と、今日がどんな日かの吹き出しを置く。
  */
 import { useMemo, useState } from "react";
-import { featureImageUrl } from "../../../core/shared/feature";
+import { characterImageUrl } from "../../../core/shared/app";
 import { formatChange, HOUR_MS, judgeHours, LEVEL_LABEL, sixHourBlocks, toBands } from "../shared/judge";
 import { jstDayStart, todayComment } from "../shared/summary";
 import type { SymptomRecord, WeatherState } from "../shared/types";
@@ -25,9 +25,7 @@ export function PressureView({
   apiFetch,
   now,
   onActive,
-  featureId,
 }: {
-  featureId: string;
   state: WeatherState;
   apiFetch: ApiFetch;
   now: number;
@@ -176,7 +174,7 @@ export function PressureView({
       />
 
       <div className="weather-talk">
-        <Character src={featureImageUrl(featureId, "character")} />
+        <Character src={characterImageUrl()} />
         <p className="weather-talk__bubble">{comment}</p>
       </div>
 

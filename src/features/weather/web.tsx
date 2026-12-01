@@ -150,7 +150,7 @@ export default function WeatherScreen({ apiFetch, feature, subPath }: FeatureScr
       <PlaceTabs state={state} featureId={feature.id} onSelect={(id) => void select(id)} />
       <ViewTabs view={view} featureId={feature.id} />
       {error && <p className="weather-error">最新の状態を読み込めませんでした: {error}</p>}
-      {view === "pressure" && <PressureView state={state} apiFetch={apiFetch} now={now} onActive={onActive} featureId={feature.id} />}
+      {view === "pressure" && <PressureView state={state} apiFetch={apiFetch} now={now} onActive={onActive} />}
       {view === "forecast" && <ForecastView state={state} now={now} />}
       {view === "records" && <RecordsView state={state} apiFetch={apiFetch} now={now} />}
       {notice && (

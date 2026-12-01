@@ -2,9 +2,10 @@
  * 通知の判定(純粋な計算。テストで確認している)。
  * - 最新の値が基準の外で、同じ向き(下回る・上回る)の状態が「通知するまでの時間」以上続いていたら通知する。
  * - 同じ状態が続く間は1回だけ(重複防止のキーに、その状態が始まった時刻を使う)。いったん基準の中に戻れば、次はまた通知する。
+ * - 文面は messages.ts の型。室温と湿度は別々に送り、同じ型を使う({状況} は1つ分。2026-12-01 ユーザー了承)。
  */
 import type { Metric, Thresholds } from "../shared/room-api";
-import { evaluate, warningText } from "../shared/room-thresholds";
+import { evaluate, situationText } from "../shared/room-thresholds";
 
 export interface Reading {
   at: number;
@@ -17,8 +18,8 @@ export const MAX_READING_AGE_MS = 15 * 60 * 1000;
 export interface RoomAlert {
   type: "room_temperature_out" | "room_humidity_out";
   dedupeKey: string;
-  title: string;
-  body: string;
+  /** messages.ts の型に差し込む値 */
+  values: { 状況: string };
 }
 
 export function roomAlert(
@@ -41,13 +42,10 @@ export function roomAlert(
   }
   const minutes = Math.floor((now - start) / 60_000);
   if (minutes < afterMinutes) return null;
-  const label = metric === "temperature" ? "室温" : "湿度";
-  const direction = warning.direction === "low" ? "低くなっています" : "高くなっています";
   return {
     type: metric === "temperature" ? "room_temperature_out" : "room_humidity_out",
     dedupeKey: `room:${metric}:${warning.direction}:${new Date(start).toISOString()}`,
-    title: `${label}が${direction}`,
-    body: afterMinutes > 0 ? `${warningText(warning)}(${minutes}分続いています)` : warningText(warning),
+    values: { 状況: situationText(warning) },
   };
 }
 

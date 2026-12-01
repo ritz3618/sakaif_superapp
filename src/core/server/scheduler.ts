@@ -4,11 +4,13 @@
  * - 機能ごとに連続失敗の回数を記録し、決まった回数を超えたら、全員にエラー通知を送る。
  *   (受け取りたくない人は、設定の「エラー通知を受け取る」をオフにする)
  *   同じ失敗の続きでは1回だけ送る。通知を避ける時間帯の間は保留し、明けたときに送る。
+ *   文面は共通部分の型(messages.ts)。機能は JobError で {内容} と {対処} を渡せる。
  */
 import type { RegisteredFeatureServer } from "./app";
 import type { Env } from "./env";
 import { kvSet } from "./kv";
-import { CORE_ERROR_TYPE, CORE_FEATURE_ID, notify, pruneNotificationLog } from "./notify";
+import { jobErrorHint } from "./job-error";
+import { CORE_ERROR_TYPE, CORE_FEATURE_ID, messageLookup, notify, pruneNotificationLog } from "./notify";
 import { ownedSources, sharedData } from "./data";
 import { featureSettings, type SettingsNamespace } from "./settings";
 
@@ -54,7 +56,7 @@ export async function runScheduled(
 ): Promise<void> {
   const db = env.DB;
   const scheduledAt = new Date(scheduledTime);
-  const deps = { db, registry };
+  const deps = { db, registry, messages: messageLookup(features) };
 
   for (const { meta, server } of features) {
     if (!server.scheduled) continue;
@@ -77,13 +79,14 @@ export async function runScheduled(
         const row = await recordFailure(db, meta.id, new Date().toISOString(), message);
         const threshold = server.scheduled.alertAfterFailures ?? DEFAULT_ALERT_AFTER_FAILURES;
         if (row.consecutive_failures >= threshold) {
+          // 詳しい理由は本文に入れず、設定の「状態」に出す(2026-12-01 ユーザー了承)
+          const hint = jobErrorHint(error);
           await notify(deps, {
             featureId: CORE_FEATURE_ID,
             type: CORE_ERROR_TYPE,
             to: "all",
             dedupeKey: `job-failure:${meta.id}:${row.streak_started_at ?? ""}`,
-            title: `「${meta.name}」の定期処理が失敗しています`,
-            body: `${row.consecutive_failures}回続けて失敗しました。${message.slice(0, 80)}`,
+            values: { 機能名: meta.name, 内容: hint.内容, 回数: String(row.consecutive_failures), 対処: hint.対処 },
             url: "/settings/",
             tag: `job-failure-${meta.id}`,
           });

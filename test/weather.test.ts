@@ -12,7 +12,7 @@ import {
   toBands,
 } from "../src/features/weather/shared/judge";
 import { learnCandidates, type ExposureHour } from "../src/features/weather/shared/learning";
-import { bandsWithin, dailyMessage, dayWord, homeLine, jstDayStart, todayComment } from "../src/features/weather/shared/summary";
+import { bandsWithin, dailyMessageValues, dayWord, homeLine, jstDayStart, todayComment } from "../src/features/weather/shared/summary";
 import type { HourPoint } from "../src/features/weather/shared/types";
 import { summarizeDay, summarizeDays } from "../src/features/weather/shared/weather-kind";
 import { buildUrl, parseResponse, weatherKindFromWmo } from "../src/features/weather/server/open-meteo";
@@ -246,11 +246,12 @@ describe("ホームのカードと毎日の通知", () => {
     expect(homeLine("実家", series(Array(60).fill(1012)), DEFAULT_THRESHOLDS, at(1))).toBe("実家 1012hPa・2日先まで大きな変化なし");
   });
   it("通知は、設定した時刻から24時までと、明日の予報を載せる", () => {
-    const message = dailyMessage("自宅", points, DEFAULT_THRESHOLDS, at(9) + 5 * 60 * 1000);
-    expect(message.title).toBe("気圧の予報(自宅)");
-    expect(message.body).toBe(
-      "今日(9〜24時): 警戒 11〜16時(−3.0hPa)\n明日: 大きな変化なし",
-    );
+    expect(dailyMessageValues("自宅", points, DEFAULT_THRESHOLDS, at(9) + 5 * 60 * 1000)).toEqual({
+      地点: "自宅",
+      今日: "今日(9〜24時): 警戒 11〜16時(−3.0hPa)",
+      明日: "明日: 大きな変化なし",
+      低い気圧: "",
+    });
   });
   it("吹き出し: この先の帯と、いちばん強い段階のひとこと", () => {
     expect(todayComment(points, DEFAULT_THRESHOLDS, at(8))).toBe("今日は11〜16時に警戒。大きく下がります。無理をしない予定にしておくと安心です。");

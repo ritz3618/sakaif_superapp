@@ -71,6 +71,7 @@ export const RESERVED_FEATURE_IDS: readonly string[] = [
   "assets",
   "core",
   "index",
+  "notifications",
   "pwa",
   "settings",
   "sw",
@@ -83,6 +84,9 @@ const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
 export function defineFeature<T extends FeatureMeta | FeatureMeta[]>(definition: T): T {
   return definition;
 }
+
+/** 通知の一覧の画面のパス(ホームの左上の通知ボタンから開く) */
+export const NOTIFICATIONS_PATH = "/notifications/";
 
 /** 機能のホームのパス(例: "/<機能ID>/") */
 export function featurePath(id: string): string {

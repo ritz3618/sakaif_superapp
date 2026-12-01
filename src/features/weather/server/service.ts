@@ -4,10 +4,10 @@
  * D1 の問い合わせは1回の処理で50回まで(引き継ぎメモ 0-4)。定期実行は、ほかの機能と同じ回で動くので、
  * 1回に取得する地点の数を絞り、設定はまとめて読む。
  */
-import type { FeatureJobContext, FeatureRequestContext, FeatureSettings } from "../../../core/server/feature-api";
+import { JobError, type FeatureJobContext, type FeatureRequestContext, type FeatureSettings } from "../../../core/server/feature-api";
 import { DEFAULT_THRESHOLDS, effectiveThresholds, HOUR_MS, judgeHours, snapshotAt } from "../shared/judge";
 import { learnCandidates, REQUIRED_RECORDS, type ExposureHour } from "../shared/learning";
-import { dailyMessage, homeLine, jstDayStart } from "../shared/summary";
+import { dailyMessageValues, homeLine, jstDayStart } from "../shared/summary";
 import type {
   HourPoint,
   LearningResult,
@@ -322,13 +322,11 @@ async function sendDaily(
     if (!place || !points?.length) continue;
     base ??= await baseThresholds(ctx.settings);
     const { thresholds } = await userThresholds(ctx.settings, user, base);
-    const message = dailyMessage(place.name, points, thresholds, now.getTime());
     const [result] = await ctx.notify({
       type: "daily_forecast",
       to: [user.userId],
       dedupeKey: `daily:${today}`,
-      title: message.title,
-      body: message.body,
+      values: dailyMessageValues(place.name, points, thresholds, now.getTime()),
       url: "/weather/",
       tag: "weather-daily",
     });
@@ -352,6 +350,9 @@ export async function runScheduledJob(ctx: FeatureJobContext): Promise<void> {
   });
   if (stale.length > 0) {
     const reason = stored.get(stale[0]!.id)?.error ?? "理由不明";
-    throw new Error(`${stale.map((p) => p.name).join("・")}の予報が3時間以上更新されていません(${reason})`);
+    throw new JobError(
+      { 内容: "天気の予報の取得", 対処: "しばらく待っても直らなければ、地点の設定を確かめてね" },
+      `${stale.map((p) => p.name).join("・")}の予報が3時間以上更新されていません(${reason})`,
+    );
   }
 }

@@ -9,6 +9,7 @@
  *   GET /learning・POST /learning/apply(記録からの基準)
  */
 import { defineFeatureServer, featureContext, type FeatureRequestContext } from "../../core/server/feature-api";
+import { messages } from "./messages";
 import type { SymptomRecord } from "./shared/types";
 import { reverseGeocode, searchPlaces } from "./server/geocode";
 import {
@@ -79,6 +80,8 @@ async function recordSymptom(ctx: FeatureRequestContext, symptomId: number, labe
 }
 
 export default defineFeatureServer({
+  // 通知の文面(さぶろーの口調)。共通部分が、差し込む値からタイトルと本文を作る
+  messages,
   routes(app) {
     app.get("/state", async (c) => c.json(await buildState(featureContext(c), new Date())));
 
