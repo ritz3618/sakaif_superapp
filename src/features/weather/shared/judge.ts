@@ -123,7 +123,7 @@ export function toBands(judgements: readonly HourJudgement[], points: readonly H
 
 /**
  * 粗い予報(4日目以降)は、日本時間の6時間ごと(0・6・12・18時から)にまとめ、いちばん強い段階を目安として出す。
- * 戻り値は、段階のある区切りだけ。
+ * 戻り値は、段階のある区切りだけ。続いている区切りは1つにまとめる。
  */
 export function sixHourBlocks(judgements: readonly HourJudgement[]): Band[] {
   const JST = 9 * HOUR_MS;
@@ -140,7 +140,19 @@ export function sixHourBlocks(judgements: readonly HourJudgement[]): Band[] {
       current.change = change;
     }
   }
-  return [...blocks.values()].sort((a, b) => a.from - b.from);
+  // 続いている区切りは、細かい予報の帯と同じように1つにまとめる(下降と上昇は別。段階は強いほう)
+  const merged: Band[] = [];
+  for (const block of [...blocks.values()].sort((a, b) => a.from - b.from)) {
+    const last = merged[merged.length - 1];
+    if (last && last.to === block.from && (last.level === "rise") === (block.level === "rise")) {
+      last.to = block.to;
+      if (LEVEL_RANK[block.level] > LEVEL_RANK[last.level]) last.level = block.level;
+      if (Math.abs(block.change) > Math.abs(last.change)) last.change = block.change;
+    } else {
+      merged.push({ ...block });
+    }
+  }
+  return merged;
 }
 
 /** 時刻 at の気圧(1時間ごとの値を直線でつなぐ)。前後の値が無ければ null */
