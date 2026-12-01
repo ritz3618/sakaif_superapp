@@ -14,6 +14,8 @@ import {
 import { learnCandidates, type ExposureHour } from "../src/features/weather/shared/learning";
 import { bandsWithin, dailyMessageValues, dayWord, homeLine, jstDayStart, todayComment } from "../src/features/weather/shared/summary";
 import type { HourPoint } from "../src/features/weather/shared/types";
+import { COMMENT_LINES } from "../src/features/weather/shared/comments";
+import { messageProblems } from "../src/core/shared/messages";
 import { summarizeDay, summarizeDays } from "../src/features/weather/shared/weather-kind";
 import { buildUrl, parseResponse, weatherKindFromWmo } from "../src/features/weather/server/open-meteo";
 import { parseGsi, parseOpenMeteo, shortName } from "../src/features/weather/server/geocode";
@@ -254,13 +256,28 @@ describe("ホームのカードと毎日の通知", () => {
     });
   });
   it("吹き出し: この先の帯と、いちばん強い段階のひとこと", () => {
-    expect(todayComment(points, DEFAULT_THRESHOLDS, at(8))).toBe("今日は11〜16時に警戒。大きく下がります。無理をしない予定にしておくと安心です。");
+    // 2026-12-01 は、3パターンのうち2番目(日付ごとに順番に回る)
+    expect(todayComment(points, DEFAULT_THRESHOLDS, at(8))).toBe("今日は11〜16時に警戒だよ\n今日はゆっくりいこうね。ﾎﾞｸはソファで見張り番してる🛋️");
   });
   it("吹き出し: 帯が過ぎたあと、帯が無い日、18時以降の明日の予報", () => {
-    expect(todayComment(points, DEFAULT_THRESHOLDS, at(17))).toBe("今日の大きな変化は過ぎました。この先は落ち着いています。");
+    expect(todayComment(points, DEFAULT_THRESHOLDS, at(17))).toBe(
+      "今日の大きな変化は、もう過ぎたよ\nあとはのんびりできそう。ﾎﾞｸはおやつの時間にしよっと🍪",
+    );
     const calm = series(Array(60).fill(1012));
-    expect(todayComment(calm, DEFAULT_THRESHOLDS, at(9))).toBe("今日は1日を通じて気圧の変化が小さく、穏やかに過ごせそうです。");
-    expect(todayComment(calm, DEFAULT_THRESHOLDS, at(19))).toBe("今日は1日を通じて気圧の変化が小さく、穏やかに過ごせそうです。明日も大きな変化はなさそうです。");
+    expect(todayComment(calm, DEFAULT_THRESHOLDS, at(9))).toBe("今日は1日、気圧の変化が小さいよ\nいい日になりそう！ﾎﾞｸはモンステラとひなたぼっこ🌱");
+    expect(todayComment(calm, DEFAULT_THRESHOLDS, at(19))).toBe(
+      "今日は1日、気圧の変化が小さいよ\n明日も大きな変化はなさそうだよ\nいい日になりそう！ﾎﾞｸはモンステラとひなたぼっこ🌱",
+    );
+    // 次の日は次のパターン(1日の間は同じ文)
+    expect(todayComment(calm, DEFAULT_THRESHOLDS, at(24 + 9))).toBe("今日は1日、気圧の変化が小さいよ\n気圧はおとなしいよ。ﾎﾞｸは…忙しいけどね😤");
+    expect(todayComment([], DEFAULT_THRESHOLDS, at(9))).toBe("地点を登録してくれたら、ﾎﾞｸが今日の気圧を見張るよ🔭");
+  });
+  it("吹き出しのひとことは、決まり(赤ちゃん・ハートの絵文字なし、一人称は「ﾎﾞｸ」)を守り、状況ごとに3パターン", () => {
+    for (const [situation, lines] of Object.entries(COMMENT_LINES)) {
+      expect(lines).toHaveLength(3);
+      const problems = messageProblems(situation, { title: "-", bodies: lines }).filter((p) => !p.includes("パターンが"));
+      expect(problems).toEqual([]);
+    }
   });
   it("帯を区間の中に切り詰める", () => {
     const band = { level: "severe" as const, from: at(22), to: at(26), change: -3, rough: false };

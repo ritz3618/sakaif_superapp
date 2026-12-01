@@ -4,6 +4,7 @@
 import { formatChange, HOUR_MS, judgeHours, LEVEL_LABEL, LEVEL_RANK, toBands } from "./judge";
 import type { Band, HourPoint, Thresholds } from "./types";
 import { jstDayOf, jstHourOf } from "./weather-kind";
+import { commentLine, NO_PLACE_COMMENT, type CommentSituation } from "./comments";
 
 const DAY_MS = 24 * HOUR_MS;
 const JST = 9 * HOUR_MS;
@@ -106,22 +107,15 @@ function bandPhrase(band: Band): string {
   return `${hourLabel(band.from)}〜${hourLabel(band.to, true)}時に${LEVEL_LABEL[band.level]}`;
 }
 
-/** 段階に合わせた、ひとこと(医療上の助言はしない) */
-const ADVICE: Record<Band["level"], string> = {
-  severe: "大きく下がります。無理をしない予定にしておくと安心です。",
-  moderate: "下がる時間があります。早めに休めるようにしておくと安心です。",
-  slight: "少し下がる時間があります。気になる人は気にかけておきましょう。",
-  rise: "気圧が上がる時間があります。体調の変化に気をつけて。",
-};
-
 /**
- * 気圧の画面の吹き出し(今日がどんな日か)。細かい予報の帯から作る。
- * - 今日の残りの時間に帯があれば、時間と段階(強い順に3つまで)と、いちばん強い段階のひとこと。
- * - 帯が今日の過ぎた時間にしか無ければ「今日の大きな変化は過ぎました」。どちらも無ければ「1日を通じて穏やか」。
- * - 18時を過ぎたら、明日の予報も添える。低い気圧の時間があれば、それも添える。
+ * 気圧の画面の吹き出し(今日がどんな日か)。細かい予報の帯から作る。さぶろーの口調(2026-12-01 ユーザー決定)。
+ * - 1行目: 今日の事実。この先に帯があれば時間と段階(強い順に3つまで)、過ぎていれば「もう過ぎた」、無ければ「変化が小さい」。
+ *   低い気圧の時間があれば、それも添える。
+ * - 2行目: 18時を過ぎたら、明日の予報。
+ * - 最後の行: さぶろーのひとこと(comments.ts。いちばん強い段階か、過ぎた・穏やかで選び、日付ごとに順番に回す)。
  */
 export function todayComment(points: readonly HourPoint[], thresholds: Thresholds, now: number): string {
-  if (points.length === 0) return "地点を登録すると、今日の気圧の見通しをお知らせします。";
+  if (points.length === 0) return NO_PLACE_COMMENT;
   const bands = fineBands(points, thresholds);
   const today = jstDayStart(now);
   const tomorrow = today + DAY_MS;
@@ -134,19 +128,25 @@ export function todayComment(points: readonly HourPoint[], thresholds: Threshold
       .sort((a, b) => a.from - b.from);
   const strongest = (list: readonly Band[]) =>
     list.reduce<Band | null>((best, b) => (!best || LEVEL_RANK[b.level] > LEVEL_RANK[best.level] ? b : best), null);
-  const parts: string[] = [];
+  let todayLine: string;
+  let situation: CommentSituation;
   if (ahead.length > 0) {
-    parts.push(`今日は${pick(ahead).map(bandPhrase).join("、")}。${ADVICE[strongest(ahead)!.level]}`);
+    todayLine = `今日は${pick(ahead).map(bandPhrase).join("、")}だよ`;
+    situation = strongest(ahead)!.level;
   } else if (todays.length > 0) {
-    parts.push("今日の大きな変化は過ぎました。この先は落ち着いています。");
+    todayLine = "今日の大きな変化は、もう過ぎたよ";
+    situation = "passed";
   } else {
-    parts.push("今日は1日を通じて気圧の変化が小さく、穏やかに過ごせそうです。");
+    todayLine = "今日は1日、気圧の変化が小さいよ";
+    situation = "calm";
   }
   const lowToday = points.some((p) => p.at >= Math.max(today, now - HOUR_MS) && p.at < tomorrow && p.pressure !== null && p.pressure < thresholds.lowPressure);
-  if (lowToday) parts.push(`気圧は低め(${thresholds.lowPressure}hPa 未満)の時間があります。`);
+  if (lowToday) todayLine += `。気圧が低め(${thresholds.lowPressure}hPa未満)の時間もあるよ`;
+  const lines = [todayLine];
   if (jstHourOf(now) >= 18) {
     const next = bandsWithin(bands, tomorrow, tomorrow + DAY_MS);
-    parts.push(next.length > 0 ? `明日は${pick(next).map(bandPhrase).join("、")}。` : "明日も大きな変化はなさそうです。");
+    lines.push(next.length > 0 ? `明日は${pick(next).map(bandPhrase).join("、")}だよ` : "明日も大きな変化はなさそうだよ");
   }
-  return parts.join("");
+  lines.push(commentLine(situation, Math.round(today / DAY_MS)));
+  return lines.join("\n");
 }
