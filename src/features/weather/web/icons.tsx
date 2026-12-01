@@ -149,10 +149,35 @@ export function LevelGlyph({ level, x, y, size }: { level: Exclude<Level, "none"
   const s = size / 24;
   const down = "M -8 -9 C -2 -9 3 -6 3 1 L 3 3 L 7 3 L 0 11 L -7 3 L -3 3 L -3 1 C -3 -4 -5 -5 -8 -5 Z";
   const up = "M -8 9 C -2 9 3 6 3 -1 L 3 -3 L 7 -3 L 0 -11 L -7 -3 L -3 -3 L -3 -1 C -3 4 -5 5 -8 5 Z";
+  if (level === "severe") {
+    // 警戒は、下向きの矢印の右に爆弾を添える(12-01 ユーザーの依頼。自前の絵)
+    return (
+      <g transform={`translate(${x} ${y}) scale(${s})`}>
+        <path d={down} transform="translate(-6 0)" className="weather-level-glyph weather-level-glyph--severe" />
+        <Bomb x={9} y={1} />
+      </g>
+    );
+  }
   return (
     <g transform={`translate(${x} ${y}) scale(${s})`}>
       <path d={level === "rise" ? up : down} className={`weather-level-glyph weather-level-glyph--${level}`} />
-      {level === "severe" && <path d={down} transform="translate(6 -2) scale(0.6)" className={`weather-level-glyph weather-level-glyph--${level}`} />}
+    </g>
+  );
+}
+
+/** 爆弾(丸い本体・口金・導火線・火花) */
+function Bomb({ x, y }: { x: number; y: number }) {
+  const sparks = Array.from({ length: 6 }, (_, i) => {
+    const a = (i * Math.PI) / 3;
+    return <line key={i} x1={6 + Math.cos(a) * 1.2} y1={-9 + Math.sin(a) * 1.2} x2={6 + Math.cos(a) * 3.2} y2={-9 + Math.sin(a) * 3.2} />;
+  });
+  return (
+    <g transform={`translate(${x} ${y})`} className="weather-bomb">
+      <path d="M 2 -4 Q 4 -9 6 -9" className="weather-bomb__fuse" />
+      <rect x={-0.5} y={-6} width={4} height={3} rx={0.8} transform="rotate(30 1.5 -4.5)" className="weather-bomb__cap" />
+      <circle cx={0} cy={2} r={6.5} className="weather-bomb__body" />
+      <circle cx={-2.3} cy={-0.3} r={1.6} className="weather-bomb__shine" />
+      <g className="weather-bomb__spark">{sparks}</g>
     </g>
   );
 }
