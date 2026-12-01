@@ -70,7 +70,8 @@ export function PressureView({
     today: now,
     tomorrow: today + DAY_MS,
     dayafter: today + 2 * DAY_MS,
-    trend: today + 3 * DAY_MS,
+    // 「4日目〜 傾向」は、圧縮した部分(粗い予報)の始まりへ
+    trend: Math.max(today + 3 * DAY_MS, points.find((p) => p.resolution === "coarse")?.at ?? 0),
   };
   // 見えている位置から、どの日のタブを強調するかを決める
   const onViewAt = (at: number) => {
@@ -151,6 +152,7 @@ export function PressureView({
           from={from}
           to={to}
           hourWidth={24}
+          coarseHourWidth={7}
           now={now}
           selected={selectedAt}
           onSelect={setSelected}

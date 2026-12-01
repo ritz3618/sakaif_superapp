@@ -6,6 +6,7 @@
  * - 横にスクロールする。縦軸の目盛り(5hPa ごと)は左に重ねて固定する。
  * - 細かい予報(約3日先まで)と、その先の粗い予報(7日目まで)を1本につなげる。粗い予報の部分は線を点線にし、
  *   気温と天気は6時間ごと、帯は6時間ごとの目安にする(12-01 ユーザーの依頼で、別の画面から1本のグラフにした)。
+ *   粗い予報の部分は1時間の幅を狭くして、時間軸を圧縮する(12-01 ユーザーの依頼)。
  */
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
 import { HOUR_MS, LEVEL_LABEL, pressureAt } from "../shared/judge";
@@ -31,6 +32,8 @@ export interface PressureChartProps {
   to: number;
   /** 1時間の幅(px) */
   hourWidth: number;
+  /** 粗い予報(4日目以降)の部分の1時間の幅(px)。狭くして、時間軸を圧縮する */
+  coarseHourWidth?: number;
   now: number;
   selected: number;
   onSelect(at: number): void;
@@ -62,6 +65,7 @@ export function PressureChart({
   from,
   to,
   hourWidth,
+  coarseHourWidth = hourWidth,
   now,
   selected,
   onSelect,
@@ -82,15 +86,29 @@ export function PressureChart({
       const el = scroller.current;
       if (!el) return;
       setView({ left: el.scrollLeft, width: el.clientWidth });
-      onViewAt?.(from + ((el.scrollLeft + el.clientWidth * 0.3 - PAD_X) / hourWidth) * HOUR_MS);
+      onViewAt?.(atOf(el.scrollLeft + el.clientWidth * 0.3));
     });
   };
   const visible = useMemo(() => points.filter((p) => p.at >= from && p.at <= to), [points, from, to]);
   const { lo, hi } = useMemo(() => yRange(visible.map((p) => p.pressure).filter((v): v is number => v !== null)), [visible]);
-  const hours = Math.round((to - from) / HOUR_MS);
-  const width = PAD_X * 2 + hours * hourWidth;
+  const coarseStart = visible.find((p) => p.resolution === "coarse")?.at ?? null;
   const height = HEAD + plotHeight + LOW_H;
-  const x = (at: number) => PAD_X + ((at - from) / HOUR_MS) * hourWidth;
+  // 細かい予報の部分は hourWidth、粗い予報の部分(coarseStart から)は coarseHourWidth で、時刻を横の位置に直す
+  const seam = coarseStart ?? Infinity;
+  const x = (at: number) => {
+    const fineHours = (Math.min(at, seam) - from) / HOUR_MS;
+    const coarseHours = Math.max(0, at - seam) / HOUR_MS;
+    return PAD_X + fineHours * hourWidth + coarseHours * coarseHourWidth;
+  };
+  /** 横の位置(px)から時刻に戻す */
+  const atOf = (px: number) => {
+    const seamX = x(Math.min(seam, to));
+    if (px <= seamX) return from + ((px - PAD_X) / hourWidth) * HOUR_MS;
+    return seam + ((px - seamX) / coarseHourWidth) * HOUR_MS;
+  };
+  /** その時刻の1時間の幅 */
+  const widthAt = (at: number) => (at >= seam ? coarseHourWidth : hourWidth);
+  const width = x(to) + PAD_X;
   const y = (v: number) => HEAD + ((hi - v) / (hi - lo)) * plotHeight;
 
   useEffect(() => {
@@ -100,7 +118,7 @@ export function PressureChart({
     setView({ left: el.scrollLeft, width: el.clientWidth });
     // スクロールは、目標の時刻か範囲が変わったときだけ合わせる
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scrollTarget, scrollKey, from, hourWidth]);
+  }, [scrollTarget, scrollKey, from, hourWidth, coarseStart]);
 
   // 細かい予報の線と、粗い予報の線(点線)を分けて描く。境目はつなげる
   const paths = useMemo(() => {
@@ -120,8 +138,7 @@ export function PressureChart({
     }
     return result;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, lo, hi, from, hourWidth]);
-  const coarseStart = visible.find((p) => p.resolution === "coarse")?.at ?? null;
+  }, [visible, lo, hi, from, hourWidth, coarseHourWidth, coarseStart]);
   const resolutionAt = useMemo(() => new Map(visible.map((p) => [p.at, p.resolution])), [visible]);
 
   const ticks: number[] = [];
@@ -138,7 +155,7 @@ export function PressureChart({
   const pick = (e: MouseEvent<SVGSVGElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
     const px = ((e.clientX - box.left) / box.width) * width;
-    const at = from + Math.round((px - PAD_X) / hourWidth) * HOUR_MS;
+    const at = Math.round(atOf(px) / HOUR_MS) * HOUR_MS;
     onSelect(Math.min(to, Math.max(from, at)));
   };
 
@@ -206,6 +223,8 @@ export function PressureChart({
             const h = jstHourOf(at);
             const major = h % 3 === 0;
             const coarse = resolutionAt.get(at) === "coarse";
+            // 圧縮した部分は、3時間ごとの目盛りだけにする
+            if (coarse && !major) return null;
             const showLabel = coarse ? h % 6 === 0 : major;
             return (
               <g key={at}>
@@ -246,7 +265,7 @@ export function PressureChart({
           )}
           {/* 低い気圧の印(線の下の帯) */}
           {lowRuns.map((p) => (
-            <rect key={p.at} x={x(p.at) - hourWidth / 2} y={HEAD + plotHeight + 3} width={hourWidth} height={LOW_H - 5} className="weather-chart__low" />
+            <rect key={p.at} x={x(p.at) - widthAt(p.at) / 2} y={HEAD + plotHeight + 3} width={widthAt(p.at)} height={LOW_H - 5} className="weather-chart__low" />
           ))}
           {/* 選んだ時刻 */}
           {selected !== Math.floor(now / HOUR_MS) * HOUR_MS && selP !== null && (
