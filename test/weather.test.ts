@@ -93,13 +93,10 @@ describe("1時間ごとの判定と帯", () => {
     expect(j.map((x) => x.low)).toEqual([true, false]);
     expect(j.every((x) => x.level === "none")).toBe(true);
   });
-  it("粗い予報は、日本時間の6時間ごとに、いちばん強い段階でまとめる", () => {
+  it("粗い予報は、日本時間の6時間ごとに、いちばん強い段階でまとめ、続く区切りは1つにする", () => {
     const coarse = series([1015, 1014, 1013, 1012, 1011, 1010, 1010, 1010, 1010], 0, "coarse");
     const blocks = sixHourBlocks(judgeHours(coarse, DEFAULT_THRESHOLDS));
-    expect(blocks.map((b) => [b.level, (b.from - DAY0) / HOUR_MS])).toEqual([
-      ["severe", 0],
-      ["slight", 6],
-    ]);
+    expect(blocks.map((b) => [b.level, (b.from - DAY0) / HOUR_MS, (b.to - DAY0) / HOUR_MS])).toEqual([["severe", 0, 12]]);
   });
 });
 
