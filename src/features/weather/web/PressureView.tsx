@@ -182,15 +182,16 @@ export function PressureView({
 
       <div className="weather-footer">
         {state.forecast?.error && <p className="weather-error">予報の取得に失敗しました: {state.forecast.error}</p>}
-        {state.forecast?.fetchedAt && <p>{hm(Date.parse(state.forecast.fetchedAt))} に取得した予報{state.usingLearned && "・記録からの基準で判定"}</p>}
-        <p>4日目以降(点線)は粗い予報(約55km四方・6時間ごと)による目安です。</p>
-        <p>気圧の判定は目安です。医療上の判断の代わりにはなりません。</p>
-        <p>
-          <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
-            Weather data by Open-Meteo.com
-          </a>
-          (気象庁のモデル)
-        </p>
+        {state.forecast?.fetchedAt && (
+          <p>
+            {hm(Date.parse(state.forecast.fetchedAt))} に取得した予報(
+            {/* Open-Meteo の利用条件(CC BY 4.0)で、データを表示する場所の近くに出典のリンクが要る */}
+            <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
+              Open-Meteo
+            </a>
+            )
+          </p>
+        )}
       </div>
     </>
   );
