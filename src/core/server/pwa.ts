@@ -10,7 +10,7 @@
  *   アイコンが付かなかったため(2026-11-25 の実機確認と、Cookie なしで取得したときの応答から判断)。
  * - 画面の中で使うアイコン(ホームのカード、通知)は、従来どおり /pwa/ の URL で返す。
  */
-import { APP_INFO } from "../shared/app";
+import { APP_INFO, CHARACTER_ICON_ID } from "../shared/app";
 import type { FeatureMeta } from "../shared/feature";
 import { featurePath } from "../shared/feature";
 import { bytesToBase64 } from "./encoding";
@@ -92,7 +92,16 @@ export function iconTargets(features: readonly FeatureMeta[]): PwaTarget[] {
       isApp: false,
     })),
   );
-  return [...pwaTargets(features), ...external, ...links, ...images];
+  // キャラクター(ホームの通知ボタンと、機能の画面で使う画像)
+  const character: PwaTarget = {
+    id: CHARACTER_ICON_ID,
+    name: "キャラクター(ホームの通知ボタンなど)",
+    shortName: "キャラクター",
+    color: APP_INFO.color,
+    path: "/",
+    isApp: false,
+  };
+  return [...pwaTargets(features), character, ...external, ...links, ...images];
 }
 
 /** 登録(アップロード)されたアイコンだけを返す。無ければ null */

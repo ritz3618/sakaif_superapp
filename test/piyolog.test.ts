@@ -171,8 +171,7 @@ describe("睡眠の状況と活動限界", () => {
     expect(awakeAlert(wake, 180, jst("11-26 10:30"))).toEqual({
       type: "awake_too_long",
       dedupeKey: "awake:w1",
-      title: "活動限界(3時間)を過ぎました",
-      body: "起きてから3時間たちました(07:30に起きました)",
+      content: { values: { 経過: "3時間", 限界: "3時間" } },
     });
     expect(awakeAlert({ ...wake, type: "Sleep" }, 180, jst("11-26 12:00"))).toBeNull();
   });
@@ -222,19 +221,21 @@ describe("通知", () => {
     expect(feedingAlert(last, 240, jst("11-26 14:04"))).toBeNull();
   });
 
-  it("授乳の通知の文面と、重複防止のキー(最後の記録のID)", () => {
+  it("授乳の通知の差し込む値と、重複防止のキー(最後の記録のID)", () => {
     expect(feedingAlert(last, 240, jst("11-26 14:05"))).toEqual({
       type: "feeding_due",
       dedupeKey: "feeding:e1",
-      title: "授乳から4時間たちました",
-      body: "前回は120ml(10:05に飲み始め)",
+      content: { values: { 経過: "4時間", 前回: "前回は120ml(10:05)" } },
+    });
+    // 量が無ければ時刻だけ
+    expect(feedingAlert({ ...last, value: null, unit: null }, 240, jst("11-26 14:05"))?.content).toEqual({
+      values: { 経過: "4時間", 前回: "前回は10:05" },
     });
   });
 
-  it("おむつ替えの通知の文面", () => {
+  it("おむつ替えの通知の差し込む値", () => {
     const pee = { eventId: "p1", type: "Pee", at: jst("11-26 09:00"), value: null, unit: null };
-    expect(diaperAlert(pee, 240, jst("11-26 13:10"))?.title).toBe("おむつ替えから4時間10分たちました");
-    expect(diaperAlert(pee, 240, jst("11-26 13:10"))?.body).toBe("最後の記録はおしっこ(09:00)");
+    expect(diaperAlert(pee, 240, jst("11-26 13:10"))?.content).toEqual({ values: { 経過: "4時間10分", 前回時刻: "09:00" } });
   });
 
   it("フィードの期限は作成日から89日。7日前から1回だけ知らせる", () => {
@@ -242,7 +243,16 @@ describe("通知", () => {
     expect(expiryAlert("2026-11-26", jst("11-26 12:00"))).toBeNull();
     const alert = expiryAlert("2026-09-01", jst("11-26 12:00")); // 期限 11/29、あと3日
     expect(alert?.dedupeKey).toBe("feed-expiring:2026-09-01");
-    expect(alert?.body).toContain("11/29(あと3日)");
+    expect(alert?.content).toEqual({ values: { 期限日: "11月29日", 残り日数: "3" } });
+  });
+
+  it("フィードの期限の残りが0日以下(作成日を古く入れたとき)は、型を使わず普通の文面で送る", () => {
+    expect(expiryAlert("2026-08-29", jst("11-26 12:00"))?.content).toEqual({
+      title: "ぴよログのフィードの期限は今日です",
+      body: "期限の目安は今日(11/26)です。ぴよログでフィードを作り直し、設定で新しいURLを保存してください。",
+    });
+    const past = expiryAlert("2026-08-01", jst("11-26 12:00"))?.content;
+    expect(past && "title" in past ? past.title : null).toBe("ぴよログのフィードの期限を過ぎています");
   });
 });
 

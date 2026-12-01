@@ -25,6 +25,7 @@ import {
   runScheduledJob,
   syncFeed,
 } from "./server/service";
+import { messages } from "./messages";
 import { DIAPER_TYPES, FEEDING_TYPES, PIYOLOG_SOURCE } from "./shared/records";
 import { TextImportError } from "./shared/text-import";
 
@@ -35,6 +36,8 @@ const MAX_IMPORT_BYTES = 200_000;
 const MANUAL_REFRESH_INTERVAL_MS = 60 * 1000;
 
 export default defineFeatureServer({
+  // 通知の文面(さぶろーの口調)。共通部分が、差し込む値からタイトルと本文を作る
+  messages,
   routes(app) {
     app.get("/summary", async (c) => {
       const ctx = featureContext(c);

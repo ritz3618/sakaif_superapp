@@ -81,7 +81,7 @@ describe("基準と通知", () => {
 
   it("「すぐ」なら、基準の外になった最初の値で通知する", () => {
     const alert = roomAlert("temperature", [{ at: at(0), value: 21 }, { at: at(5), value: 19.5 }], T, 0, at(6));
-    expect(alert?.title).toBe("室温が低くなっています");
+    expect(alert?.values).toEqual({ 状況: "室温 19.5℃(下限 20℃)" });
     expect(alert?.type).toBe("room_temperature_out");
     expect(alert?.dedupeKey).toBe(`room:temperature:low:${new Date(at(5)).toISOString()}`);
   });
@@ -90,7 +90,7 @@ describe("基準と通知", () => {
     const readings = [0, 5, 10, 15, 20, 25, 30, 35].map((m, i) => ({ at: at(m), value: i === 0 ? 21 : 19 }));
     expect(roomAlert("temperature", readings.slice(0, 7), T, 30, at(30))).toBeNull(); // 5分〜30分: 25分
     const a = roomAlert("temperature", readings, T, 30, at(35));
-    expect(a?.body).toContain("30分続いています");
+    expect(a?.values).toEqual({ 状況: "室温 19℃(下限 20℃)" });
     const b = roomAlert("temperature", [...readings, { at: at(40), value: 19 }], T, 30, at(40));
     expect(b?.dedupeKey).toBe(a?.dedupeKey);
   });

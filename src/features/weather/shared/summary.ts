@@ -76,15 +76,15 @@ function dayText(bands: readonly Band[]): string {
 }
 
 /**
- * 毎日の事前の通知(10-5d、10-5g)。設定した時刻から今日の24時までと、明日1日分の予報を載せる。
- * 注意以上の予報が無い日も送る。
+ * 毎日の事前の通知(10-5d、10-5g)に差し込む値。設定した時刻から今日の24時までと、明日1日分の予報を載せる。
+ * 注意以上の予報が無い日も送る。文面は messages.ts の型(さぶろーの口調)。低い気圧の時間が無い日は、その行が消える。
  */
-export function dailyMessage(
+export function dailyMessageValues(
   placeName: string,
   points: readonly HourPoint[],
   thresholds: Thresholds,
   now: number,
-): { title: string; body: string } {
+): { 地点: string; 今日: string; 明日: string; 低い気圧: string } {
   const bands = fineBands(points, thresholds);
   const today = jstDayStart(now);
   const tomorrow = today + DAY_MS;
@@ -93,12 +93,12 @@ export function dailyMessage(
   const tomorrowBands = bandsWithin(bands, tomorrow, tomorrow + DAY_MS);
   const fineEnd = Math.max(...points.filter((p) => p.resolution === "fine").map((p) => p.at), 0);
   const lowHours = points.filter((p) => p.pressure !== null && p.pressure < thresholds.lowPressure && p.at >= fromHour && p.at < tomorrow + DAY_MS);
-  const lines = [
-    `今日(${hourLabel(fromHour)}〜24時): ${dayText(todayBands)}`,
-    `明日: ${dayText(tomorrowBands)}${fineEnd < tomorrow + DAY_MS - HOUR_MS ? "(予報は途中まで)" : ""}`,
-  ];
-  if (lowHours.length > 0) lines.push(`低い気圧(${thresholds.lowPressure}hPa未満)の時間があります`);
-  return { title: `気圧の予報(${placeName})`, body: lines.join("\n") };
+  return {
+    地点: placeName,
+    今日: `今日(${hourLabel(fromHour)}〜24時): ${dayText(todayBands)}`,
+    明日: `明日: ${dayText(tomorrowBands)}${fineEnd < tomorrow + DAY_MS - HOUR_MS ? "(予報は途中まで)" : ""}`,
+    低い気圧: lowHours.length > 0 ? `低い気圧(${thresholds.lowPressure}hPa未満)の時間あり` : "",
+  };
 }
 
 /** 吹き出しの帯の書き方(「13〜16時に警戒」) */

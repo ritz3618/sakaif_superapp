@@ -20,6 +20,10 @@ export interface HomeCard {
 export interface HomeResponse {
   appName: string;
   cards: HomeCard[];
+  /** 通知の一覧の未読の数 */
+  unreadNotifications: number;
+  /** キャラクター(通知ボタン)の画像の URL。登録が無ければ null(標準のベルの絵を出す) */
+  characterUrl: string | null;
 }
 
 export interface PushSubscriptionInfo {
@@ -58,16 +62,28 @@ export interface StatusResponse {
   jobs: JobStatus[];
 }
 
-export interface NotificationHistoryItem {
+/** 通知の一覧の1件(その人に送れた通知だけ。2026-12-01 ユーザー決定) */
+export interface NotificationListItem {
   id: number;
+  /** 送った機能の表示名(共通部分の通知はアプリの名前) */
   featureName: string;
-  type: string;
+  /** 機能の色(#RRGGBB) */
+  color: string;
   title: string;
   body: string;
-  /** "sent"(届けた)または "failed"(すべての端末で失敗) */
-  status: string;
-  sentCount: number;
+  /** 「開く」ボタンの行き先(無ければボタンを出さない) */
+  url: string | null;
+  /** 「開く」ボタンの文字(例: 「〇〇を開く」「設定を開く」) */
+  linkLabel: string | null;
   createdAt: string;
+}
+
+export interface NotificationListResponse {
+  items: NotificationListItem[];
+  /** 一覧を開く前の既読の位置(これより大きい ID は、開いた時点で未読だったもの) */
+  lastSeenId: number;
+  /** さらに古い通知があるか */
+  hasMore: boolean;
 }
 
 export interface HomeOrderItem {

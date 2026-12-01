@@ -8,12 +8,15 @@ import type { AppBindings, Env, User } from "./env";
 import type { NotifyRequest, NotifyUserResult } from "./notify";
 import type { SharedData } from "./data";
 import type { FeatureSettings } from "./settings";
+import type { MessageSet } from "../shared/messages";
 
 export type { AppBindings, Env, User } from "./env";
 export type { NotifyRequest, NotifyUserResult, NotifyOutcome } from "./notify";
 export type { FeatureSettings } from "./settings";
 export type { DataAggregate, DataQuery, DataRecord, DataRecordInput, SharedData, SnapshotResult } from "./data";
 export * from "./time";
+/** 定期処理の失敗を、エラー通知の {内容} と {対処} つきで知らせる */
+export { JobError, type JobErrorHint } from "./job-error";
 /** base64 の変換(署名などに使う) */
 export { bytesToBase64 } from "./encoding";
 
@@ -42,11 +45,17 @@ export interface FeatureJobContext {
   /**
    * 通知を送る。オン/オフ、通知を避ける時間帯、重複防止、履歴は共通部分が処理する。
    * 時間帯の間は送られず outcome が "deferred_quiet" になる。次の定期実行で同じ判定をすれば、明けたときに送られる。
+   * 文面の型(messages)がある種類は values(差し込む値)を渡す。型が無い種類は title と body を渡す。
    */
   notify(request: NotifyRequest): Promise<NotifyUserResult[]>;
 }
 
 export interface FeatureServer {
+  /**
+   * 通知の文面の型(src/features/<フォルダ>/messages.ts の defineMessages)。キーは feature.ts の notifications の type。
+   * 型がある種類は、notify に values を渡すと、共通部分がタイトルと本文を組み立てる。
+   */
+  messages?: MessageSet;
   /**
    * /api/f/<機能ID>/ の下に、この機能のAPIを追加する(ログイン済みのリクエストだけが届く)。
    * ハンドラーの中では c.get("user") でログイン中のユーザーを取れる。

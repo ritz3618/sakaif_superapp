@@ -4,7 +4,7 @@
  * (設定画面に自動では出さない、専用の画面で扱う値)。
  */
 import type { Hono } from "hono";
-import { APP_INFO } from "../../shared/app";
+import { APP_INFO, CHARACTER_ICON_ID } from "../../shared/app";
 import type { HomeCard, HomeOrderItem, HomeResponse, IconTargetInfo, IconUploadRequest } from "../../shared/api-types";
 import type { FeatureMeta } from "../../shared/feature";
 import { featurePath } from "../../shared/feature";
@@ -17,6 +17,7 @@ import { parsePngSize } from "../png";
 import { iconUrl, type IconSize, type PwaTarget } from "../pwa";
 import { ownedSources, sharedData } from "../data";
 import { featureSettings, type SettingsNamespace } from "../settings";
+import { unreadNotificationCount } from "./notification-routes";
 
 const ORDER_KEY = "homeOrder";
 const MAX_ICON_BYTES = 300_000;
@@ -54,7 +55,11 @@ export function registerHomeRoutes(
   app.get("/api/core/home", async (c) => {
     const user = c.get("user");
     const db = c.env.DB;
-    const [order, versions] = await Promise.all([savedOrder(db, user.id), iconVersions(db)]);
+    const [order, versions, unread] = await Promise.all([
+      savedOrder(db, user.id),
+      iconVersions(db),
+      unreadNotificationCount(db, user.id),
+    ]);
     const ordered = applyHomeOrder(defaultIds, order).map((id) => features.find((f) => f.id === id)!);
     const cards = await Promise.all(
       ordered.map(async (f): Promise<HomeCard> => {
@@ -88,7 +93,9 @@ export function registerHomeRoutes(
         };
       }),
     );
-    return c.json<HomeResponse>({ appName: APP_INFO.name, cards });
+    const characterUrl =
+      versions.get(CHARACTER_ICON_ID)?.source === "upload" ? versionedIconUrl(CHARACTER_ICON_ID, versions) : null;
+    return c.json<HomeResponse>({ appName: APP_INFO.name, cards, unreadNotifications: unread, characterUrl });
   });
 
   app.get("/api/core/home/order", async (c) => {

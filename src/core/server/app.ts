@@ -31,6 +31,7 @@ import {
   type IconSize,
 } from "./pwa";
 import { registerHomeRoutes } from "./routes/home-routes";
+import { registerNotificationRoutes } from "./routes/notification-routes";
 import { registerSettingsRoutes } from "./routes/settings-routes";
 import { LAST_CRON_KEY } from "./scheduler";
 import { featureSettings, type SettingsNamespace } from "./settings";
@@ -178,6 +179,7 @@ export function createApp(deps: AppDependencies): Hono<AppBindings> {
     return c.redirect(url ?? featureSettingsPath(meta.id), 302);
   });
   registerSettingsRoutes(app, deps.features, deps.registry);
+  registerNotificationRoutes(app, deps.features);
 
   // ---- 通知の宛先登録(許可はスーパーアプリ本体で1回だけ行う) ----
   app.get("/api/core/push/public-key", async (c) => {

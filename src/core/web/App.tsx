@@ -1,9 +1,10 @@
 /** 画面全体の切り替え。どの機能があるかは引数で受け取り、個別の機能のことは知らない。 */
 import { APP_INFO } from "../shared/app";
-import { FEATURE_SETTINGS_SUBPATH, type FeatureMeta } from "../shared/feature";
+import { FEATURE_SETTINGS_SUBPATH, NOTIFICATIONS_PATH, type FeatureMeta } from "../shared/feature";
 import { FeatureShell, type FeatureScreenLoader } from "./FeatureShell";
 import { Header } from "./Header";
 import { Home } from "./Home";
+import { NotificationsPage } from "./NotificationsPage";
 import { Link, usePath } from "./router";
 import { HomeOrderPage } from "./settings/HomeOrderPage";
 import { IconsPage } from "./settings/IconsPage";
@@ -18,6 +19,7 @@ export function App({ features, loaders }: AppProps) {
   const path = usePath();
 
   if (path === "/") return <Home appName={APP_INFO.name} />;
+  if (path === NOTIFICATIONS_PATH) return <NotificationsPage />;
   if (path === "/settings/order/") return <HomeOrderPage />;
   if (path === "/settings/icons/") return <IconsPage />;
   if (path.startsWith("/settings/")) return <SettingsPage appName={APP_INFO.name} features={features} />;

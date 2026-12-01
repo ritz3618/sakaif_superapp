@@ -2,7 +2,15 @@
  * 取得、通知、画面用のまとめ。
  * 記録は共通データ(source = "piyolog")に置き、取得の状態だけを、この機能のテーブル(piyolog_state)に置く。
  */
-import type { DataRecord, DataRecordInput, FeatureJobContext, FeatureSettings, SharedData } from "../../../core/server/feature-api";
+import {
+  JobError,
+  type DataRecord,
+  type DataRecordInput,
+  type FeatureJobContext,
+  type FeatureSettings,
+  type JobErrorHint,
+  type SharedData,
+} from "../../../core/server/feature-api";
 import { DAY_MS, MINUTE_MS, jstDate, jstDayStart, jstStartOfDay } from "../../../core/shared/time";
 import type { LatestValue, PiyologDataInfo, PiyologDaySummary, PiyologSummary, PiyologWeek, RoomDayStats } from "../shared/api";
 import { DIAPER_TYPES, FEEDING_TYPES, PIYOLOG_SOURCE, ROOM_SOURCE, SLEEP_TYPE, WAKE_TYPE } from "../shared/records";
@@ -95,17 +103,32 @@ function toLast(record: DataRecord | null): LastRecord | null {
     : null;
 }
 
+/**
+ * エラー通知の {内容} と {対処}(2026-12-01 ユーザー了承)。グラフの集計の失敗は、共通部分の既定の文にする。
+ */
+const FEED_HINT: JobErrorHint = {
+  内容: "ぴよログの取得",
+  対処: "ぴよログでフィードURLが使えるか確かめて、必要なら設定画面で入れ替えてね",
+};
+const ROOM_HINT: JobErrorHint = { 内容: "室温・湿度の取得", 対処: "設定画面でSwitchBotのトークンを確かめてね" };
+
 /** 5分おきの定期実行。フィードと室温・湿度は、片方が失敗しても、もう片方は行う(失敗はまとめて報告する)。 */
 export async function runScheduledJob(ctx: FeatureJobContext): Promise<void> {
-  const errors: string[] = [];
-  for (const job of [runFeedJob, runRoomJob, warmChartJob]) {
+  const errors: unknown[] = [];
+  const jobs: [(ctx: FeatureJobContext) => Promise<void>, JobErrorHint | null][] = [
+    [runFeedJob, FEED_HINT],
+    [runRoomJob, ROOM_HINT],
+    [warmChartJob, null],
+  ];
+  for (const [job, hint] of jobs) {
     try {
       await job(ctx);
     } catch (error) {
-      errors.push(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      errors.push(hint ? new JobError(hint, message, { cause: error }) : error);
     }
   }
-  if (errors.length > 0) throw new Error(errors.join(" / "));
+  if (errors.length > 0) throw JobError.combine(errors);
 }
 
 /** グラフ用の1日ごとの集計を、少しずつ作っておく(グラフの画面を速く出すため) */
@@ -143,8 +166,7 @@ async function runFeedJob(ctx: FeatureJobContext): Promise<void> {
       type: alert.type,
       to: "all",
       dedupeKey: alert.dedupeKey,
-      title: alert.title,
-      body: alert.body,
+      ...alert.content,
       url: alert.type === "feed_expiring" ? "/settings/" : `/${ctx.feature.id}/`,
       tag: `${ctx.feature.id}-${alert.type}`,
     });

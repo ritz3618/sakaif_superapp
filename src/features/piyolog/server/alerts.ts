@@ -6,10 +6,13 @@
  *   設定の間隔を変えても、送信済みの通知には影響しない(同じキーは二度と送らない)。
  * - 活動限界: 最後の睡眠の記録が「起きる」で、そこから設定の活動限界がたったら通知する(2026-11-27 ユーザー)。
  * - フィードURLの期限: 作成日から89日を期限の目安とし、その7日前から1回だけ知らせる。
+ * - 文面は messages.ts の型(さぶろーの口調)。ここでは差し込む値だけを作る(2026-12-01 ユーザー決定)。
+ *   期限の残りが0日以下のとき(作成日を古く入れたときだけ起きる)は、型の言い回しが合わないので、普通の文面で送る。
  */
 import { addDays, jstDate, jstTime } from "../../../core/shared/time";
 import { formatMinutes, formatMl, minutesBetween } from "../shared/format";
-import { typeLabel } from "../shared/records";
+import type { MessageValuesOf } from "../../../core/shared/messages";
+import type { messages } from "../messages";
 
 export interface LastRecord {
   eventId: string;
@@ -19,12 +22,14 @@ export interface LastRecord {
   unit: string | null;
 }
 
-export interface Alert {
-  type: "feeding_due" | "diaper_due" | "feed_expiring" | "awake_too_long";
-  dedupeKey: string;
-  title: string;
-  body: string;
-}
+type AlertType = "feeding_due" | "diaper_due" | "feed_expiring" | "awake_too_long";
+
+/** 通知の中身。型に差し込む値か、そのまま送るタイトルと本文 */
+export type AlertContent<T extends AlertType> =
+  | { values: MessageValuesOf<(typeof messages)[T]> }
+  | { title: string; body: string };
+
+export type Alert = { [T in AlertType]: { type: T; dedupeKey: string; content: AlertContent<T> } }[AlertType];
 
 export function feedingAlert(last: LastRecord | null, intervalMinutes: number, now: number): Alert | null {
   if (!last) return null;
@@ -35,8 +40,7 @@ export function feedingAlert(last: LastRecord | null, intervalMinutes: number, n
   return {
     type: "feeding_due",
     dedupeKey: `feeding:${last.eventId}`,
-    title: `授乳から${formatMinutes(elapsed)}たちました`,
-    body: amount ? `前回は${amount}(${when}に飲み始め)` : `前回は${when}に飲み始め`,
+    content: { values: { 経過: formatMinutes(elapsed), 前回: amount ? `前回は${amount}(${when})` : `前回は${when}` } },
   };
 }
 
@@ -47,8 +51,7 @@ export function diaperAlert(last: LastRecord | null, intervalMinutes: number, no
   return {
     type: "diaper_due",
     dedupeKey: `diaper:${last.eventId}`,
-    title: `おむつ替えから${formatMinutes(elapsed)}たちました`,
-    body: `最後の記録は${typeLabel(last.type)}(${jstTime(new Date(last.at))})`,
+    content: { values: { 経過: formatMinutes(elapsed), 前回時刻: jstTime(new Date(last.at)) } },
   };
 }
 
@@ -60,8 +63,7 @@ export function awakeAlert(last: LastRecord | null, limitMinutes: number, now: n
   return {
     type: "awake_too_long",
     dedupeKey: `awake:${last.eventId}`,
-    title: `活動限界(${formatMinutes(limitMinutes)})を過ぎました`,
-    body: `起きてから${formatMinutes(elapsed)}たちました(${jstTime(new Date(last.at))}に起きました)`,
+    content: { values: { 経過: formatMinutes(elapsed), 限界: formatMinutes(limitMinutes) } },
   };
 }
 
@@ -78,13 +80,19 @@ export function expiryAlert(createdOn: string | null, now: number): Alert | null
   const { expiresOn, daysLeft } = feedExpiry(createdOn, now);
   if (daysLeft > 7) return null;
   const [, m, d] = expiresOn.split("-").map(Number);
+  const dedupeKey = `feed-expiring:${createdOn}`;
+  if (daysLeft > 0) {
+    return { type: "feed_expiring", dedupeKey, content: { values: { 期限日: `${m}月${d}日`, 残り日数: String(daysLeft) } } };
+  }
   return {
     type: "feed_expiring",
-    dedupeKey: `feed-expiring:${createdOn}`,
-    title: "フィードURLの期限が近づいています",
-    body:
-      daysLeft >= 0
-        ? `期限の目安は${m}/${d}(あと${daysLeft}日)です。ぴよログでフィードを作り直し、設定で新しいURLを保存してください。`
-        : `期限の目安(${m}/${d})を過ぎています。ぴよログでフィードを作り直し、設定で新しいURLを保存してください。`,
+    dedupeKey,
+    content: {
+      title: daysLeft === 0 ? "ぴよログのフィードの期限は今日です" : "ぴよログのフィードの期限を過ぎています",
+      body:
+        daysLeft === 0
+          ? `期限の目安は今日(${m}/${d})です。ぴよログでフィードを作り直し、設定で新しいURLを保存してください。`
+          : `期限の目安(${m}/${d})を過ぎています。ぴよログでフィードを作り直し、設定で新しいURLを保存してください。`,
+    },
   };
 }
