@@ -6,24 +6,31 @@
  * - 隠しているだけで、守りではない(ログインした人なら、URL を知っていれば開ける)。秘密の操作は置かない。
  */
 
-export interface DeveloperOptionDef {
+export type DeveloperOptionDef = {
   key: string;
   group: string;
   label: string;
   description: string;
-}
+} & ({ type: "boolean" } | { type: "select"; default: string; options: { value: string; label: string }[] });
 
 export const DEVELOPER_OPTIONS: readonly DeveloperOptionDef[] = [
   {
-    key: "widgetForceCharacter",
-    group: "ウィジェット",
-    label: "小サイズで、いつもさぶろーを出す",
+    key: "widgetCharacterOverlay",
+    type: "select",
+    group: "ウィジェットのさぶろー",
+    label: "画像の上に重ねて出すもの",
     description:
-      "小サイズのウィジェットは、ふだんは差し迫ったもの(ミルクの目安や気圧の注意)を大きく出し、何も無いときだけさぶろーと一言を出します。オンにすると、いつもさぶろーと一言を出します(見た目の確認用。自分のウィジェットだけ)。",
+      "差し迫ったものが無いときに出す、さぶろーの画像の上に重ねるものです(見た目を試すため。自分のウィジェットだけ)。",
+    default: "none",
+    options: [
+      { value: "none", label: "画像だけ" },
+      { value: "headline", label: "名前と生後の日数" },
+      { value: "headline_line", label: "名前と生後の日数と、さぶろーの一言" },
+    ],
   },
 ];
 
-export type DeveloperOptions = Record<string, boolean>;
+export type DeveloperOptions = Record<string, boolean | string>;
 
 export interface DeveloperState {
   /** 「開発者向け」のボタンを出すか */
@@ -52,6 +59,9 @@ export function normalizeDeveloperState(value: unknown): DeveloperState {
   const v = (value && typeof value === "object" ? value : {}) as { enabled?: unknown; options?: unknown };
   const raw = (v.options && typeof v.options === "object" ? v.options : {}) as Record<string, unknown>;
   const options: DeveloperOptions = {};
-  for (const def of DEVELOPER_OPTIONS) options[def.key] = raw[def.key] === true;
+  for (const def of DEVELOPER_OPTIONS) {
+    if (def.type === "boolean") options[def.key] = raw[def.key] === true;
+    else options[def.key] = def.options.some((o) => o.value === raw[def.key]) ? (raw[def.key] as string) : def.default;
+  }
   return { enabled: v.enabled === true, options };
 }

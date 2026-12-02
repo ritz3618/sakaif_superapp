@@ -6,11 +6,9 @@
 import { useEffect, useState } from "react";
 import {
   buildOpenUrl,
-  ELAPSED_STYLE_LABEL,
   OPEN_MODE_LABEL,
   openTemplate,
   widgetLoaderCode,
-  type WidgetElapsedStyle,
   type WidgetOpenMode,
   type WidgetOptions,
   type WidgetSettingsResponse,
@@ -300,34 +298,39 @@ export function WidgetPage() {
                 )}
                 <p className="note widget-url">ホームを開くときの URL(今の設定): {sample}</p>
               </div>
-              <div className="setting">
-                <div className="setting__head">
-                  <span className="setting__label">経過時間の出し方</span>
-                </div>
-                <div className="setting__inputs">
-                  <select
-                    value={options.elapsed}
-                    disabled={busy}
-                    onChange={(e) => void saveOptions({ ...options, elapsed: e.target.value as WidgetElapsedStyle })}
-                    aria-label="経過時間の出し方"
-                  >
-                    {(Object.keys(ELAPSED_STYLE_LABEL) as WidgetElapsedStyle[]).map((style) => (
-                      <option key={style} value={style}>
-                        {ELAPSED_STYLE_LABEL[style]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <p className="note">「iPhone が進める」は、ウィジェットの更新を待たずに表示が進みます。見づらいときは、ほかの出し方を試してください。</p>
-              </div>
               {optionsMessage && <p className="message">{optionsMessage}</p>}
             </>
           )}
         </section>
 
         <section className="panel">
+          <h2>5. さぶろー</h2>
+          {options && (
+            <div className="setting">
+              <div className="setting__head">
+                <span className="setting__label">差し迫ったものが無いとき、さぶろーを出す</span>
+                <label className="switch">
+                  <input
+                    type="checkbox"
+                    checked={options.idleCharacter}
+                    disabled={busy}
+                    onChange={(e) => void saveOptions({ ...options, idleCharacter: e.target.checked })}
+                  />
+                  <span className="switch__track" aria-hidden="true" />
+                  <span className="visually-hidden">差し迫ったものが無いとき、さぶろーを出す</span>
+                </label>
+              </div>
+              <p className="note">
+                ミルクの目安の30分前や、気圧の注意以上の3時間前など、差し迫ったものが無いときに、ホーム画面のウィジェット(小・中・大)全体を、さぶろーの画像にします。
+                画像は、ウィジェット用に登録したもの(最大10枚)からランダムに選びます。オフにすると、いつも記録と気圧を出します(自分のウィジェットだけ)。
+              </p>
+            </div>
+          )}
+        </section>
+
+        <section className="panel">
           <h2>ウィジェットに出るもの</h2>
-          <p className="note">この順に並びます。ロック画面の長方形は上から3つ、ホーム画面の中サイズは4つです。小サイズは、いちばん差し迫ったものを大きく出します。</p>
+          <p className="note">この順に並びます。ロック画面の長方形は ミルク・おむつ・気圧 の3行、ホーム画面の中・大サイズは、経過時間の項目を横に並べ、その下に気圧を出します。小サイズは、いちばん差し迫ったものを大きく出します。</p>
           <ol className="widget-steps">
             {state?.items.map((item) => (
               <li key={`${item.featureName}-${item.label}`}>

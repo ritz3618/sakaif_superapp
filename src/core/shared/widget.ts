@@ -55,6 +55,8 @@ export interface WidgetItemValue {
   focusFrom?: string | null;
   /** 見出しの前に付ける絵文字(中サイズの横並び・小サイズ。ロック画面には出さない) */
   icon?: string | null;
+  /** 中・大サイズの横並びで、補足の下に出す集計(絵文字つき。例: { icon: "🥛", text: "720ml" }) */
+  stats?: { icon: string; text: string }[] | null;
   /** 小サイズで大きく出すときの見出しと補足。big が無ければ、経過時間(または残り)を大きく出す */
   focus?: { title: string; big?: string | null; sub?: string | null } | null;
 }
@@ -104,23 +106,21 @@ export interface FeatureWidgetData {
 /** 押したときの開き方(人ごとの設定) */
 export type WidgetOpenMode = "webapp" | "shortcut" | "safari" | "custom";
 
-/** 経過時間の出し方。relative: 「2時間10分」(iOS が進める)/ timer: 「2:10:05」(iOS が進める)/ static: 更新したときの値 */
-export type WidgetElapsedStyle = "relative" | "timer" | "static";
-
 export interface WidgetOptions {
   open: WidgetOpenMode;
   /** ショートカット経由のときの、ショートカットの名前 */
   shortcutName: string;
   /** 自分で決めた形({host} と {path} を入れる) */
   customTemplate: string;
-  elapsed: WidgetElapsedStyle;
+  /** 差し迫ったものが無いとき、ホーム画面のウィジェットをさぶろーの画像にする(2026-12-02 ユーザー決定。初期値はオン) */
+  idleCharacter: boolean;
 }
 
 export const DEFAULT_WIDGET_OPTIONS: WidgetOptions = {
   open: "webapp",
   shortcutName: "SABU6を開く",
   customTemplate: "webapp://{host}{path}",
-  elapsed: "relative",
+  idleCharacter: true,
 };
 
 /** 押したときの URL の形。{host} はホスト名、{path} は開く画面のパス(/ で始まる) */
@@ -137,12 +137,6 @@ export const OPEN_MODE_LABEL: Record<WidgetOpenMode, string> = {
   custom: "自分で決めた形",
 };
 
-export const ELAPSED_STYLE_LABEL: Record<WidgetElapsedStyle, string> = {
-  relative: "2時間10分(iPhone が進める)",
-  timer: "2:10:05(iPhone が進める)",
-  static: "更新したときの値(進まない)",
-};
-
 /** 押したときの URL の形(人ごとの設定から) */
 export function openTemplate(options: WidgetOptions): string {
   return options.open === "custom" ? options.customTemplate : OPEN_TEMPLATES[options.open];
@@ -157,7 +151,6 @@ export function buildOpenUrl(template: string, host: string, path: string, short
 }
 
 const OPEN_MODES: readonly WidgetOpenMode[] = ["webapp", "shortcut", "safari", "custom"];
-const ELAPSED_STYLES: readonly WidgetElapsedStyle[] = ["relative", "timer", "static"];
 
 /** 保存されていた値を、足りない分を既定で補って読む */
 export function normalizeWidgetOptions(value: unknown): WidgetOptions {
@@ -167,7 +160,7 @@ export function normalizeWidgetOptions(value: unknown): WidgetOptions {
     shortcutName: typeof v.shortcutName === "string" && v.shortcutName.trim() ? v.shortcutName.trim() : DEFAULT_WIDGET_OPTIONS.shortcutName,
     customTemplate:
       typeof v.customTemplate === "string" && v.customTemplate.trim() ? v.customTemplate.trim() : DEFAULT_WIDGET_OPTIONS.customTemplate,
-    elapsed: ELAPSED_STYLES.includes(v.elapsed as WidgetElapsedStyle) ? (v.elapsed as WidgetElapsedStyle) : DEFAULT_WIDGET_OPTIONS.elapsed,
+    idleCharacter: typeof v.idleCharacter === "boolean" ? v.idleCharacter : DEFAULT_WIDGET_OPTIONS.idleCharacter,
   };
 }
 
@@ -176,7 +169,7 @@ export function validateWidgetOptions(value: unknown): { ok: true; value: Widget
   if (!value || typeof value !== "object") return { ok: false, error: "設定の形式が正しくありません" };
   const v = value as Record<string, unknown>;
   if (!OPEN_MODES.includes(v.open as WidgetOpenMode)) return { ok: false, error: "開き方が正しくありません" };
-  if (!ELAPSED_STYLES.includes(v.elapsed as WidgetElapsedStyle)) return { ok: false, error: "経過時間の出し方が正しくありません" };
+  if (typeof v.idleCharacter !== "boolean") return { ok: false, error: "さぶろーを出すかの値が正しくありません" };
   if (typeof v.shortcutName !== "string" || !v.shortcutName.trim() || v.shortcutName.length > 60) {
     return { ok: false, error: "ショートカットの名前は1〜60文字にしてください" };
   }
@@ -204,9 +197,28 @@ export interface WidgetResponse {
   character: { version: number } | null;
   unread: number;
   open: { template: string; host: string; shortcutName: string };
-  elapsed: WidgetElapsedStyle;
-  /** 開発者向け設定(見た目の確認用)。forceCharacter: 小サイズでいつもさぶろーを出す */
-  debug?: { forceCharacter: boolean };
+  /** ウィジェット用のさぶろーの画像(最大10枚。iPhone 側でランダムに1枚選び、一度取った画像は保存して使い回す) */
+  images: { id: number }[];
+  /** 差し迫ったものが無いとき、ホーム画面のウィジェットをさぶろーの画像にするか(人ごとの設定) */
+  idleCharacter: boolean;
+  /** さぶろーの画像の上に重ねて出すもの(開発者向け設定。見た目を試すため) */
+  overlay: WidgetOverlay;
+}
+
+/** さぶろーの画像の上に重ねるもの。none: 画像だけ / headline: 名前と生後日数 / headline_line: それに一言も */
+export type WidgetOverlay = "none" | "headline" | "headline_line";
+
+/** ウィジェット用のさぶろーの画像の枚数の上限 */
+export const WIDGET_IMAGE_MAX = 10;
+/** ウィジェット用の画像の大きさの上限(画面側で長い辺を 1200px に縮め、JPEG にしてから送る) */
+export const WIDGET_IMAGE_MAX_BYTES = 1_500_000;
+export const WIDGET_IMAGE_MAX_SIDE = 1200;
+
+export interface WidgetImageInfo {
+  id: number;
+  width: number;
+  height: number;
+  createdAt: string;
 }
 
 /** 設定の「ウィジェット」画面が読むもの(/api/core/widget) */

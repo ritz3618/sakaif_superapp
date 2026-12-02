@@ -27,6 +27,7 @@ export function sampleResponse(scene: SampleScene): { now: number; data: WidgetR
   });
   const piyolog = piyologWidget(
     {
+      babyName: "テスト",
       birthDate: "2026-10-18",
       feeding: { at: now - (scene === "feeding" ? 170 : 70) * MINUTE, value: 120, unit: "ml" },
       diaper: { at: now - 45 * MINUTE },
@@ -34,6 +35,7 @@ export function sampleResponse(scene: SampleScene): { now: number; data: WidgetR
       feedingIntervalMinutes: 180,
       diaperIntervalMinutes: 180,
       activityLimitMinutes: 90,
+      today: { feedingCount: 6, feedingMl: 640, feedingMlCount: 6, sleepMinutes: 340, peeCount: 5, poopCount: 2, awakeMinutes: 380 },
       room: scene === "feeding" ? [{ metric: "temperature", at: now - 5 * MINUTE, value: 19.2 }] : [],
       roomThresholds: { temperatureLow: 20, temperatureHigh: 26, humidityLow: 40, humidityHigh: 60 },
     },
@@ -58,7 +60,9 @@ export function sampleResponse(scene: SampleScene): { now: number; data: WidgetR
       character: { version: 1 },
       unread: scene === "feeding" ? 2 : 0,
       open: { template: OPEN_TEMPLATES.webapp, host: "sabu6.example.invalid", shortcutName: "SABU6を開く" },
-      elapsed: "relative",
+      images: scene === "calm" ? [{ id: 1 }, { id: 2 }] : [],
+      idleCharacter: true,
+      overlay: "headline",
     },
   };
 }

@@ -25,7 +25,7 @@ import {
 import { features } from "../src/features/registry";
 import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
-import { ageInDays, piyologWidget, type WidgetInput } from "../src/features/piyolog/server/widget";
+import { ageInDays, ageInMonthsDays, piyologWidget, type WidgetInput } from "../src/features/piyolog/server/widget";
 import { DEFAULT_THRESHOLDS, HOUR_MS } from "../src/features/weather/shared/judge";
 import type { HourPoint } from "../src/features/weather/shared/types";
 import { pressureItem, weatherWidget } from "../src/features/weather/shared/widget-values";
@@ -50,7 +50,10 @@ const script = loadScript() as unknown as {
   effectiveLevel(item: Partial<WidgetItemValue>, now: number): string;
   pickFocus(items: Partial<WidgetItemValue>[], now: number): Partial<WidgetItemValue> | null;
   formatSpan(ms: number): string;
-  staticMain(item: Partial<WidgetItemValue>, now: number): string;
+  staticMain(item: Partial<WidgetItemValue>, now: number, withText?: boolean): string;
+  showsCharacter(data: { items: Partial<WidgetItemValue>[]; idleCharacter?: boolean }, now: number, parameter: string | null): boolean;
+  pickImage(images: { id: number }[], random: number): { id: number } | null;
+  valueAt(points: [number, number][], t: number): number | null;
   buildOpenUrl(template: string, host: string, path: string, name: string): string;
   nextRefresh(data: { items: Partial<WidgetItemValue>[] }, now: number): number;
   pickChart(charts: { label: string }[], parameter: string | null): { label: string } | null;
@@ -167,20 +170,20 @@ describe("Scriptable の本体の計算", () => {
   });
 
   it("固定の文字の経過時間・残り", () => {
-    expect(script.formatSpan(45 * MINUTE)).toBe("45分");
-    expect(script.formatSpan(130 * MINUTE)).toBe("2時間10分");
-    expect(script.formatSpan(120 * MINUTE)).toBe("2時間");
-    expect(script.formatSpan(27 * HOUR_MS)).toBe("1日3時間");
-    expect(script.staticMain({ since: iso(now - 130 * MINUTE), text: "120ml" }, now)).toBe("2時間10分 120ml");
-    expect(script.staticMain({ until: iso(now + 25 * MINUTE) }, now)).toBe("あと25分");
-    expect(script.staticMain({ until: iso(now - 5 * MINUTE) }, now)).toBe("5分超過");
+    expect(script.formatSpan(45 * MINUTE)).toBe("45m");
+    expect(script.formatSpan(135 * MINUTE)).toBe("2h 15m");
+    expect(script.formatSpan(120 * MINUTE)).toBe("2h 0m");
+    expect(script.formatSpan(27 * HOUR_MS)).toBe("1d 3h");
+    expect(script.staticMain({ since: iso(now - 135 * MINUTE), text: "120ml" }, now)).toBe("2h 15m前 120ml");
+    expect(script.staticMain({ since: iso(now - 135 * MINUTE), text: "120ml" }, now, false)).toBe("2h 15m前");
+    expect(script.staticMain({ until: iso(now + 25 * MINUTE) }, now)).toBe("あと25m");
+    expect(script.staticMain({ until: iso(now - 5 * MINUTE) }, now)).toBe("5m超過");
     expect(script.staticMain({ text: "穏やか" }, now)).toBe("穏やか");
   });
 
-  it("次の更新は15分後。それより前に目立たせ方が変わるならその時刻(ただし5分より先)", () => {
-    expect(script.nextRefresh({ items: [] }, now)).toBe(now + 15 * MINUTE);
-    expect(script.nextRefresh({ items: [{ warnFrom: iso(now + 8 * MINUTE) }] }, now)).toBe(now + 8 * MINUTE);
-    expect(script.nextRefresh({ items: [{ until: iso(now + 2 * MINUTE) }] }, now)).toBe(now + 5 * MINUTE);
+  it("次の更新は5分後(経過時間を更新したときの値で出すため、短めに頼む。実際の間隔は iOS が決める)", () => {
+    expect(script.nextRefresh({ items: [] }, now)).toBe(now + 5 * MINUTE);
+    expect(script.nextRefresh({ items: [{ warnFrom: iso(now + 2 * MINUTE) }] }, now)).toBe(now + 5 * MINUTE);
   });
 
   it("グラフは Parameter の名前で選ぶ(「グラフ」なら最初のもの)", () => {
@@ -194,7 +197,8 @@ describe("Scriptable の本体の計算", () => {
 
   it("グラフの範囲と縦軸(幅は6hPa以上)、日本時間の目盛り", () => {
     const w = script.chartWindow("medium", now);
-    expect([(w.to - w.from) / HOUR_MS, (now - w.from) / HOUR_MS]).toEqual([48, 6]);
+    // どの大きさでも、今の2時間前から24時間後まで
+    expect([(w.to - w.from) / HOUR_MS, (now - w.from) / HOUR_MS]).toEqual([26, 2]);
     expect(script.valueRange([1012, 1013])).toEqual({ min: 1009, max: 1016 });
     expect(script.valueRange([1000, 1020])).toEqual({ min: 999, max: 1021 });
     expect(script.jstHour(now)).toBe(12);
@@ -206,7 +210,9 @@ describe("Scriptable の本体の計算", () => {
 describe("育児ログの値", () => {
   const now = Date.parse("2026-12-01T03:00:00Z"); // 日本時間 12:00
   const input = (over: Partial<WidgetInput> = {}): WidgetInput => ({
+    babyName: "",
     birthDate: null,
+    today: null,
     feeding: { at: now - 150 * MINUTE, value: 120, unit: "ml" }, // 9:30
     diaper: { at: now - 45 * MINUTE },
     sleep: { at: now - 60 * MINUTE, type: "WakeUp" },
@@ -237,11 +243,20 @@ describe("育児ログの値", () => {
 
   it("活動限界: 起きていれば残り、寝ていれば睡眠の経過", () => {
     const awake = piyologWidget(input(), now).items!.find((i) => i.key === "awake")!;
-    expect(awake).toMatchObject({ label: "活動", until: "2026-12-01T03:30:00.000Z", sub: "11:00起床", level: "normal" });
+    expect(awake).toMatchObject({ label: "活動", icon: "🧸", since: "2026-12-01T02:00:00.000Z", sub: "次 12:30", level: "normal", warnFrom: "2026-12-01T03:30:00.000Z" });
     const asleep = piyologWidget(input({ sleep: { at: now - 20 * MINUTE, type: "Sleep" } }), now).items!.find((i) => i.key === "awake")!;
     expect(asleep).toMatchObject({ label: "睡眠", since: "2026-12-01T02:40:00.000Z" });
     expect(piyologWidget(input({ sleep: null }), now).items!.map((i) => i.key)).toEqual(["feeding", "diaper"]);
-    expect(piyologWidget(input(), now).items!.find((i) => i.key === "diaper")).toMatchObject({ sub: "前回 11:15" });
+    expect(piyologWidget(input(), now).items!.find((i) => i.key === "diaper")).toMatchObject({ icon: "🧷", sub: "次 14:15" });
+  });
+
+  it("今日の集計を、絵文字つきで添える(ミルクの回数と量、睡眠と活動の時間、うんちとおしっこの回数)", () => {
+    const today = { feedingCount: 6, feedingMl: 640, feedingMlCount: 6, sleepMinutes: 340, peeCount: 5, poopCount: 2, awakeMinutes: 65 };
+    const items = piyologWidget(input({ today }), now).items!;
+    expect(items.find((i) => i.key === "feeding")!.stats).toEqual([{ icon: "🔢", text: "6回" }, { icon: "🥛", text: "640ml" }]);
+    expect(items.find((i) => i.key === "awake")!.stats).toEqual([{ icon: "😴", text: "5h 40m" }, { icon: "☀️", text: "1h 5m" }]);
+    expect(items.find((i) => i.key === "diaper")!.stats).toEqual([{ icon: "💩", text: "2回" }, { icon: "💧", text: "5回" }]);
+    expect(piyologWidget(input(), now).items![0]!.stats).toBeNull();
   });
 
   it("生後の日数: 生まれた日を0日として、日本時間の日付で数える。誕生日が無ければ出さない", () => {
@@ -253,8 +268,21 @@ describe("育児ログの値", () => {
     expect(ageInDays("2026/10/18", now)).toBeNull();
     // 日本時間の 0:00 を過ぎたら1日進む(UTC では前日の 15:00)
     expect(ageInDays("2026-12-01", Date.parse("2026-12-01T15:00:00Z"))).toBe(1);
-    expect(piyologWidget(input({ birthDate: "2026-10-18" }), now).headline).toEqual(["生後44日"]);
+    expect(piyologWidget(input({ birthDate: "2026-10-18", babyName: "テスト" }), now).headline).toEqual(["テスト (生後 1カ月 13日)"]);
+    expect(piyologWidget(input({ birthDate: "2026-10-18" }), now).headline).toEqual(["生後 1カ月 13日"]);
     expect(piyologWidget(input(), now).headline).toEqual([]);
+  });
+
+  it("生後の月数と日数: 同じ日付で1カ月。その日が無い月は月末とみなす", () => {
+    const at = (day: string) => Date.parse(`${day}T03:00:00Z`);
+    expect(ageInMonthsDays("2026-10-18", at("2026-10-18"))).toEqual({ months: 0, days: 0 });
+    expect(ageInMonthsDays("2026-10-18", at("2026-11-17"))).toEqual({ months: 0, days: 30 });
+    expect(ageInMonthsDays("2026-10-18", at("2026-11-18"))).toEqual({ months: 1, days: 0 });
+    expect(ageInMonthsDays("2026-10-18", at("2027-10-20"))).toEqual({ months: 12, days: 2 });
+    expect(ageInMonthsDays("2027-01-31", at("2027-02-28"))).toEqual({ months: 1, days: 0 });
+    expect(ageInMonthsDays("2027-01-31", at("2027-03-30"))).toEqual({ months: 1, days: 30 });
+    expect(ageInMonthsDays("2027-01-31", at("2027-03-31"))).toEqual({ months: 2, days: 0 });
+    expect(ageInMonthsDays(null, at("2027-03-31"))).toBeNull();
   });
 
   it("室温・湿度は基準の外のときだけ、新しい値で出す", () => {
@@ -338,7 +366,7 @@ describe("Access の外の口(/api/widget)", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     const body = (await res.json()) as WidgetResponse;
-    expect(body).toMatchObject({ v: 1, unread: 0, character: null, open: { template: OPEN_TEMPLATES.webapp, host: "sabu6.example.invalid" }, elapsed: "relative" });
+    expect(body).toMatchObject({ v: 1, unread: 0, character: null, open: { template: OPEN_TEMPLATES.webapp, host: "sabu6.example.invalid" }, images: [], idleCharacter: true, overlay: "none" });
     // 機能の設定が無い(フィードURL・地点が無い)ので、項目は無い
     expect(body.items).toEqual([]);
     const row = await db.prepare("SELECT last_used_at FROM core_widget_keys WHERE user_id = 1").first<{ last_used_at: string | null }>();
@@ -452,32 +480,107 @@ describe("開発者向け設定", () => {
     expect(consecutiveTaps([0, 500, 1000, 1400])).toBe(4);
     expect(consecutiveTaps([0, 500, 5000, 5300])).toBe(2);
     expect(consecutiveTaps([])).toBe(0);
-    expect(normalizeDeveloperState({ enabled: true, options: { widgetForceCharacter: true, unknown: true } })).toEqual({
+    expect(normalizeDeveloperState({ enabled: true, options: { widgetCharacterOverlay: "headline", unknown: true } })).toEqual({
       enabled: true,
-      options: { widgetForceCharacter: true },
+      options: { widgetCharacterOverlay: "headline" },
     });
-    expect(normalizeDeveloperState(null)).toEqual({ enabled: false, options: { widgetForceCharacter: false } });
+    expect(normalizeDeveloperState({ options: { widgetCharacterOverlay: "nope" } }).options.widgetCharacterOverlay).toBe("none");
+    expect(normalizeDeveloperState(null)).toEqual({ enabled: false, options: { widgetCharacterOverlay: "none" } });
   });
 
-  it("小サイズ: 開発者向け設定がオンなら、差し迫ったものがあってもさぶろーを出す", async () => {
-    const { now, data } = sampleResponse("feeding");
+  it("差し迫ったものが無いときは、ウィジェット全体をさぶろーの画像にする(設定でオフにできる)", async () => {
     const origin = "https://sabu6.example.invalid";
-    const respond = (d: unknown) => (url: string) =>
-      url.endsWith("/data") ? { status: 200, body: JSON.stringify(d) } : { status: 200, body: "png" };
-    vi.useFakeTimers({ now, toFake: ["Date"] });
+    const requests: string[] = [];
+    const respond = (d: unknown) => (url: string) => {
+      requests.push(url);
+      return url.endsWith("/data") ? { status: 200, body: JSON.stringify(d) } : { status: 200, body: "jpeg" };
+    };
+    const calm = sampleResponse("calm");
+    vi.useFakeTimers({ now: calm.now, toFake: ["Date"] });
     try {
-      const normal = await runWidgetScript(scriptSource, origin, { family: "small", key: generateWidgetKey(), respond: respond(data) });
-      expect(widgetHtml(normal.widget, "small", "light", now)).toContain("ミルク・次");
-      const forced = await runWidgetScript(scriptSource, origin, {
-        family: "small",
-        key: generateWidgetKey(),
-        respond: respond({ ...data, debug: { forceCharacter: true } }),
-      });
-      expect(widgetHtml(forced.widget, "small", "light", now)).toContain("さぶろー");
-      const byParameter = await runWidgetScript(scriptSource, origin, { family: "small", parameter: "さぶろー", key: generateWidgetKey(), respond: respond(data) });
-      expect(widgetHtml(byParameter.widget, "small", "light", now)).not.toContain("ミルク・次");
+      for (const family of ["small", "medium", "large"] as const) {
+        const r = await runWidgetScript(scriptSource, origin, { family, key: generateWidgetKey(), respond: respond(calm.data) });
+        const html = widgetHtml(r.widget, family, "light", calm.now);
+        expect(html, family).toContain("さぶろーの画像");
+        // 重ねるもの: 開発者向け設定の「名前と生後の日数」
+        expect(html, family).toContain("テスト (生後 1カ月 13日)");
+      }
+      expect(requests.some((u) => /\/api\/widget\/image\/[12]$/.test(u))).toBe(true);
+      const off = await runWidgetScript(scriptSource, origin, { family: "medium", key: generateWidgetKey(), respond: respond({ ...calm.data, idleCharacter: false }) });
+      const offHtml = widgetHtml(off.widget, "medium", "light", calm.now);
+      expect(offHtml).not.toContain("さぶろーの画像");
+      expect(offHtml).toMatch(/2h 0m前|1h 10m前/);
     } finally {
       vi.useRealTimers();
     }
+    const feeding = sampleResponse("feeding");
+    vi.useFakeTimers({ now: feeding.now, toFake: ["Date"] });
+    try {
+      const busy = await runWidgetScript(scriptSource, origin, { family: "medium", key: generateWidgetKey(), respond: respond(feeding.data) });
+      expect(widgetHtml(busy.widget, "medium", "light", feeding.now)).toContain("🍼 ミルク");
+      const byParameter = await runWidgetScript(scriptSource, origin, { family: "medium", parameter: "さぶろー", key: generateWidgetKey(), respond: respond(feeding.data) });
+      expect(widgetHtml(byParameter.widget, "medium", "light", feeding.now)).not.toContain("🍼 ミルク");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("さぶろーを出すかの判定、画像の選び方、グラフの今の値", () => {
+    const now = Date.parse("2026-12-01T03:00:00Z");
+    const soon = { focusFrom: new Date(now - 1).toISOString() };
+    expect(script.showsCharacter({ items: [{}] }, now, null)).toBe(true);
+    expect(script.showsCharacter({ items: [soon] }, now, null)).toBe(false);
+    expect(script.showsCharacter({ items: [{}], idleCharacter: false }, now, null)).toBe(false);
+    expect(script.showsCharacter({ items: [soon], idleCharacter: false }, now, "さぶろー")).toBe(true);
+    expect(script.pickImage([], 0.5)).toBeNull();
+    expect(script.pickImage([{ id: 1 }, { id: 2 }, { id: 3 }], 0.99)).toEqual({ id: 3 });
+    expect(script.pickImage([{ id: 1 }, { id: 2 }, { id: 3 }], 0)).toEqual({ id: 1 });
+    expect(script.valueAt([[0, 1000], [10, 1010]], 5)).toBe(1005);
+    expect(script.valueAt([[0, 1000], [10, 1010]], 20)).toBeNull();
+  });
+});
+
+describe("ウィジェット用のさぶろーの画像", () => {
+  /** 幅と高さだけを持つ、最小の JPEG の頭(SOF0) */
+  const fakeJpeg = (w: number, h: number) =>
+    Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, h >> 8, h & 255, w >> 8, w & 255, 0x03, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+  it("JPEG の幅と高さを読む", async () => {
+    const { parseJpegSize } = await import("../src/core/server/routes/widget-routes");
+    expect(parseJpegSize(fakeJpeg(1200, 900))).toEqual({ width: 1200, height: 900 });
+    expect(parseJpegSize(Uint8Array.from([0x89, 0x50]))).toBeNull();
+  });
+
+  it("登録・一覧・削除。10枚まで、大きすぎる画像は断る。ウィジェットからは合言葉で読める", async () => {
+    const db = createFakeD1();
+    await applyMigrations(db, [...coreMigrations, ...featureMigrations]);
+    const env = { DB: db, ASSETS: { fetch: async () => new Response("") } as unknown as Fetcher, AUTH_MODE: "dev", DEV_USER_EMAIL: "a@example.invalid" } as Env;
+    const core = createCore({ features, servers: featureServers, featureMigrations });
+    const call = (path: string, init?: RequestInit) =>
+      core.fetch!(new Request(`http://localhost${path}`, init) as never, env, {} as ExecutionContext) as Promise<Response>;
+    const post = (bytes: Uint8Array) =>
+      call("/api/core/widget/images", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: b64(bytes) }) });
+
+    expect((await post(fakeJpeg(1300, 800))).status).toBe(400); // 長い辺が 1200px を超える
+    expect((await post(Uint8Array.from([1, 2, 3]))).status).toBe(400);
+    for (let i = 0; i < 10; i++) expect((await post(fakeJpeg(1200, 900))).status).toBe(200);
+    expect((await post(fakeJpeg(1200, 900))).status).toBe(400); // 11枚目
+    const list = (await (await call("/api/core/widget/images")).json()) as { id: number; width: number }[];
+    expect(list).toHaveLength(10);
+    expect(list[0]).toMatchObject({ width: 1200, height: 900 });
+    expect((await call(`/api/core/widget/images/${list[0]!.id}`, { method: "DELETE" })).status).toBe(200);
+    expect(((await (await call("/api/core/widget/images")).json()) as unknown[]).length).toBe(9);
+
+    // ウィジェットからは合言葉で読む。値にも画像の一覧が入る
+    const key = generateWidgetKey();
+    await db.prepare("INSERT INTO core_widget_keys (user_id, key_hash, created_at) VALUES (1, ?, '2026-12-02T00:00:00Z')").bind(await hashWidgetKey(key)).run();
+    const id = list[1]!.id;
+    expect((await call(`/api/widget/image/${id}`)).status).toBe(401);
+    const image = await call(`/api/widget/image/${id}`, { headers: { Authorization: `Bearer ${key}` } });
+    expect(image.status).toBe(200);
+    expect(image.headers.get("Content-Type")).toBe("image/jpeg");
+    const data = (await (await call("/api/widget/data", { headers: { Authorization: `Bearer ${key}` } })).json()) as WidgetResponse;
+    expect(data.images).toHaveLength(9);
   });
 });

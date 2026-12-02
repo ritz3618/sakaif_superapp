@@ -21,8 +21,13 @@ import {
   normalizeWidgetOptions,
   openTemplate,
   validateWidgetOptions,
+  WIDGET_IMAGE_MAX,
+  WIDGET_IMAGE_MAX_BYTES,
+  WIDGET_IMAGE_MAX_SIDE,
   WIDGET_SCRIPT_MARKER,
   type FeatureWidgetData,
+  type WidgetImageInfo,
+  type WidgetOverlay,
   type WidgetOptions,
   type WidgetResponse,
   type WidgetSettingsResponse,
@@ -32,6 +37,8 @@ import { ownedSources, sharedData } from "../data";
 import type { AppBindings, User } from "../env";
 import { featureSettings, type SettingsNamespace } from "../settings";
 import { unreadNotificationCount } from "./notification-routes";
+import { base64UrlToBytes } from "../encoding";
+import { parsePngSize } from "../png";
 import { readDeveloperState } from "./developer-routes";
 import widgetScript from "../widget/scriptable-widget.js?raw";
 
@@ -147,11 +154,12 @@ export async function buildWidgetResponse(
   }
   items.sort((a, b) => orders.get(a.id)! - orders.get(b.id)!);
 
-  const [unread, version, options, developer] = await Promise.all([
+  const [unread, version, options, developer, images] = await Promise.all([
     unreadNotificationCount(db, user.id),
     characterVersion(db),
     readWidgetOptions(db, user.id),
     readDeveloperState(db, user.id),
+    db.prepare("SELECT id FROM core_widget_images ORDER BY id").all<{ id: number }>(),
   ]);
   return {
     v: 1,
@@ -164,9 +172,35 @@ export async function buildWidgetResponse(
     character: version !== null ? { version } : null,
     unread,
     open: { template: openTemplate(options), host, shortcutName: options.shortcutName },
-    elapsed: options.elapsed,
-    debug: { forceCharacter: developer.options.widgetForceCharacter === true },
+    images: images.results.map((r) => ({ id: r.id })),
+    idleCharacter: options.idleCharacter,
+    overlay: developer.options.widgetCharacterOverlay as WidgetOverlay,
   };
+}
+
+async function widgetImageResponse(db: D1Database, id: number): Promise<Response> {
+  const row = Number.isInteger(id)
+    ? await db.prepare("SELECT data, mime FROM core_widget_images WHERE id = ?").bind(id).first<{ data: ArrayBuffer | number[]; mime: string }>()
+    : null;
+  if (!row) return Response.json({ error: "画像が見つかりません" }, { status: 404 });
+  const bytes = row.data instanceof ArrayBuffer ? new Uint8Array(row.data) : Uint8Array.from(row.data);
+  return new Response(bytes, { headers: { "Content-Type": row.mime, "Cache-Control": "private, max-age=31536000, immutable" } });
+}
+
+/** JPEG の幅と高さ(SOF の印を探す)。読めなければ null */
+export function parseJpegSize(bytes: Uint8Array): { width: number; height: number } | null {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let i = 2;
+  while (i + 9 < bytes.length) {
+    if (bytes[i] !== 0xff) return null;
+    const marker = bytes[i + 1]!;
+    const length = (bytes[i + 2]! << 8) | bytes[i + 3]!;
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      return { height: (bytes[i + 5]! << 8) | bytes[i + 6]!, width: (bytes[i + 7]! << 8) | bytes[i + 8]! };
+    }
+    i += 2 + length;
+  }
+  return null;
 }
 
 function bearer(header: string | undefined): string {
@@ -202,6 +236,13 @@ export function registerWidgetPublicRoutes(app: Hono<AppBindings>, deps: WidgetD
     if (!row) return c.json({ error: "画像が登録されていません" }, 404);
     const png = row.png instanceof ArrayBuffer ? new Uint8Array(row.png) : Uint8Array.from(row.png);
     return new Response(png, { headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } });
+  });
+
+  // ウィジェット用のさぶろーの画像(合言葉が必要。画像は変わらないので、iPhone 側は ID ごとに保存して使い回す)
+  app.get("/api/widget/image/:id", async (c) => {
+    const user = await userForWidgetKey(c.env.DB, bearer(c.req.header("Authorization")));
+    if (!user) return c.json({ error: "合言葉が違います", reason: "bad_key" }, 401);
+    return widgetImageResponse(c.env.DB, Number(c.req.param("id")));
   });
 
   // この下の口は無い(ログイン確認に回さず、ここで終える)
@@ -246,6 +287,48 @@ export function registerWidgetSettingsRoutes(app: Hono<AppBindings>, features: r
 
   app.delete("/api/core/widget/key", async (c) => {
     await c.env.DB.prepare("DELETE FROM core_widget_keys WHERE user_id = ?").bind(c.get("user").id).run();
+    return c.json({ ok: true });
+  });
+
+  // ---- ウィジェット用のさぶろーの画像(夫婦共通、最大10枚。開発者向け設定の画面から登録する) ----
+  app.get("/api/core/widget/images", async (c) => {
+    const rows = await c.env.DB.prepare("SELECT id, width, height, created_at FROM core_widget_images ORDER BY id").all<{
+      id: number;
+      width: number;
+      height: number;
+      created_at: string;
+    }>();
+    return c.json<WidgetImageInfo[]>(rows.results.map((r) => ({ id: r.id, width: r.width, height: r.height, createdAt: r.created_at })));
+  });
+
+  app.get("/api/core/widget/images/:id", (c) => widgetImageResponse(c.env.DB, Number(c.req.param("id"))));
+
+  app.post("/api/core/widget/images", async (c) => {
+    const user = c.get("user");
+    const body = (await c.req.json().catch(() => null)) as { data?: unknown } | null;
+    if (typeof body?.data !== "string") return c.json({ error: "画像がありません" }, 400);
+    let bytes: Uint8Array;
+    try {
+      bytes = base64UrlToBytes(body.data);
+    } catch {
+      return c.json({ error: "画像の形式が正しくありません" }, 400);
+    }
+    if (bytes.length > WIDGET_IMAGE_MAX_BYTES) return c.json({ error: "画像が大きすぎます" }, 400);
+    const jpeg = parseJpegSize(bytes);
+    const png = jpeg ? null : parsePngSize(bytes);
+    const size = jpeg ?? png;
+    if (!size) return c.json({ error: "JPEG か PNG の画像にしてください" }, 400);
+    if (size.width > WIDGET_IMAGE_MAX_SIDE || size.height > WIDGET_IMAGE_MAX_SIDE) return c.json({ error: "画像が大きすぎます" }, 400);
+    const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM core_widget_images").first<{ n: number }>();
+    if ((count?.n ?? 0) >= WIDGET_IMAGE_MAX) return c.json({ error: `画像は${WIDGET_IMAGE_MAX}枚までです。どれかを消してから足してください` }, 400);
+    await c.env.DB.prepare("INSERT INTO core_widget_images (data, mime, width, height, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(bytes, jpeg ? "image/jpeg" : "image/png", size.width, size.height, new Date().toISOString(), user.id)
+      .run();
+    return c.json({ ok: true });
+  });
+
+  app.delete("/api/core/widget/images/:id", async (c) => {
+    await c.env.DB.prepare("DELETE FROM core_widget_images WHERE id = ?").bind(Number(c.req.param("id"))).run();
     return c.json({ ok: true });
   });
 
