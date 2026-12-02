@@ -193,3 +193,15 @@ describe("設定の種類: 数値と選択肢", () => {
     expect(validateSettingValue(sel, "other").ok).toBe(false);
   });
 });
+
+describe("Access のトークンの検証に失敗したときの説明", () => {
+  it("AUD タグ・チーム名・期限・署名を見分ける", async () => {
+    const { jwtFailureReason } = await import("../src/core/server/auth");
+    const { errors } = await import("jose");
+    expect(jwtFailureReason(new errors.JWTClaimValidationFailed("x", {}, "aud", "check_failed")).code).toBe("aud");
+    expect(jwtFailureReason(new errors.JWTClaimValidationFailed("x", {}, "iss", "check_failed")).code).toBe("iss");
+    expect(jwtFailureReason(new errors.JWTExpired("x", {})).code).toBe("expired");
+    expect(jwtFailureReason(new errors.JWSSignatureVerificationFailed()).code).toBe("signature");
+    expect(jwtFailureReason(new Error("x")).code).toBe("unknown");
+  });
+});
