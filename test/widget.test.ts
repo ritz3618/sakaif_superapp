@@ -46,6 +46,7 @@ function loadScript(): Record<string, (...args: never[]) => unknown> {
   return module.exports._test;
 }
 const script = loadScript() as unknown as {
+  openLabel(open: { template: string; shortcutName: string }): string;
   effectiveLevel(item: Partial<WidgetItemValue>, now: number): string;
   pickFocus(items: Partial<WidgetItemValue>[], now: number): Partial<WidgetItemValue> | null;
   formatSpan(ms: number): string;
@@ -110,6 +111,12 @@ describe("押したときの URL", () => {
       expect(buildOpenUrl(template, "sabu6.example.invalid", "/piyolog/", "SABU6を開く")).toBe(expected);
       expect(script.buildOpenUrl(template, "sabu6.example.invalid", "/piyolog/", "SABU6を開く")).toBe(expected);
     }
+  });
+
+  it("アプリの中のメニューに、今の開き方を出す", () => {
+    expect(script.openLabel({ template: OPEN_TEMPLATES.shortcut, shortcutName: "SABU6を開く" })).toBe("ショートカット経由(「SABU6を開く」)");
+    expect(script.openLabel({ template: OPEN_TEMPLATES.webapp, shortcutName: "x" })).toBe("ホーム画面の SABU6(webapp://)");
+    expect(script.openLabel({ template: OPEN_TEMPLATES.safari, shortcutName: "x" })).toBe("Safari");
   });
 
   it("設定の検査: 自分で決めた形には {path} が要る。足りない値は既定で補う", () => {

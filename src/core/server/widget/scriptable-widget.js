@@ -72,6 +72,15 @@ function buildOpenUrl(template, host, path, shortcutName) {
     .replace(/\{path\}/g, template.startsWith("shortcuts:") ? encodeURIComponent(path) : path);
 }
 
+/** 押したときの開き方の説明(アプリの中のメニューに出す) */
+function openLabel(open) {
+  const t = (open && open.template) || "";
+  if (t.startsWith("shortcuts:")) return `ショートカット経由(「${open.shortcutName}」)`;
+  if (t.startsWith("webapp:")) return "ホーム画面の SABU6(webapp://)";
+  if (t.startsWith("https:")) return "Safari";
+  return `自分で決めた形(${t})`;
+}
+
 /** 次に更新してよい時刻(15分後。それより前に目立たせ方が変わる時刻があれば、その時刻。ただし5分より先) */
 function nextRefresh(data, now) {
   let next = now + REFRESH_MS;
@@ -587,15 +596,28 @@ async function runInApp(origin) {
     ["グラフ(ロック画面)", "accessoryRectangular", "グラフ"],
   ];
   for (;;) {
+    // 押したときの開き方は SABU6 の設定画面で変えるので、毎回読み直して今の設定を出す
+    const result = await loadData(origin, readKey());
+    const data = result.data || null;
     const a = new Alert();
     a.title = "SABU6 のウィジェット";
-    a.message = "合言葉は保存済みです。見たい大きさを選んでください。";
+    a.message = [
+      "合言葉は保存済みです。",
+      data ? `押したときの開き方: ${openLabel(data.open)}` : "SABU6 に接続できませんでした(押したときの開き方を読めません)。",
+      "見たい大きさを選ぶか、押したときの動きを試してください。",
+    ].join("\n");
     for (const [label] of previews) a.addAction(label);
+    a.addAction("押したときの動きを試す(ホームを開く)");
     a.addDestructiveAction("合言葉を入れ直す");
     a.addCancelAction("閉じる");
     const choice = await a.present();
     if (choice === -1) return;
     if (choice === previews.length) {
+      // ウィジェットを押したときと同じ URL を、Scriptable から開く(ウィジェットの更新を待たずに試せる)
+      if (data) Safari.open(itemUrl(data, "/"));
+      return;
+    }
+    if (choice === previews.length + 1) {
       await askKey(origin);
       continue;
     }
@@ -622,5 +644,5 @@ async function main(options) {
 module.exports = {
   main,
   // テスト用(Node から純粋な計算だけを呼ぶ)
-  _test: { effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
+  _test: { openLabel, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
 };
