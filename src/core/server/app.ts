@@ -35,6 +35,7 @@ import { registerHomeRoutes } from "./routes/home-routes";
 import { registerNotificationRoutes } from "./routes/notification-routes";
 import { registerSettingsRoutes } from "./routes/settings-routes";
 import { registerWidgetPublicRoutes, registerWidgetSettingsRoutes } from "./routes/widget-routes";
+import { registerDeveloperRoutes } from "./routes/developer-routes";
 import { LAST_CRON_KEY } from "./scheduler";
 import { featureSettings, type SettingsNamespace } from "./settings";
 import { ownedSources, sharedData } from "./data";
@@ -186,6 +187,7 @@ export function createApp(deps: AppDependencies): Hono<AppBindings> {
   registerSettingsRoutes(app, deps.features, deps.registry);
   registerNotificationRoutes(app, deps.features);
   registerWidgetSettingsRoutes(app, deps.features);
+  registerDeveloperRoutes(app);
 
   // ---- 通知の宛先登録(許可はスーパーアプリ本体で1回だけ行う) ----
   app.get("/api/core/push/public-key", async (c) => {

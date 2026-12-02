@@ -319,7 +319,9 @@ function elementHtml(e: Element, mode: Mode, now: number, accessory: boolean, pa
       e.backgroundColor ? `background:${css(e.backgroundColor, mode)}` : "",
       e.cornerRadius ? `border-radius:${e.cornerRadius}px` : "",
       "min-width:0",
-      "flex:none",
+      // 伸びる余白を持つスタックは、Scriptable と同じく、置かれた場所いっぱいに広がる
+      e.size.width > 0 ? "" : e.children.some((c) => c instanceof WidgetSpacer && c.length === null) ? (parent === "row" ? "flex:1 1 0" : "align-self:stretch") : "flex:none",
+      e.size.width > 0 ? "overflow:hidden" : "",
     ].join(";");
     return `<div style="${style}">${e.children.map((c) => elementHtml(c, mode, now, accessory, e.layout)).join("")}</div>`;
   }

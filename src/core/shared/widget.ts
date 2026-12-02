@@ -53,6 +53,8 @@ export interface WidgetItemValue {
   warnFrom?: string | null;
   /** 小サイズで大きく出し始める時刻(これが無い項目は、小サイズに出さない) */
   focusFrom?: string | null;
+  /** 見出しの前に付ける絵文字(中サイズの横並び・小サイズ。ロック画面には出さない) */
+  icon?: string | null;
   /** 小サイズで大きく出すときの見出しと補足。big が無ければ、経過時間(または残り)を大きく出す */
   focus?: { title: string; big?: string | null; sub?: string | null } | null;
 }
@@ -203,6 +205,8 @@ export interface WidgetResponse {
   unread: number;
   open: { template: string; host: string; shortcutName: string };
   elapsed: WidgetElapsedStyle;
+  /** 開発者向け設定(見た目の確認用)。forceCharacter: 小サイズでいつもさぶろーを出す */
+  debug?: { forceCharacter: boolean };
 }
 
 /** 設定の「ウィジェット」画面が読むもの(/api/core/widget) */

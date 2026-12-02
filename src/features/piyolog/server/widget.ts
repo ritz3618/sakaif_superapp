@@ -7,6 +7,7 @@
  * - 室温・湿度: 行にはせず、基準の外のときだけ短い文で出す(2026-12-01 ユーザー了承)。
  * - 上の段: 設定の誕生日から「生後○日」(生まれた日を0日とする。日本時間の日付で数える)。
  * - 名前は、ぴよログのウィジェットに合わせて「ミルク」「活動」(2026-12-02 ユーザー決定)。
+ *   ひと目で分かるよう絵文字を付ける(🍼 ミルク、🧸 活動、🌙 睡眠、🧷 おむつ。赤ちゃんとハートの絵文字は使わない。11-5 の決まりに合わせた)。
  * 返す値は最小限(名前や1日の量は返さない)。
  */
 import { jstDate, jstTime } from "../../../core/shared/time";
@@ -60,6 +61,7 @@ export function piyologWidget(input: WidgetInput, now: number): FeatureWidgetDat
     items.push({
       key: "feeding",
       label: "ミルク",
+      icon: "🍼",
       since: iso(f.at),
       text: amount,
       sub: `次 ${clock(next)}`,
@@ -69,15 +71,15 @@ export function piyologWidget(input: WidgetInput, now: number): FeatureWidgetDat
       focus: { title: `ミルク・次 ${clock(next)}`, sub: amount ? `前回 ${amount}(${clock(f.at)})` : `前回 ${clock(f.at)}` },
     });
   } else {
-    items.push({ key: "feeding", label: "ミルク", text: "記録なし", level: "normal" });
+    items.push({ key: "feeding", label: "ミルク", icon: "🍼", text: "記録なし", level: "normal" });
   }
 
   const d = input.diaper;
   if (d) {
     const due = d.at + input.diaperIntervalMinutes * MINUTE;
-    items.push({ key: "diaper", label: "おむつ", since: iso(d.at), sub: `前回 ${clock(d.at)}`, level: now >= due ? "warn" : "normal", warnFrom: iso(due) });
+    items.push({ key: "diaper", label: "おむつ", icon: "🧷", since: iso(d.at), sub: `前回 ${clock(d.at)}`, level: now >= due ? "warn" : "normal", warnFrom: iso(due) });
   } else {
-    items.push({ key: "diaper", label: "おむつ", text: "記録なし", level: "normal" });
+    items.push({ key: "diaper", label: "おむつ", icon: "🧷", text: "記録なし", level: "normal" });
   }
 
   const s = input.sleep;
@@ -86,13 +88,14 @@ export function piyologWidget(input: WidgetInput, now: number): FeatureWidgetDat
     items.push({
       key: "awake",
       label: "活動",
+      icon: "🧸",
       until: iso(limit),
       sub: `${clock(s.at)}起床`,
       level: now >= limit ? "warn" : "normal",
       warnFrom: iso(limit),
     });
   } else if (s?.type === SLEEP_TYPE) {
-    items.push({ key: "awake", label: "睡眠", since: iso(s.at), sub: `${clock(s.at)}から`, level: "normal" });
+    items.push({ key: "awake", label: "睡眠", icon: "🌙", since: iso(s.at), sub: `${clock(s.at)}から`, level: "normal" });
   }
 
   const alerts: string[] = [];

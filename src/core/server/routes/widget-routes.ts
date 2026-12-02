@@ -32,6 +32,7 @@ import { ownedSources, sharedData } from "../data";
 import type { AppBindings, User } from "../env";
 import { featureSettings, type SettingsNamespace } from "../settings";
 import { unreadNotificationCount } from "./notification-routes";
+import { readDeveloperState } from "./developer-routes";
 import widgetScript from "../widget/scriptable-widget.js?raw";
 
 const OPTIONS_KEY = "widgetOptions";
@@ -146,10 +147,11 @@ export async function buildWidgetResponse(
   }
   items.sort((a, b) => orders.get(a.id)! - orders.get(b.id)!);
 
-  const [unread, version, options] = await Promise.all([
+  const [unread, version, options, developer] = await Promise.all([
     unreadNotificationCount(db, user.id),
     characterVersion(db),
     readWidgetOptions(db, user.id),
+    readDeveloperState(db, user.id),
   ]);
   return {
     v: 1,
@@ -163,6 +165,7 @@ export async function buildWidgetResponse(
     unread,
     open: { template: openTemplate(options), host, shortcutName: options.shortcutName },
     elapsed: options.elapsed,
+    debug: { forceCharacter: developer.options.widgetForceCharacter === true },
   };
 }
 
