@@ -7,7 +7,7 @@
  *
  * ログイン方式を変える(または無くす)ときは、この authenticate() だけを差し替える。
  */
-import { createRemoteJWKSet, jwtVerify } from "jose";
+import { createRemoteJWKSet, decodeJwt, errors, jwtVerify } from "jose";
 import type { Env, User } from "./env";
 
 export type AuthResult =
@@ -68,8 +68,39 @@ export async function authenticate(request: Request, env: Env): Promise<AuthResu
     const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
     if (!email) return { ok: false, status: 403, reason: "トークンにメールアドレスが含まれていません" };
     return { ok: true, email };
+  } catch (error) {
+    const why = jwtFailureReason(error);
+    // どの確認で失敗したかと、トークンの aud・iss を Worker のログに残す(メールアドレスは残さない)
+    console.warn(`[auth] トークンを検証できませんでした: ${why.code} / ${tokenSummary(token)} / 設定の AUD ${env.ACCESS_AUD.trim().slice(0, 8)}…`);
+    return { ok: false, status: 403, reason: `Cloudflare Access のトークンを検証できませんでした(${why.text})` };
+  }
+}
+
+/** トークンの検証で、どの確認に失敗したか(画面に出す短い説明。秘密の値は含めない) */
+export function jwtFailureReason(error: unknown): { code: string; text: string } {
+  if (error instanceof errors.JWTClaimValidationFailed) {
+    if (error.claim === "aud") {
+      return { code: "aud", text: "AUD タグが一致しません。Access のアプリの AUD タグと、Worker の変数 ACCESS_AUD を見比べてください" };
+    }
+    if (error.claim === "iss") return { code: "iss", text: "チーム名が一致しません。Worker の変数 ACCESS_TEAM_DOMAIN を確かめてください" };
+    return { code: `claim:${error.claim}`, text: `トークンの「${error.claim}」が条件に合いません` };
+  }
+  if (error instanceof errors.JWTExpired) return { code: "expired", text: "期限が切れています。ページを開き直してください" };
+  if (error instanceof errors.JWSSignatureVerificationFailed || error instanceof errors.JWKSNoMatchingKey) {
+    return { code: "signature", text: "署名を確かめられません" };
+  }
+  const code = error && typeof error === "object" && "code" in error ? String((error as { code: unknown }).code) : "unknown";
+  return { code, text: `その他の理由(${code})` };
+}
+
+/** ログ用: トークンの aud と iss(検証せずに読む。メールアドレスなどは出さない) */
+function tokenSummary(token: string): string {
+  try {
+    const p = decodeJwt(token);
+    const aud = (Array.isArray(p.aud) ? p.aud : [p.aud]).map((a) => String(a).slice(0, 8)).join(",");
+    return `token aud ${aud}… iss ${String(p.iss)}`;
   } catch {
-    return { ok: false, status: 403, reason: "Cloudflare Access のトークンを検証できませんでした" };
+    return "token を読めません";
   }
 }
 
