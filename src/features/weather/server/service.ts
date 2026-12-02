@@ -8,6 +8,8 @@ import { JobError, type FeatureJobContext, type FeatureRequestContext, type Feat
 import { DEFAULT_THRESHOLDS, effectiveThresholds, HOUR_MS, judgeHours, snapshotAt } from "../shared/judge";
 import { learnCandidates, REQUIRED_RECORDS, type ExposureHour } from "../shared/learning";
 import { dailyMessageValues, homeLine, jstDayStart } from "../shared/summary";
+import { weatherWidget } from "../shared/widget-values";
+import type { FeatureWidgetData } from "../../../core/shared/widget";
 import type {
   HourPoint,
   LearningResult,
@@ -268,6 +270,16 @@ export async function buildLearning(db: D1Database, userId: number, symptoms: re
 }
 
 // ---- ホームのカード ----
+
+/** iPhone のウィジェットに載せる値(本人が選んでいる地点。地点が無ければ null) */
+export async function buildWidget(ctx: FeatureRequestContext, now: Date): Promise<FeatureWidgetData | null> {
+  const { db } = ctx;
+  const [user, places] = await Promise.all([ensureUser(db, ctx.user.id), listPlaces(db)]);
+  if (places.length === 0) return null;
+  const place = places.find((p) => p.id === user.placeId) ?? places[0]!;
+  const [stored, { thresholds }] = await Promise.all([readForecasts(db, [place.id]), userThresholds(ctx.settings, user)]);
+  return weatherWidget(stored.get(place.id)?.points ?? [], thresholds, now.getTime());
+}
 
 export async function buildHomeSummary(ctx: FeatureRequestContext, now: Date): Promise<string | null> {
   const { db } = ctx;

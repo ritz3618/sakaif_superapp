@@ -1,0 +1,425 @@
+/**
+ * iPhone のウィジェット(引き継ぎメモ 12 節): 合言葉、Access の外の口、各機能の値、Scriptable の本体の計算(架空のデータ)。
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { createCore } from "../src/core/server";
+import type { Env } from "../src/core/server/env";
+import { hashWidgetKey } from "../src/core/server/routes/widget-routes";
+import { validateFeatures, type FeatureMeta } from "../src/core/shared/feature";
+import {
+  buildOpenUrl,
+  DEFAULT_WIDGET_OPTIONS,
+  generateWidgetKey,
+  looksLikeWidgetKey,
+  normalizeWidgetOptions,
+  OPEN_TEMPLATES,
+  validateWidgetOptions,
+  WIDGET_KEY_LENGTH,
+  WIDGET_SCRIPT_MARKER,
+  widgetLoaderCode,
+  type WidgetItemValue,
+  type WidgetResponse,
+} from "../src/core/shared/widget";
+import { features } from "../src/features/registry";
+import { featureMigrations } from "../src/features/registry.migrations";
+import { featureServers } from "../src/features/registry.server";
+import { piyologWidget, type WidgetInput } from "../src/features/piyolog/server/widget";
+import { DEFAULT_THRESHOLDS, HOUR_MS } from "../src/features/weather/shared/judge";
+import type { HourPoint } from "../src/features/weather/shared/types";
+import { pressureItem, weatherWidget } from "../src/features/weather/shared/widget-values";
+import { COMMENT_LINES } from "../src/features/weather/shared/comments";
+import { createFakeD1 } from "./helpers/fake-d1";
+import { runWidgetScript, widgetHtml } from "./helpers/scriptable-mock";
+import { sampleResponse } from "./helpers/widget-sample";
+import { coreMigrations } from "../src/core/server/db/core-migrations";
+import { applyMigrations } from "../src/core/server/db/migrate";
+
+const MINUTE = 60 * 1000;
+
+// ---- Scriptable の本体(Node で純粋な計算だけを読む) ----
+const scriptSource = readFileSync(join(process.cwd(), "src/core/server/widget/scriptable-widget.js"), "utf8");
+function loadScript(): Record<string, (...args: never[]) => unknown> {
+  const module = { exports: {} as { _test: Record<string, (...args: never[]) => unknown> } };
+  new Function("module", "exports", scriptSource)(module, module.exports);
+  return module.exports._test;
+}
+const script = loadScript() as unknown as {
+  effectiveLevel(item: Partial<WidgetItemValue>, now: number): string;
+  pickFocus(items: Partial<WidgetItemValue>[], now: number): Partial<WidgetItemValue> | null;
+  formatSpan(ms: number): string;
+  staticMain(item: Partial<WidgetItemValue>, now: number): string;
+  buildOpenUrl(template: string, host: string, path: string, name: string): string;
+  nextRefresh(data: { items: Partial<WidgetItemValue>[] }, now: number): number;
+  pickChart(charts: { label: string }[], parameter: string | null): { label: string } | null;
+  chartWindow(family: string, now: number): { from: number; to: number };
+  valueRange(values: number[]): { min: number; max: number };
+  jstHour(t: number): number;
+  jstDay(t: number): string;
+  jstClock(t: number): string;
+};
+
+describe("合言葉", () => {
+  it("32文字で、読み間違えやすい文字を使わない", () => {
+    const keys = Array.from({ length: 20 }, () => generateWidgetKey());
+    for (const key of keys) {
+      expect(key).toHaveLength(WIDGET_KEY_LENGTH);
+      expect(key).not.toMatch(/[01lIO]/);
+      expect(looksLikeWidgetKey(key)).toBe(true);
+    }
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(looksLikeWidgetKey("short")).toBe(false);
+    expect(looksLikeWidgetKey("0".repeat(32))).toBe(false);
+  });
+
+  it("偏りが出ないよう、文字の数で割り切れない値は捨てる", () => {
+    // 255 は捨てられる値(57 × 4 = 228 以上)。捨てたあとの値だけで作る
+    const key = generateWidgetKey((n) => Uint8Array.from({ length: n }, (_, i) => (i % 2 === 0 ? 255 : 0)));
+    expect(key).toBe("a".repeat(32));
+  });
+});
+
+describe("Scriptable に貼る数行", () => {
+  it("開いている SABU6 の URL と、本体の目印を入れる。合言葉は含めない", () => {
+    const code = widgetLoaderCode("https://example.invalid/");
+    expect(code).toContain('const SABU6 = "https://example.invalid";');
+    expect(code).toContain(WIDGET_SCRIPT_MARKER);
+    expect(code).toContain("User-Agent");
+    expect(code).not.toMatch(/Keychain|Bearer/);
+    expect(code.split("\n").length).toBeLessThanOrEqual(14);
+    // 文法の誤りが無い(Scriptable はトップレベルで await できるので、async 関数として読む)
+    const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...args: string[]) => unknown;
+    expect(() => new AsyncFunction(code)).not.toThrow();
+  });
+
+  it("本体には目印があり、Node でも読み込める(Scriptable の機能は関数の中だけで使う)", () => {
+    expect(scriptSource.startsWith(`// ${WIDGET_SCRIPT_MARKER}`)).toBe(true);
+    expect(typeof script.pickFocus).toBe("function");
+  });
+});
+
+describe("押したときの URL", () => {
+  it("開き方ごとに組み立てる(本体の計算とサーバーの計算が同じ)", () => {
+    const cases = [
+      [OPEN_TEMPLATES.webapp, "webapp://sabu6.example.invalid/piyolog/"],
+      [OPEN_TEMPLATES.safari, "https://sabu6.example.invalid/piyolog/"],
+      [OPEN_TEMPLATES.shortcut, "shortcuts://run-shortcut?name=SABU6%E3%82%92%E9%96%8B%E3%81%8F&input=text&text=%2Fpiyolog%2F"],
+    ] as const;
+    for (const [template, expected] of cases) {
+      expect(buildOpenUrl(template, "sabu6.example.invalid", "/piyolog/", "SABU6を開く")).toBe(expected);
+      expect(script.buildOpenUrl(template, "sabu6.example.invalid", "/piyolog/", "SABU6を開く")).toBe(expected);
+    }
+  });
+
+  it("設定の検査: 自分で決めた形には {path} が要る。足りない値は既定で補う", () => {
+    expect(validateWidgetOptions({ ...DEFAULT_WIDGET_OPTIONS, open: "custom", customTemplate: "webapp://{host}" }).ok).toBe(false);
+    expect(validateWidgetOptions({ ...DEFAULT_WIDGET_OPTIONS, open: "nope" }).ok).toBe(false);
+    expect(validateWidgetOptions({ ...DEFAULT_WIDGET_OPTIONS, shortcutName: " " }).ok).toBe(false);
+    expect(validateWidgetOptions({ ...DEFAULT_WIDGET_OPTIONS, open: "shortcut" })).toEqual({
+      ok: true,
+      value: { ...DEFAULT_WIDGET_OPTIONS, open: "shortcut" },
+    });
+    expect(normalizeWidgetOptions({ open: "safari" })).toEqual({ ...DEFAULT_WIDGET_OPTIONS, open: "safari" });
+    expect(normalizeWidgetOptions(null)).toEqual(DEFAULT_WIDGET_OPTIONS);
+  });
+});
+
+describe("機能の宣言", () => {
+  it("今の機能の宣言に誤りが無い", () => {
+    expect(validateFeatures(features)).toEqual([]);
+  });
+
+  it("グラフの名前が機能をまたいで重なると、誤りにする", () => {
+    const base = { kind: "internal", color: "#123456", order: 1 } as const;
+    const a: FeatureMeta = { ...base, id: "aaa", name: "A", widget: { charts: [{ key: "x", label: "気温" }] } };
+    const b: FeatureMeta = { ...base, id: "bbb", name: "B", widget: { charts: [{ key: "y", label: "気温" }], items: [{ key: "Bad", label: "x", order: 1 }] } };
+    const errors = validateFeatures([a, b]);
+    expect(errors.some((e) => e.includes("気温"))).toBe(true);
+    expect(errors.some((e) => e.includes('"Bad"'))).toBe(true);
+  });
+});
+
+describe("Scriptable の本体の計算", () => {
+  const now = Date.parse("2026-12-01T03:00:00Z"); // 日本時間 12:00
+  const iso = (t: number) => new Date(t).toISOString();
+
+  it("小サイズに大きく出すのは、focusFrom を過ぎた項目のうち並び順で最初のもの(授乳と気圧が重なれば授乳)", () => {
+    const feeding = { label: "授乳", focusFrom: iso(now - MINUTE) };
+    const pressure = { label: "気圧", focusFrom: iso(now - HOUR_MS) };
+    const later = { label: "気圧", focusFrom: iso(now + HOUR_MS) };
+    expect(script.pickFocus([feeding, pressure], now)).toBe(feeding);
+    expect(script.pickFocus([{ label: "授乳" }, pressure], now)).toBe(pressure);
+    expect(script.pickFocus([{ label: "授乳" }, later], now)).toBeNull();
+  });
+
+  it("warnFrom を過ぎたら注意にする(更新が遅れても、表示の時点で判定する)", () => {
+    expect(script.effectiveLevel({ level: "notice", warnFrom: iso(now - 1) }, now)).toBe("warn");
+    expect(script.effectiveLevel({ level: "notice", warnFrom: iso(now + 1) }, now)).toBe("notice");
+    expect(script.effectiveLevel({}, now)).toBe("normal");
+  });
+
+  it("固定の文字の経過時間・残り", () => {
+    expect(script.formatSpan(45 * MINUTE)).toBe("45分");
+    expect(script.formatSpan(130 * MINUTE)).toBe("2時間10分");
+    expect(script.formatSpan(120 * MINUTE)).toBe("2時間");
+    expect(script.formatSpan(27 * HOUR_MS)).toBe("1日3時間");
+    expect(script.staticMain({ since: iso(now - 130 * MINUTE), text: "120ml" }, now)).toBe("2時間10分 120ml");
+    expect(script.staticMain({ until: iso(now + 25 * MINUTE) }, now)).toBe("あと25分");
+    expect(script.staticMain({ until: iso(now - 5 * MINUTE) }, now)).toBe("5分超過");
+    expect(script.staticMain({ text: "穏やか" }, now)).toBe("穏やか");
+  });
+
+  it("次の更新は15分後。それより前に目立たせ方が変わるならその時刻(ただし5分より先)", () => {
+    expect(script.nextRefresh({ items: [] }, now)).toBe(now + 15 * MINUTE);
+    expect(script.nextRefresh({ items: [{ warnFrom: iso(now + 8 * MINUTE) }] }, now)).toBe(now + 8 * MINUTE);
+    expect(script.nextRefresh({ items: [{ until: iso(now + 2 * MINUTE) }] }, now)).toBe(now + 5 * MINUTE);
+  });
+
+  it("グラフは Parameter の名前で選ぶ(「グラフ」なら最初のもの)", () => {
+    const charts = [{ label: "気圧" }, { label: "気温" }];
+    expect(script.pickChart(charts, "気温")).toBe(charts[1]);
+    expect(script.pickChart(charts, " グラフ ")).toBe(charts[0]);
+    expect(script.pickChart(charts, "")).toBeNull();
+    expect(script.pickChart(charts, null)).toBeNull();
+    expect(script.pickChart(charts, "ほか")).toBeNull();
+  });
+
+  it("グラフの範囲と縦軸(幅は6hPa以上)、日本時間の目盛り", () => {
+    const w = script.chartWindow("medium", now);
+    expect([(w.to - w.from) / HOUR_MS, (now - w.from) / HOUR_MS]).toEqual([48, 6]);
+    expect(script.valueRange([1012, 1013])).toEqual({ min: 1009, max: 1016 });
+    expect(script.valueRange([1000, 1020])).toEqual({ min: 999, max: 1021 });
+    expect(script.jstHour(now)).toBe(12);
+    expect(script.jstDay(Date.parse("2026-12-02T15:00:00Z"))).toBe("12/3");
+    expect(script.jstClock(Date.parse("2026-12-01T00:40:00Z"))).toBe("9:40");
+  });
+});
+
+describe("育児ログの値", () => {
+  const now = Date.parse("2026-12-01T03:00:00Z"); // 日本時間 12:00
+  const input = (over: Partial<WidgetInput> = {}): WidgetInput => ({
+    feeding: { at: now - 150 * MINUTE, value: 120, unit: "ml" }, // 9:30
+    diaper: { at: now - 45 * MINUTE },
+    sleep: { at: now - 60 * MINUTE, type: "WakeUp" },
+    feedingIntervalMinutes: 180,
+    diaperIntervalMinutes: 180,
+    activityLimitMinutes: 90,
+    room: [],
+    roomThresholds: { temperatureLow: 20, temperatureHigh: 26, humidityLow: 40, humidityHigh: 60 },
+    ...over,
+  });
+
+  it("授乳: 経過は前回の時刻を返し、次の目安の30分前から小サイズに出す", () => {
+    const [feeding] = piyologWidget(input(), now).items!;
+    expect(feeding).toMatchObject({
+      key: "feeding",
+      label: "授乳",
+      since: "2026-12-01T00:30:00.000Z",
+      text: "120ml",
+      sub: "次 12:30",
+      level: "notice",
+      warnFrom: "2026-12-01T03:30:00.000Z",
+      focusFrom: "2026-12-01T03:00:00.000Z",
+      focus: { title: "授乳・次 12:30", sub: "前回 120ml(09:30)" },
+    });
+    expect(piyologWidget(input({ feedingIntervalMinutes: 120 }), now).items![0]!.level).toBe("warn");
+    expect(piyologWidget(input({ feeding: null }), now).items![0]).toMatchObject({ text: "記録なし" });
+  });
+
+  it("活動限界: 起きていれば残り、寝ていれば睡眠の経過", () => {
+    const awake = piyologWidget(input(), now).items!.find((i) => i.key === "awake")!;
+    expect(awake).toMatchObject({ label: "活動限界", until: "2026-12-01T03:30:00.000Z", sub: "11:00起床", level: "normal" });
+    const asleep = piyologWidget(input({ sleep: { at: now - 20 * MINUTE, type: "Sleep" } }), now).items!.find((i) => i.key === "awake")!;
+    expect(asleep).toMatchObject({ label: "睡眠", since: "2026-12-01T02:40:00.000Z" });
+    expect(piyologWidget(input({ sleep: null }), now).items!.map((i) => i.key)).toEqual(["feeding", "diaper"]);
+  });
+
+  it("室温・湿度は基準の外のときだけ、新しい値で出す", () => {
+    const room = [
+      { metric: "temperature" as const, at: now - 5 * MINUTE, value: 19.2 },
+      { metric: "humidity" as const, at: now - 5 * MINUTE, value: 50 },
+    ];
+    expect(piyologWidget(input({ room }), now).alerts).toEqual(["室温 19.2℃(下限 20℃)"]);
+    const old = room.map((r) => ({ ...r, at: now - 40 * MINUTE }));
+    expect(piyologWidget(input({ room: old }), now).alerts).toEqual([]);
+  });
+});
+
+describe("さぶーるの値", () => {
+  /** 2026-12-01 0:00(日本時間) */
+  const DAY0 = Date.parse("2026-11-30T15:00:00Z");
+  const at = (hour: number) => DAY0 + hour * HOUR_MS;
+  /** 20時から1時間に1hPa ずつ4時間下がる、72時間分の予報(20時からの帯で、いちばん強いのは3時間で−3の警戒) */
+  const points: HourPoint[] = Array.from({ length: 72 }, (_, h) => ({
+    at: at(h),
+    pressure: 1015 - Math.min(Math.max(h - 20, 0), 4),
+    temperature: 10,
+    weather: "clear",
+    precipitation: 0,
+    humidity: 50,
+    isDay: true,
+    resolution: "fine",
+  }));
+
+  it("次の注意以上の時間帯を出し、その3時間前から小サイズに出す", () => {
+    const item = pressureItem(points, DEFAULT_THRESHOLDS, at(10));
+    expect(item).toMatchObject({ label: "気圧", text: "今日20時〜", sub: "警戒", level: "notice", warnFrom: new Date(at(20)).toISOString() });
+    expect(Date.parse(item.focusFrom!)).toBe(Date.parse(item.warnFrom!) - 3 * HOUR_MS);
+    const during = pressureItem(points, DEFAULT_THRESHOLDS, at(22) + 30 * MINUTE);
+    expect(pressureItem(points, DEFAULT_THRESHOLDS, at(17) + 30 * MINUTE).focusFrom).toBe(new Date(at(17)).toISOString());
+    expect(during).toMatchObject({ level: "warn" });
+    expect(during.text).toMatch(/^いま/);
+    expect(pressureItem(points.map((p) => ({ ...p, pressure: 1015 })), DEFAULT_THRESHOLDS, at(10))).toMatchObject({ text: "穏やか", level: "normal" });
+  });
+
+  it("グラフは細かい予報の6時間前から、帯つき。一言は気圧の画面の吹き出しと同じ文", () => {
+    const data = weatherWidget(points, DEFAULT_THRESHOLDS, at(10))!;
+    const chart = data.charts![0]!;
+    expect(chart.points[0]![0]).toBe(at(4));
+    expect(chart.bands.some((b) => b.strength >= 2)).toBe(true);
+    expect(chart.title).toBe("気圧 1015hPa・今日20時〜 警戒");
+    const all = Object.values(COMMENT_LINES).flat();
+    expect(all).toContain(data.lines![0]!.text);
+    expect(weatherWidget(null, DEFAULT_THRESHOLDS, at(10))).toBeNull();
+    expect(weatherWidget([], DEFAULT_THRESHOLDS, at(10))!.items![0]).toMatchObject({ text: "予報を取得中" });
+  });
+});
+
+describe("Access の外の口(/api/widget)", () => {
+  async function setup() {
+    const db = createFakeD1();
+    const env = { DB: db, ASSETS: { fetch: async () => new Response("") } as unknown as Fetcher, AUTH_MODE: "access" } as Env;
+    const core = createCore({ features, servers: featureServers, featureMigrations });
+    const call = (path: string, init?: RequestInit) =>
+      core.fetch!(new Request(`https://sabu6.example.invalid${path}`, init) as never, env, {} as ExecutionContext) as Promise<Response>;
+    await applyMigrations(db, [...coreMigrations, ...featureMigrations]);
+    await db.prepare("INSERT INTO core_users (email, created_at, last_seen_at) VALUES ('a@example.invalid', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')").run();
+    const key = generateWidgetKey();
+    await db.prepare("INSERT INTO core_widget_keys (user_id, key_hash, created_at) VALUES (1, ?, '2026-12-01T00:00:00Z')").bind(await hashWidgetKey(key)).run();
+    return { db, call, key };
+  }
+
+  it("本体は合言葉なしで返す(目印つき)", async () => {
+    const { call } = await setup();
+    const res = await call("/api/widget/script.js");
+    expect(res.headers.get("Content-Type")).toContain("javascript");
+    expect(await res.text()).toContain(WIDGET_SCRIPT_MARKER);
+  });
+
+  it("値は合言葉が要る。合っていれば、その人の値を返し、最後に使った時刻を残す", async () => {
+    const { db, call, key } = await setup();
+    expect((await call("/api/widget/data")).status).toBe(401);
+    expect((await call("/api/widget/data", { headers: { Authorization: `Bearer ${generateWidgetKey()}` } })).status).toBe(401);
+    expect((await call("/api/widget/data", { headers: { Authorization: "Bearer short" } })).status).toBe(401);
+    const res = await call("/api/widget/data", { headers: { Authorization: `Bearer ${key}` } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    const body = (await res.json()) as WidgetResponse;
+    expect(body).toMatchObject({ v: 1, unread: 0, character: null, open: { template: OPEN_TEMPLATES.webapp, host: "sabu6.example.invalid" }, elapsed: "relative" });
+    // 機能の設定が無い(フィードURL・地点が無い)ので、項目は無い
+    expect(body.items).toEqual([]);
+    const row = await db.prepare("SELECT last_used_at FROM core_widget_keys WHERE user_id = 1").first<{ last_used_at: string | null }>();
+    expect(row?.last_used_at).not.toBeNull();
+  });
+
+  it("画像は合言葉が要り、未登録なら 404。ほかの /api/widget の口は無い", async () => {
+    const { call, key } = await setup();
+    expect((await call("/api/widget/character.png")).status).toBe(401);
+    expect((await call("/api/widget/character.png", { headers: { Authorization: `Bearer ${key}` } })).status).toBe(404);
+    expect((await call("/api/widget/other", { headers: { Authorization: `Bearer ${key}` } })).status).toBe(404);
+  });
+
+  it("ほかの API と設定の口は、今までどおりログインが要る(合言葉では入れない)", async () => {
+    const { call, key } = await setup();
+    for (const path of ["/api/core/widget", "/api/core/home", "/api/f/piyolog/summary"]) {
+      const res = await call(path, { headers: { Authorization: `Bearer ${key}` } });
+      expect(res.status).not.toBe(200);
+    }
+  });
+});
+
+describe("Scriptable の本体を、代わりの機能の上で動かす", () => {
+  const origin = "https://sabu6.example.invalid";
+  const respond = (data: unknown) => (url: string, headers: Record<string, string>) => {
+    if (!headers.Authorization?.startsWith("Bearer ")) return { status: 401, body: JSON.stringify({ error: "合言葉がありません" }) };
+    if (url.endsWith("/api/widget/data")) return { status: 200, body: JSON.stringify(data) };
+    if (url.endsWith("/api/widget/character.png")) return { status: 200, body: "png" };
+    return { status: 404, body: "{}" };
+  };
+
+  it("どの大きさでも最後まで描ける(グラフも)", async () => {
+    for (const scene of ["calm", "feeding", "pressure"] as const) {
+      const { now, data } = sampleResponse(scene);
+      vi.useFakeTimers({ now, toFake: ["Date"] });
+      try {
+        for (const [family, parameter] of [
+          ["small", ""],
+          ["medium", ""],
+          ["large", ""],
+          ["accessoryRectangular", ""],
+          ["accessoryInline", ""],
+          ["accessoryCircular", ""],
+          ["medium", "気圧"],
+          ["small", "グラフ"],
+          ["accessoryRectangular", "気圧"],
+        ] as const) {
+          const { widget } = await runWidgetScript(scriptSource, origin, { family, parameter, key: generateWidgetKey(), respond: respond(data) });
+          const html = widgetHtml(widget, family, "light", now);
+          expect(html.length, `${scene} ${family} ${parameter}`).toBeGreaterThan(100);
+          if (parameter) expect(html).toContain("<svg");
+          if (family === "accessoryRectangular" && !parameter) expect(html).toMatch(/授乳[\s\S]*おむつ[\s\S]*気圧/);
+          if (family === "small" && !parameter) {
+            const expected = { calm: "さぶろー", feeding: "授乳・次", pressure: "気圧・" }[scene];
+            expect(html).toContain(expected);
+          }
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it("押し先: 中サイズは行ごと、小サイズは大きく出したものの画面", async () => {
+    const { now, data } = sampleResponse("feeding");
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    try {
+      const medium = (await runWidgetScript(scriptSource, origin, { family: "medium", key: generateWidgetKey(), respond: respond(data) })).widget as {
+        url: string;
+      };
+      expect(medium.url).toBe("webapp://sabu6.example.invalid/");
+      expect(JSON.stringify(medium)).toContain("webapp://sabu6.example.invalid/weather/");
+      const small = (await runWidgetScript(scriptSource, origin, { family: "small", key: generateWidgetKey(), respond: respond(data) })).widget as {
+        url: string;
+      };
+      expect(small.url).toBe("webapp://sabu6.example.invalid/piyolog/");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("合言葉が無い・違うときは案内を出す。通信できなければ前回の値を使う", async () => {
+    const { data } = sampleResponse("calm");
+    const noKey = await runWidgetScript(scriptSource, origin, { family: "medium", key: null, respond: respond(data) });
+    expect(widgetHtml(noKey.widget, "medium", "light", Date.now())).toContain("合言葉を入れてね");
+    expect(noKey.requests).toEqual([]);
+    const badKey = await runWidgetScript(scriptSource, origin, {
+      family: "medium",
+      key: generateWidgetKey(),
+      respond: () => ({ status: 401, body: JSON.stringify({ error: "合言葉が違います" }) }),
+    });
+    expect(widgetHtml(badKey.widget, "medium", "light", Date.now())).toContain("合言葉が違うみたい");
+
+    const files = new Map<string, string>();
+    await runWidgetScript(scriptSource, origin, { family: "medium", key: generateWidgetKey(), respond: respond(data), files });
+    const offline = await runWidgetScript(scriptSource, origin, {
+      family: "accessoryRectangular",
+      key: generateWidgetKey(),
+      files,
+      respond: () => {
+        throw new Error("通信できません");
+      },
+    });
+    expect(widgetHtml(offline.widget, "accessoryRectangular", "light", Date.now())).toContain("授乳");
+  });
+});

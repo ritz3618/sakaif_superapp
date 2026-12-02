@@ -15,7 +15,7 @@ export function jstDayStart(at: number): number {
 }
 
 /** 時(0〜24)。帯の終わりが 0時ちょうどなら 24 と書く */
-function hourLabel(at: number, end = false): number {
+export function hourLabel(at: number, end = false): number {
   const h = jstHourOf(at);
   return end && h === 0 ? 24 : h;
 }
@@ -114,6 +114,15 @@ function bandPhrase(band: Band): string {
  * - 2行目: 18時を過ぎたら、明日の予報。
  * - 最後の行: さぶろーのひとこと(comments.ts。いちばん強い段階か、過ぎた・穏やかで選び、日付ごとに順番に回す)。
  */
+/** 今日の状況(吹き出しのひとことを選ぶため)。この先の帯があればいちばん強い段階、過ぎていれば passed、無ければ calm */
+export function todaySituation(points: readonly HourPoint[], thresholds: Thresholds, now: number): CommentSituation {
+  const today = jstDayStart(now);
+  const todays = bandsWithin(fineBands(points, thresholds), today, today + DAY_MS);
+  const ahead = todays.filter((b) => b.to > now);
+  if (ahead.length > 0) return ahead.reduce((best, b) => (LEVEL_RANK[b.level] > LEVEL_RANK[best.level] ? b : best)).level;
+  return todays.length > 0 ? "passed" : "calm";
+}
+
 export function todayComment(points: readonly HourPoint[], thresholds: Thresholds, now: number): string {
   if (points.length === 0) return NO_PLACE_COMMENT;
   const bands = fineBands(points, thresholds);
@@ -126,19 +135,14 @@ export function todayComment(points: readonly HourPoint[], thresholds: Threshold
       .sort((a, b) => LEVEL_RANK[b.level] - LEVEL_RANK[a.level] || a.from - b.from)
       .slice(0, 3)
       .sort((a, b) => a.from - b.from);
-  const strongest = (list: readonly Band[]) =>
-    list.reduce<Band | null>((best, b) => (!best || LEVEL_RANK[b.level] > LEVEL_RANK[best.level] ? b : best), null);
+  const situation = todaySituation(points, thresholds, now);
   let todayLine: string;
-  let situation: CommentSituation;
   if (ahead.length > 0) {
     todayLine = `今日は${pick(ahead).map(bandPhrase).join("、")}だよ`;
-    situation = strongest(ahead)!.level;
   } else if (todays.length > 0) {
     todayLine = "今日の大きな変化は、もう過ぎたよ";
-    situation = "passed";
   } else {
     todayLine = "今日は1日、気圧の変化が小さいよ";
-    situation = "calm";
   }
   const lowToday = points.some((p) => p.at >= Math.max(today, now - HOUR_MS) && p.at < tomorrow && p.pressure !== null && p.pressure < thresholds.lowPressure);
   if (lowToday) todayLine += `。気圧が低め(${thresholds.lowPressure}hPa未満)の時間もあるよ`;

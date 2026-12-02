@@ -9,6 +9,7 @@ import type { NotifyRequest, NotifyUserResult } from "./notify";
 import type { SharedData } from "./data";
 import type { FeatureSettings } from "./settings";
 import type { MessageSet } from "../shared/messages";
+import type { FeatureWidgetData } from "../shared/widget";
 
 export type { AppBindings, Env, User } from "./env";
 export type { NotifyRequest, NotifyUserResult, NotifyOutcome } from "./notify";
@@ -62,6 +63,12 @@ export interface FeatureServer {
    * 設定は featureContext(c) で取る。
    */
   routes?: (app: Hono<AppBindings>, feature: FeatureMeta) => void;
+  /**
+   * iPhone のウィジェットに載せる値(feature.ts の widget で宣言した項目とグラフ)。
+   * ウィジェットが更新するたびに呼ばれる(1人あたり1時間に数回)。ctx.user は、ウィジェットの合言葉の持ち主。
+   * 返す値は最小限にする(合言葉で守っているが、Cloudflare Access の外にある口から返すため)。
+   */
+  widget?: (ctx: FeatureRequestContext, now: Date) => Promise<FeatureWidgetData | null>;
   /** ホームのカードに出す1行の要約 */
   homeSummary?: (ctx: FeatureRequestContext) => Promise<string | null>;
   /**

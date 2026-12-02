@@ -1,0 +1,96 @@
+/**
+ * iPhone のウィジェットに載せる値(引き継ぎメモ 12 節。純粋な計算。テストで確かめている)。
+ * - 項目「気圧」: ホームのカードと同じく、注意以上の下降の帯を見る。今その中なら「いま警戒」、48時間以内に始まるなら「明日3時〜 注意」。
+ *   小サイズで大きく出すのは、帯の始まりの3時間前から(2026-12-01 ユーザー了承)。
+ * - グラフ「気圧」: 細かい予報(1時間ごと)の、6時間前から72時間先まで。帯は、やや注意と上昇注意も含めて画面と同じものを出す。
+ * - 一言: 気圧の画面の吹き出しの、さぶろーのひとこと(comments.ts。ユーザー確認済み)をそのまま使う(2026-12-01 ユーザー決定)。
+ */
+import type { FeatureWidgetData, WidgetBand, WidgetItemValue } from "../../../core/shared/widget";
+import { commentLine } from "./comments";
+import { formatChange, HOUR_MS, LEVEL_LABEL, LEVEL_RANK, pressureAt } from "./judge";
+import { dayWord, fineBands, hourLabel, jstDayStart, todaySituation } from "./summary";
+import type { Band, HourPoint, Thresholds } from "./types";
+
+const DAY_MS = 24 * HOUR_MS;
+/** 小サイズで大きく出し始める、帯の始まりの何時間前か */
+export const FOCUS_BEFORE_MS = 3 * HOUR_MS;
+/** 次の帯を探す範囲 */
+const HORIZON_MS = 48 * HOUR_MS;
+/** グラフの範囲 */
+const CHART_BEFORE_MS = 6 * HOUR_MS;
+const CHART_AFTER_MS = 72 * HOUR_MS;
+
+const iso = (t: number) => new Date(t).toISOString();
+
+function strengthOf(band: Band): WidgetBand["strength"] {
+  return band.level === "severe" ? 3 : band.level === "moderate" ? 2 : 1;
+}
+
+/** 項目「気圧」 */
+export function pressureItem(points: readonly HourPoint[], thresholds: Thresholds, now: number): WidgetItemValue {
+  if (points.length === 0) return { key: "pressure", label: "気圧", text: "予報を取得中", level: "normal" };
+  const bands = fineBands(points, thresholds).filter((b) => b.level !== "rise" && LEVEL_RANK[b.level] >= LEVEL_RANK.moderate);
+  const current = bands.find((b) => b.from <= now && now < b.to);
+  if (current) {
+    const label = LEVEL_LABEL[current.level];
+    return {
+      key: "pressure",
+      label: "気圧",
+      text: `いま${label}`,
+      sub: `〜${hourLabel(current.to, true)}時`,
+      level: "warn",
+      focusFrom: iso(current.from - FOCUS_BEFORE_MS),
+      focus: { title: `気圧・${label}`, big: `〜${hourLabel(current.to, true)}時`, sub: `いま・3時間で${formatChange(current.change)}hPa` },
+    };
+  }
+  const next = bands.find((b) => b.from >= now && b.from < now + HORIZON_MS);
+  if (next) {
+    const label = LEVEL_LABEL[next.level];
+    const when = `${dayWord(next.from, now)}${hourLabel(next.from)}時〜`;
+    return {
+      key: "pressure",
+      label: "気圧",
+      text: when,
+      sub: label,
+      level: "notice",
+      warnFrom: iso(next.from),
+      focusFrom: iso(next.from - FOCUS_BEFORE_MS),
+      focus: { title: `気圧・${label}`, big: `${hourLabel(next.from)}時〜`, sub: `${dayWord(next.from, now)}・3時間で${formatChange(next.change)}hPa` },
+    };
+  }
+  return { key: "pressure", label: "気圧", text: "穏やか", sub: "2日先まで", level: "normal" };
+}
+
+/** グラフ「気圧」 */
+export function pressureChart(points: readonly HourPoint[], thresholds: Thresholds, now: number, item: WidgetItemValue) {
+  const from = Math.floor(now / HOUR_MS) * HOUR_MS - CHART_BEFORE_MS;
+  const to = from + CHART_BEFORE_MS + CHART_AFTER_MS;
+  const fine = points.filter((p) => p.resolution === "fine" && p.pressure !== null && p.at >= from && p.at <= to);
+  const bands = fineBands(points, thresholds)
+    .filter((b) => b.to > from && b.from < to)
+    .map((b): WidgetBand => ({ from: b.from, to: b.to, label: LEVEL_LABEL[b.level], strength: strengthOf(b), ...(b.level === "rise" ? { up: true } : {}) }));
+  const value = pressureAt(points, now);
+  const head = value !== null ? `気圧 ${Math.round(value)}hPa` : "気圧";
+  const tail = item.level === "normal" ? "2日先まで穏やか" : `${item.text} ${item.sub ?? ""}`.trim();
+  return {
+    key: "pressure",
+    title: `${head}・${tail}`,
+    unit: "hPa",
+    points: fine.map((p): [number, number] => [p.at, Math.round(p.pressure! * 10) / 10]),
+    bands,
+  };
+}
+
+/** ウィジェットに載せる値(地点が無ければ null) */
+export function weatherWidget(points: readonly HourPoint[] | null, thresholds: Thresholds, now: number): FeatureWidgetData | null {
+  if (points === null) return null;
+  const item = pressureItem(points, thresholds, now);
+  if (points.length === 0) return { items: [item] };
+  const situation = todaySituation(points, thresholds, now);
+  const rank = situation === "passed" || situation === "calm" ? 0 : LEVEL_RANK[situation];
+  return {
+    items: [item],
+    charts: [pressureChart(points, thresholds, now, item)],
+    lines: [{ text: commentLine(situation, Math.round(jstDayStart(now) / DAY_MS)), priority: rank }],
+  };
+}

@@ -14,6 +14,12 @@ export default defineFeature({
   kind: "internal",
   color: "#3F7FB5",
   order: 20,
+  // iPhone のウィジェット(引き継ぎメモ 12 節)。項目は全機能を通した並び順(育児ログの授乳 10・おむつ 20 の次)。
+  // グラフは、Scriptable のウィジェットの Parameter に「気圧」と書くと出る(2026-12-01 ユーザー要望)。
+  widget: {
+    items: [{ key: "pressure", label: "気圧(次の注意以上の時間帯)", order: 30 }],
+    charts: [{ key: "pressure", label: "気圧" }],
+  },
   notifications: [{ type: "daily_forecast", label: "事前の警戒(毎日)" }],
   // 気圧の画面の吹き出しの横のキャラクターは、通知ボタンと同じ「さぶろー」の画像(共通部分のキャラクター)を使う(2026-12-01 ユーザー決定)
   settings: [

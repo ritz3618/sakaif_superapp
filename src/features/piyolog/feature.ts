@@ -18,6 +18,15 @@ export default defineFeature({
     url: "https://www.piyolog.com/app/piyolog/link/",
     icon: "https://www.piyolog.com/images/apple-touch-icon-180x180.png",
   },
+  // iPhone のウィジェット(引き継ぎメモ 12 節)。order は全機能を通した並び順(さぶーるの気圧が 30)。
+  // ロック画面は上から3つ(授乳・おむつ・気圧)、中サイズは4つ(+活動限界)。室温・湿度は行にせず、基準の外のときだけ出す。
+  widget: {
+    items: [
+      { key: "feeding", label: "授乳(経過・次の目安・前回の量)", order: 10 },
+      { key: "diaper", label: "おむつ替え(経過)", order: 20 },
+      { key: "awake", label: "活動限界(残り)・睡眠", order: 40 },
+    ],
+  },
   notifications: [
     { type: "feeding_due", label: "授乳の経過時間" },
     { type: "diaper_due", label: "おむつ替えの経過時間" },

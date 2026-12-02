@@ -51,7 +51,7 @@ describe("境界のルール", () => {
 
   it("core には、個別の機能の名前やIDを書かない(コメントも含む)", () => {
     const words = registeredFeatures.flatMap(({ meta, folder }) => [meta.id, meta.name, folder]);
-    const coreFiles = listFiles(join(SRC, "core"), /\.(ts|tsx|css|sql)$/);
+    const coreFiles = listFiles(join(SRC, "core"), /\.(ts|tsx|js|css|sql)$/);
     const violations = coreFiles.flatMap((f) => {
       const text = readFileSync(f, "utf8");
       return words.filter((w) => text.includes(w)).map((w) => `${relative(SRC, f)}: ${w}`);
