@@ -32,6 +32,10 @@ interface HeaderProps {
   appLink?: { label: string; url: string; icons: readonly string[] };
   /** 左に出す通知ボタン(ホームだけ)。imageUrl はキャラクターの画像(無ければベルの絵) */
   notifications?: { unread: number; imageUrl: string | null | undefined };
+  /** 見出しの文字を押したとき(設定画面の、開発者向けのボタンを出す操作に使う) */
+  onTitleTap?: () => void;
+  /** 右側に出すリンク(設定画面の「開発者向け」など) */
+  rightLink?: { label: string; href: string };
 }
 
 /** 共通ヘッダー。各機能の画面には、必ずホームへ戻るボタンが付く。 */
@@ -42,6 +46,8 @@ export function Header({
   settingsHref = "/settings/",
   appLink,
   notifications,
+  onTitleTap,
+  rightLink,
 }: HeaderProps) {
   return (
     <header className="app-header">
@@ -53,9 +59,16 @@ export function Header({
           </Link>
         )}
       </div>
-      <h1 className="app-header__title">{title}</h1>
+      <h1 className={onTitleTap ? "app-header__title app-header__title--tappable" : "app-header__title"} onClick={onTitleTap}>
+        {title}
+      </h1>
       <div className="app-header__side app-header__side--right">
         {appLink && <AppLink {...appLink} />}
+        {rightLink && (
+          <Link href={rightLink.href} className="header-button">
+            {rightLink.label}
+          </Link>
+        )}
         {showSettings && (
           <Link href={settingsHref} className="header-button" aria-label="設定">
             設定

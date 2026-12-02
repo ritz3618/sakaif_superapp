@@ -237,9 +237,10 @@ function renderAccessoryCircular(w, data, now) {
 }
 
 /** 小サイズ: いちばん差し迫ったものを大きく。無ければ、さぶろーと一言 */
-function renderSmall(w, data, now, character) {
+function renderSmall(w, data, now, character, forceCharacter = false) {
   const c = palette(false);
-  const focus = pickFocus(data.items, now);
+  // 開発者向け設定「小サイズで、いつもさぶろーを出す」がオンなら、差し迫ったものがあってもさぶろーを出す
+  const focus = forceCharacter || (data.debug && data.debug.forceCharacter) ? null : pickFocus(data.items, now);
   if (!focus) {
     w.url = itemUrl(data, "/");
     renderCharacter(w, data, character, 64, 4);
@@ -249,7 +250,7 @@ function renderSmall(w, data, now, character) {
   const color = warn ? c.warn : c.text;
   w.url = itemUrl(data, focus.path);
   const f = focus.focus || { title: focus.label, sub: focus.sub };
-  addLabel(w, `${warn ? "! " : ""}${f.title}`, Font.boldSystemFont(14), color);
+  addLabel(w, `${warn ? "! " : ""}${focus.icon ? `${focus.icon} ` : ""}${f.title}`, Font.boldSystemFont(14), color);
   w.addSpacer();
   const big = w.addStack();
   if (f.big) addLabel(big, f.big, Font.boldRoundedSystemFont(28), color);
@@ -327,31 +328,44 @@ function renderHeader(w, data, character, c) {
     addLabel(badge, data.unread >= 10 ? "9+" : String(data.unread), Font.boldSystemFont(11), Color.white());
     head.addSpacer(6);
   }
-  addLabel(head, (data.headline || []).join("・") || "SABU6", Font.boldSystemFont(14), c.text);
+  addLabel(head, (data.headline || []).join("・") || "SABU6", Font.boldSystemFont(15), c.text);
   head.addSpacer();
   if (data.alerts.length > 0) addLabel(head, `! ${data.alerts[0].text}`, Font.semiboldSystemFont(11), c.warn);
 }
 
-/** 中の段: 横に並べた項目(名前・大きな経過時間・値・補足) */
+/** 横に1行を真ん中に置く(Scriptable のスタックの中では、文字の寄せは効かないので、両側に余白を置く) */
+function addCentered(stack, text, font, color) {
+  const line = stack.addStack();
+  line.layoutHorizontally();
+  line.addSpacer();
+  const t = addLabel(line, text, font, color);
+  line.addSpacer();
+  return t;
+}
+
+/** 中の段: 横に並べた項目(絵文字つきの名前・大きな経過時間・値・補足)。3つを均等に、それぞれ真ん中寄せで並べる */
 function renderColumns(w, data, items, now, c) {
   const row = w.addStack();
   row.layoutHorizontally();
+  row.addSpacer();
   items.forEach((item, index) => {
-    if (index > 0) row.addSpacer(8);
+    if (index > 0) row.addSpacer();
     const warn = effectiveLevel(item, now) === "warn";
     const color = warn ? c.warn : c.text;
     const col = row.addStack();
     col.layoutVertically();
-    col.size = new Size(96, 0);
+    col.size = new Size(98, 0);
     col.url = itemUrl(data, item.path);
-    addLabel(col, `${warn ? "! " : ""}${item.label}`, Font.semiboldSystemFont(12), warn ? c.warn : c.sub);
-    col.addSpacer(1);
+    addCentered(col, `${warn ? "! " : ""}${item.icon ? `${item.icon} ` : ""}${item.label}`, Font.semiboldSystemFont(13), warn ? c.warn : c.sub);
+    col.addSpacer(2);
     const main = col.addStack();
     main.layoutHorizontally();
-    addMain(main, item, data.elapsed, Font.semiboldRoundedSystemFont(17), color, now, false);
-    col.addSpacer(1);
-    if (item.text) addLabel(col, item.text, Font.systemFont(11), c.sub);
-    if (item.sub) addLabel(col, item.sub, Font.systemFont(11), c.sub);
+    main.addSpacer();
+    addMain(main, item, data.elapsed, Font.semiboldRoundedSystemFont(20), color, now, false);
+    main.addSpacer();
+    col.addSpacer(2);
+    if (item.text) addCentered(col, item.text, Font.systemFont(12), c.sub);
+    if (item.sub) addCentered(col, item.sub, Font.systemFont(12), c.sub);
   });
   row.addSpacer();
   if (items.length === 0) addLabel(row, "表示できる項目がありません", Font.systemFont(12), c.sub);
@@ -367,8 +381,9 @@ function renderInfoRow(w, data, item, now, c, withMiniChart) {
   const chart = data.charts.find((ch) => ch.id === item.id);
   const text = row.addStack();
   text.layoutVertically();
-  addLabel(text, `${warn ? "! " : ""}${chart ? chart.title.split("・")[0] : item.label}`, Font.semiboldSystemFont(12), warn ? c.warn : c.sub);
-  addLabel(text, [item.text, item.sub].filter(Boolean).join(" "), Font.semiboldSystemFont(13), warn ? c.warn : c.text);
+  const icon = item.icon ? `${item.icon} ` : "";
+  addLabel(text, `${warn ? "! " : ""}${icon}${chart ? chart.title.split("・")[0] : item.label}`, Font.semiboldSystemFont(13), warn ? c.warn : c.sub);
+  addLabel(text, [item.text, item.sub].filter(Boolean).join(" "), Font.semiboldSystemFont(14), warn ? c.warn : c.text);
   row.addSpacer(8);
   const image = chart && withMiniChart ? drawChart(chart, { from: Math.floor(now / HOUR) * HOUR - 3 * HOUR, to: Math.floor(now / HOUR) * HOUR + 27 * HOUR }, now, 360, 70, false, true) : null;
   if (image) {
@@ -590,7 +605,7 @@ async function buildWidget(origin, family, parameter) {
     renderAccessoryCircular(w, data, now);
   } else {
     const character = family === "small" || family === "medium" || family === "large" ? await loadCharacter(origin, key, data) : null;
-    if (family === "small") renderSmall(w, data, now, character);
+    if (family === "small") renderSmall(w, data, now, character, parameter === "さぶろー");
     else if (family === "large") renderLarge(w, data, now, character);
     else renderMedium(w, data, now, character);
   }
@@ -635,6 +650,7 @@ async function runInApp(origin) {
   const previews = [
     ["ロック画面(長方形)", "accessoryRectangular", ""],
     ["ホーム画面(小)", "small", ""],
+    ["ホーム画面(小・さぶろーが出るとき)", "small", "さぶろー"],
     ["ホーム画面(中)", "medium", ""],
     ["ホーム画面(大)", "large", ""],
     ["気圧などのグラフ(中)", "medium", "グラフ"],

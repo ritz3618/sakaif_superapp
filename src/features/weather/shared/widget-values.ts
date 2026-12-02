@@ -28,7 +28,7 @@ function strengthOf(band: Band): WidgetBand["strength"] {
 
 /** 項目「気圧」 */
 export function pressureItem(points: readonly HourPoint[], thresholds: Thresholds, now: number): WidgetItemValue {
-  if (points.length === 0) return { key: "pressure", label: "気圧", text: "予報を取得中", level: "normal" };
+  if (points.length === 0) return { key: "pressure", label: "気圧", icon: "🌀", text: "予報を取得中", level: "normal" };
   const bands = fineBands(points, thresholds).filter((b) => b.level !== "rise" && LEVEL_RANK[b.level] >= LEVEL_RANK.moderate);
   const current = bands.find((b) => b.from <= now && now < b.to);
   if (current) {
@@ -36,6 +36,7 @@ export function pressureItem(points: readonly HourPoint[], thresholds: Threshold
     return {
       key: "pressure",
       label: "気圧",
+      icon: "🌀",
       text: `いま${label}`,
       sub: `〜${hourLabel(current.to, true)}時`,
       level: "warn",
@@ -50,6 +51,7 @@ export function pressureItem(points: readonly HourPoint[], thresholds: Threshold
     return {
       key: "pressure",
       label: "気圧",
+      icon: "🌀",
       text: when,
       sub: label,
       level: "notice",
@@ -58,7 +60,7 @@ export function pressureItem(points: readonly HourPoint[], thresholds: Threshold
       focus: { title: `気圧・${label}`, big: `${hourLabel(next.from)}時〜`, sub: `${dayWord(next.from, now)}・3時間で${formatChange(next.change)}hPa` },
     };
   }
-  return { key: "pressure", label: "気圧", text: "穏やか", sub: "2日先まで", level: "normal" };
+  return { key: "pressure", label: "気圧", icon: "🌀", text: "穏やか", sub: "2日先まで", level: "normal" };
 }
 
 /** グラフ「気圧」 */

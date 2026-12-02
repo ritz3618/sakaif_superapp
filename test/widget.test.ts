@@ -445,3 +445,39 @@ describe("Scriptable の本体を、代わりの機能の上で動かす", () =>
     expect(widgetHtml(offline.widget, "accessoryRectangular", "light", Date.now())).toContain("ミルク");
   });
 });
+
+describe("開発者向け設定", () => {
+  it("「設定」を続けて押した回数を数える(1.5秒より空いたら数え直す)", async () => {
+    const { consecutiveTaps, normalizeDeveloperState } = await import("../src/core/shared/developer");
+    expect(consecutiveTaps([0, 500, 1000, 1400])).toBe(4);
+    expect(consecutiveTaps([0, 500, 5000, 5300])).toBe(2);
+    expect(consecutiveTaps([])).toBe(0);
+    expect(normalizeDeveloperState({ enabled: true, options: { widgetForceCharacter: true, unknown: true } })).toEqual({
+      enabled: true,
+      options: { widgetForceCharacter: true },
+    });
+    expect(normalizeDeveloperState(null)).toEqual({ enabled: false, options: { widgetForceCharacter: false } });
+  });
+
+  it("小サイズ: 開発者向け設定がオンなら、差し迫ったものがあってもさぶろーを出す", async () => {
+    const { now, data } = sampleResponse("feeding");
+    const origin = "https://sabu6.example.invalid";
+    const respond = (d: unknown) => (url: string) =>
+      url.endsWith("/data") ? { status: 200, body: JSON.stringify(d) } : { status: 200, body: "png" };
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    try {
+      const normal = await runWidgetScript(scriptSource, origin, { family: "small", key: generateWidgetKey(), respond: respond(data) });
+      expect(widgetHtml(normal.widget, "small", "light", now)).toContain("ミルク・次");
+      const forced = await runWidgetScript(scriptSource, origin, {
+        family: "small",
+        key: generateWidgetKey(),
+        respond: respond({ ...data, debug: { forceCharacter: true } }),
+      });
+      expect(widgetHtml(forced.widget, "small", "light", now)).toContain("さぶろー");
+      const byParameter = await runWidgetScript(scriptSource, origin, { family: "small", parameter: "さぶろー", key: generateWidgetKey(), respond: respond(data) });
+      expect(widgetHtml(byParameter.widget, "small", "light", now)).not.toContain("ミルク・次");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -1383,3 +1383,11 @@ button.button--small {
 .widget-url {
   overflow-wrap: anywhere;
 }
+
+/* 設定画面の見出し(続けて押すと、開発者向けのボタンが出る)。続けて押しても拡大しないように */
+.app-header__title--tappable {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
