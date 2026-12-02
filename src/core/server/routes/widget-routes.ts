@@ -119,6 +119,7 @@ export async function buildWidgetResponse(
   const orders = new Map<string, number>();
   const charts: WidgetResponse["charts"] = [];
   const alerts: WidgetResponse["alerts"] = [];
+  const headline: string[] = [];
   let line: { text: string; priority: number } | null = null;
   for (const { meta, data } of results) {
     const path = featurePath(meta.id);
@@ -130,7 +131,7 @@ export async function buildWidgetResponse(
       }
       const id = `${meta.id}.${value.key}`;
       orders.set(id, def.order);
-      items.push({ ...value, id, path });
+      items.push({ ...value, id, path, lock: def.lockScreen !== false });
     }
     for (const value of data.charts ?? []) {
       const def = meta.widget?.charts?.find((d) => d.key === value.key);
@@ -138,6 +139,7 @@ export async function buildWidgetResponse(
       charts.push({ ...value, id: `${meta.id}.${value.key}`, label: def.label, path });
     }
     for (const text of data.alerts ?? []) alerts.push({ text, path });
+    headline.push(...(data.headline ?? []));
     for (const candidate of data.lines ?? []) {
       if (!line || candidate.priority > line.priority) line = candidate;
     }
@@ -152,6 +154,7 @@ export async function buildWidgetResponse(
   return {
     v: 1,
     now: now.toISOString(),
+    headline,
     items,
     charts,
     alerts,

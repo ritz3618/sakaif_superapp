@@ -5,9 +5,11 @@
  * - おむつ: 最後のおしっこ・うんちからの経過。おむつ替えの通知の間隔を過ぎたら注意。
  * - 活動限界: 起きているなら残り(起きた時刻 + 活動限界)、寝ているなら「睡眠」として寝てからの経過。
  * - 室温・湿度: 行にはせず、基準の外のときだけ短い文で出す(2026-12-01 ユーザー了承)。
+ * - 上の段: 設定の誕生日から「生後○日」(生まれた日を0日とする。日本時間の日付で数える)。
+ * - 名前は、ぴよログのウィジェットに合わせて「ミルク」「活動」(2026-12-02 ユーザー決定)。
  * 返す値は最小限(名前や1日の量は返さない)。
  */
-import { jstTime } from "../../../core/shared/time";
+import { jstDate, jstTime } from "../../../core/shared/time";
 import type { FeatureRequestContext } from "../../../core/server/feature-api";
 import type { FeatureWidgetData, WidgetItemValue } from "../../../core/shared/widget";
 import { formatMl } from "../shared/format";
@@ -23,7 +25,16 @@ export const FEEDING_FOCUS_BEFORE_MS = 30 * MINUTE;
 /** 室温・湿度の値が、これより古ければ出さない(取得が止まっているときに、古い値で注意しない) */
 export const ROOM_MAX_AGE_MS = 30 * MINUTE;
 
+/** 生後の日数(生まれた日が0日)。誕生日が未設定・正しくない・未来なら null */
+export function ageInDays(birthDate: string | null, now: number): number | null {
+  if (!birthDate || !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) return null;
+  const days = Math.round((Date.parse(`${jstDate(new Date(now))}T00:00:00Z`) - Date.parse(`${birthDate}T00:00:00Z`)) / (24 * 60 * MINUTE));
+  return Number.isNaN(days) || days < 0 ? null : days;
+}
+
 export interface WidgetInput {
+  /** 誕生日(YYYY-MM-DD)。未設定なら null */
+  birthDate: string | null;
   feeding: { at: number; value: number | null; unit: string | null } | null;
   diaper: { at: number } | null;
   /** 睡眠の記録(寝る・起きる)のうち最後のもの */
@@ -40,6 +51,7 @@ const clock = (t: number) => jstTime(new Date(t));
 
 export function piyologWidget(input: WidgetInput, now: number): FeatureWidgetData {
   const items: WidgetItemValue[] = [];
+  const age = ageInDays(input.birthDate, now);
 
   const f = input.feeding;
   if (f) {
@@ -47,23 +59,23 @@ export function piyologWidget(input: WidgetInput, now: number): FeatureWidgetDat
     const amount = f.value !== null && f.unit === "ml" ? formatMl(f.value) : null;
     items.push({
       key: "feeding",
-      label: "授乳",
+      label: "ミルク",
       since: iso(f.at),
       text: amount,
       sub: `次 ${clock(next)}`,
       level: now >= next ? "warn" : now >= next - FEEDING_FOCUS_BEFORE_MS ? "notice" : "normal",
       warnFrom: iso(next),
       focusFrom: iso(next - FEEDING_FOCUS_BEFORE_MS),
-      focus: { title: `授乳・次 ${clock(next)}`, sub: amount ? `前回 ${amount}(${clock(f.at)})` : `前回 ${clock(f.at)}` },
+      focus: { title: `ミルク・次 ${clock(next)}`, sub: amount ? `前回 ${amount}(${clock(f.at)})` : `前回 ${clock(f.at)}` },
     });
   } else {
-    items.push({ key: "feeding", label: "授乳", text: "記録なし", level: "normal" });
+    items.push({ key: "feeding", label: "ミルク", text: "記録なし", level: "normal" });
   }
 
   const d = input.diaper;
   if (d) {
     const due = d.at + input.diaperIntervalMinutes * MINUTE;
-    items.push({ key: "diaper", label: "おむつ", since: iso(d.at), level: now >= due ? "warn" : "normal", warnFrom: iso(due) });
+    items.push({ key: "diaper", label: "おむつ", since: iso(d.at), sub: `前回 ${clock(d.at)}`, level: now >= due ? "warn" : "normal", warnFrom: iso(due) });
   } else {
     items.push({ key: "diaper", label: "おむつ", text: "記録なし", level: "normal" });
   }
@@ -73,7 +85,7 @@ export function piyologWidget(input: WidgetInput, now: number): FeatureWidgetDat
     const limit = s.at + input.activityLimitMinutes * MINUTE;
     items.push({
       key: "awake",
-      label: "活動限界",
+      label: "活動",
       until: iso(limit),
       sub: `${clock(s.at)}起床`,
       level: now >= limit ? "warn" : "normal",
@@ -90,14 +102,14 @@ export function piyologWidget(input: WidgetInput, now: number): FeatureWidgetDat
     const warning = evaluate(metric, reading.value, input.roomThresholds);
     if (warning) alerts.push(situationText(warning));
   }
-  return { items, alerts };
+  return { headline: age !== null ? [`生後${age}日`] : [], items, alerts };
 }
 
 /** データベースから読んで、ウィジェットの値を作る(フィードURLが未設定なら null) */
 export async function buildWidget(ctx: FeatureRequestContext, now: Date): Promise<FeatureWidgetData | null> {
   const config = await feedConfig(ctx.settings);
   if (!config.url) return null;
-  const [feeding, diaper, sleep, temperature, humidity, intervals, thresholds] = await Promise.all([
+  const [feeding, diaper, sleep, temperature, humidity, intervals, thresholds, birthDate] = await Promise.all([
     ctx.data.latest(PIYOLOG_SOURCE, FEEDING_TYPES),
     ctx.data.latest(PIYOLOG_SOURCE, DIAPER_TYPES),
     ctx.data.latest(PIYOLOG_SOURCE, [SLEEP_TYPE, WAKE_TYPE]),
@@ -105,6 +117,7 @@ export async function buildWidget(ctx: FeatureRequestContext, now: Date): Promis
     ctx.data.latest(ROOM_SOURCE, ["humidity"]),
     ctx.settings.getMany(["feedingIntervalMinutes", "diaperIntervalMinutes", "activityLimitMinutes"]),
     roomThresholds(ctx.settings),
+    ctx.settings.get("birthDate"),
   ]);
   const at = (r: { recordedAt: string } | null) => (r ? Date.parse(r.recordedAt) : 0);
   const room = [
@@ -113,6 +126,7 @@ export async function buildWidget(ctx: FeatureRequestContext, now: Date): Promis
   ];
   return piyologWidget(
     {
+      birthDate: typeof birthDate === "string" ? birthDate : null,
       feeding: feeding ? { at: at(feeding), value: feeding.value, unit: feeding.unit } : null,
       diaper: diaper ? { at: at(diaper) } : null,
       sleep: sleep ? { at: at(sleep), type: sleep.kind } : null,

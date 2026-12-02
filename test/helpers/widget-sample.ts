@@ -27,6 +27,7 @@ export function sampleResponse(scene: SampleScene): { now: number; data: WidgetR
   });
   const piyolog = piyologWidget(
     {
+      birthDate: "2026-10-18",
       feeding: { at: now - (scene === "feeding" ? 170 : 70) * MINUTE, value: 120, unit: "ml" },
       diaper: { at: now - 45 * MINUTE },
       sleep: { at: now - 50 * MINUTE, type: "WakeUp" },
@@ -39,16 +40,17 @@ export function sampleResponse(scene: SampleScene): { now: number; data: WidgetR
     now,
   );
   const weather = weatherWidget(points, DEFAULT_THRESHOLDS, now)!;
-  const order: Record<string, number> = { feeding: 10, diaper: 20, pressure: 30, awake: 40 };
+  const order: Record<string, number> = { feeding: 10, awake: 15, diaper: 20, pressure: 30 };
   const items = [
-    ...piyolog.items!.map((i) => ({ ...i, id: `piyolog.${i.key}`, path: "/piyolog/" })),
-    ...weather.items!.map((i) => ({ ...i, id: `weather.${i.key}`, path: "/weather/" })),
+    ...piyolog.items!.map((i) => ({ ...i, id: `piyolog.${i.key}`, path: "/piyolog/", lock: i.key !== "awake" })),
+    ...weather.items!.map((i) => ({ ...i, id: `weather.${i.key}`, path: "/weather/", lock: true })),
   ].sort((a, b) => order[a.key]! - order[b.key]!);
   return {
     now,
     data: {
       v: 1,
       now: new Date(now).toISOString(),
+      headline: piyolog.headline ?? [],
       items,
       charts: weather.charts!.map((c) => ({ ...c, id: `weather.${c.key}`, label: "気圧", path: "/weather/" })),
       alerts: piyolog.alerts!.map((text) => ({ text, path: "/piyolog/" })),

@@ -25,7 +25,7 @@ import {
 import { features } from "../src/features/registry";
 import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
-import { piyologWidget, type WidgetInput } from "../src/features/piyolog/server/widget";
+import { ageInDays, piyologWidget, type WidgetInput } from "../src/features/piyolog/server/widget";
 import { DEFAULT_THRESHOLDS, HOUR_MS } from "../src/features/weather/shared/judge";
 import type { HourPoint } from "../src/features/weather/shared/types";
 import { pressureItem, weatherWidget } from "../src/features/weather/shared/widget-values";
@@ -206,6 +206,7 @@ describe("Scriptable の本体の計算", () => {
 describe("育児ログの値", () => {
   const now = Date.parse("2026-12-01T03:00:00Z"); // 日本時間 12:00
   const input = (over: Partial<WidgetInput> = {}): WidgetInput => ({
+    birthDate: null,
     feeding: { at: now - 150 * MINUTE, value: 120, unit: "ml" }, // 9:30
     diaper: { at: now - 45 * MINUTE },
     sleep: { at: now - 60 * MINUTE, type: "WakeUp" },
@@ -221,14 +222,14 @@ describe("育児ログの値", () => {
     const [feeding] = piyologWidget(input(), now).items!;
     expect(feeding).toMatchObject({
       key: "feeding",
-      label: "授乳",
+      label: "ミルク",
       since: "2026-12-01T00:30:00.000Z",
       text: "120ml",
       sub: "次 12:30",
       level: "notice",
       warnFrom: "2026-12-01T03:30:00.000Z",
       focusFrom: "2026-12-01T03:00:00.000Z",
-      focus: { title: "授乳・次 12:30", sub: "前回 120ml(09:30)" },
+      focus: { title: "ミルク・次 12:30", sub: "前回 120ml(09:30)" },
     });
     expect(piyologWidget(input({ feedingIntervalMinutes: 120 }), now).items![0]!.level).toBe("warn");
     expect(piyologWidget(input({ feeding: null }), now).items![0]).toMatchObject({ text: "記録なし" });
@@ -236,10 +237,24 @@ describe("育児ログの値", () => {
 
   it("活動限界: 起きていれば残り、寝ていれば睡眠の経過", () => {
     const awake = piyologWidget(input(), now).items!.find((i) => i.key === "awake")!;
-    expect(awake).toMatchObject({ label: "活動限界", until: "2026-12-01T03:30:00.000Z", sub: "11:00起床", level: "normal" });
+    expect(awake).toMatchObject({ label: "活動", until: "2026-12-01T03:30:00.000Z", sub: "11:00起床", level: "normal" });
     const asleep = piyologWidget(input({ sleep: { at: now - 20 * MINUTE, type: "Sleep" } }), now).items!.find((i) => i.key === "awake")!;
     expect(asleep).toMatchObject({ label: "睡眠", since: "2026-12-01T02:40:00.000Z" });
     expect(piyologWidget(input({ sleep: null }), now).items!.map((i) => i.key)).toEqual(["feeding", "diaper"]);
+    expect(piyologWidget(input(), now).items!.find((i) => i.key === "diaper")).toMatchObject({ sub: "前回 11:15" });
+  });
+
+  it("生後の日数: 生まれた日を0日として、日本時間の日付で数える。誕生日が無ければ出さない", () => {
+    // now は日本時間 12/1 の 12:00
+    expect(ageInDays("2026-12-01", now)).toBe(0);
+    expect(ageInDays("2026-10-18", now)).toBe(44);
+    expect(ageInDays("2026-12-02", now)).toBeNull();
+    expect(ageInDays(null, now)).toBeNull();
+    expect(ageInDays("2026/10/18", now)).toBeNull();
+    // 日本時間の 0:00 を過ぎたら1日進む(UTC では前日の 15:00)
+    expect(ageInDays("2026-12-01", Date.parse("2026-12-01T15:00:00Z"))).toBe(1);
+    expect(piyologWidget(input({ birthDate: "2026-10-18" }), now).headline).toEqual(["生後44日"]);
+    expect(piyologWidget(input(), now).headline).toEqual([]);
   });
 
   it("室温・湿度は基準の外のときだけ、新しい値で出す", () => {
@@ -375,9 +390,9 @@ describe("Scriptable の本体を、代わりの機能の上で動かす", () =>
           const html = widgetHtml(widget, family, "light", now);
           expect(html.length, `${scene} ${family} ${parameter}`).toBeGreaterThan(100);
           if (parameter) expect(html).toContain("<svg");
-          if (family === "accessoryRectangular" && !parameter) expect(html).toMatch(/授乳[\s\S]*おむつ[\s\S]*気圧/);
+          if (family === "accessoryRectangular" && !parameter) expect(html).toMatch(/ミルク[\s\S]*おむつ[\s\S]*気圧/);
           if (family === "small" && !parameter) {
-            const expected = { calm: "さぶろー", feeding: "授乳・次", pressure: "気圧・" }[scene];
+            const expected = { calm: "さぶろー", feeding: "ミルク・次", pressure: "気圧・" }[scene];
             expect(html).toContain(expected);
           }
         }
@@ -427,6 +442,6 @@ describe("Scriptable の本体を、代わりの機能の上で動かす", () =>
         throw new Error("通信できません");
       },
     });
-    expect(widgetHtml(offline.widget, "accessoryRectangular", "light", Date.now())).toContain("授乳");
+    expect(widgetHtml(offline.widget, "accessoryRectangular", "light", Date.now())).toContain("ミルク");
   });
 });

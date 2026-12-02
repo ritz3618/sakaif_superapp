@@ -194,11 +194,11 @@ function itemUrl(data, path) {
 
 // ---- 大きさごとの描き方 ----
 
-/** ロック画面の長方形: 上から3つの項目を1行ずつ */
+/** ロック画面の長方形: ロック画面に出す項目の上から3つを1行ずつ */
 function renderAccessoryRectangular(w, data, now) {
   const c = palette(true);
   w.url = itemUrl(data, "/");
-  for (const item of data.items.slice(0, 3)) {
+  for (const item of data.items.filter((i) => i.lock !== false).slice(0, 3)) {
     const warn = effectiveLevel(item, now) === "warn";
     const row = w.addStack();
     row.layoutHorizontally();
@@ -286,64 +286,102 @@ function renderCharacter(stack, data, character, size, lines) {
   }
 }
 
-/** 中サイズ: 左にさぶろーと一言、右に4つの項目(それぞれ押すとその画面) */
-function renderMedium(w, data, now, character) {
-  const c = palette(false);
-  w.url = itemUrl(data, "/");
-  const body = w.addStack();
-  body.layoutHorizontally();
-  const left = body.addStack();
-  left.layoutVertically();
-  left.size = new Size(112, 0);
-  left.url = itemUrl(data, "/");
-  renderCharacter(left, data, character, 52, 4);
-  left.addSpacer();
-  body.addSpacer(10);
-  const right = body.addStack();
-  right.layoutVertically();
-  renderRows(right, data, data.items.slice(0, 4), now, c);
+/** 経過時間・残りを数える項目か(中サイズで横に並べる) */
+function isTimer(item) {
+  return !!(item.since || item.until);
 }
 
 /**
- * 項目の行。1行目に「名前・本文・補足」を並べる。経過時間と値(例: 前回の量)の両方がある項目だけ、
- * 値と補足を2行目に回す(中サイズの右側に4行を収めるため)。
+ * 中サイズ(2026-12-02 ユーザー決定。ぴよログのウィジェットを参考にした形):
+ * - 上の段: さぶろーの小さな画像と未読の数、「生後○日」など。基準の外の室温などは右に注意の色で。
+ * - 中の段: 経過時間・残りを数える項目(ミルク・活動・おむつ)を横に3つ並べる。それぞれ押すとその画面。
+ * - 下の段: そのほかの項目(気圧)。同じ ID のグラフがあれば、その1行の説明と小さなグラフ。
  */
-function renderRows(stack, data, items, now, c) {
-  stack.addSpacer();
-  items.forEach((item, index) => {
-    if (index > 0) stack.addSpacer(5);
-    const warn = effectiveLevel(item, now) === "warn";
-    const color = warn ? c.warn : c.text;
-    const twoLines = !!(item.since && item.text);
-    const row = stack.addStack();
-    row.layoutVertically();
-    row.url = itemUrl(data, item.path);
-    const head = row.addStack();
-    head.layoutHorizontally();
-    head.centerAlignContent();
-    const label = head.addStack();
-    label.size = new Size(56, 0);
-    addLabel(label, `${warn ? "!" : ""}${item.label}`, Font.semiboldSystemFont(12), warn ? c.warn : c.sub);
-    addMain(head, item, data.elapsed, Font.semiboldRoundedSystemFont(15), color, now, false);
-    if (!twoLines && item.sub) {
-      head.addSpacer(5);
-      addLabel(head, item.sub, Font.systemFont(11), c.sub);
-    }
-    head.addSpacer();
-    if (twoLines) {
-      const sub = row.addStack();
-      sub.layoutHorizontally();
-      sub.addSpacer(56);
-      addLabel(sub, [item.text, item.sub].filter(Boolean).join("・"), Font.systemFont(11), c.sub);
-    }
-  });
-  if (items.length === 0) addLabel(stack, "表示できる項目がありません", Font.systemFont(12), c.sub);
-  stack.addSpacer();
+function renderMedium(w, data, now, character, withMiniChart = true) {
+  const c = palette(false);
+  w.url = itemUrl(data, "/");
+  renderHeader(w, data, character, c);
+  w.addSpacer();
+  renderColumns(w, data, data.items.filter(isTimer).slice(0, 3), now, c);
+  w.addSpacer();
+  const info = data.items.find((i) => !isTimer(i));
+  if (info) renderInfoRow(w, data, info, now, c, withMiniChart);
 }
 
-/** 大サイズ: 中サイズの内容と、最初のグラフ */
+/** 上の段 */
+function renderHeader(w, data, character, c) {
+  const head = w.addStack();
+  head.layoutHorizontally();
+  head.centerAlignContent();
+  if (character) {
+    const img = head.addImage(character);
+    img.imageSize = new Size(22, 22);
+    img.cornerRadius = 6;
+    head.addSpacer(6);
+  }
+  if (data.unread > 0) {
+    const badge = head.addStack();
+    badge.backgroundColor = new Color("#e03131");
+    badge.cornerRadius = 8;
+    badge.setPadding(1, 5, 1, 5);
+    addLabel(badge, data.unread >= 10 ? "9+" : String(data.unread), Font.boldSystemFont(11), Color.white());
+    head.addSpacer(6);
+  }
+  addLabel(head, (data.headline || []).join("・") || "SABU6", Font.boldSystemFont(14), c.text);
+  head.addSpacer();
+  if (data.alerts.length > 0) addLabel(head, `! ${data.alerts[0].text}`, Font.semiboldSystemFont(11), c.warn);
+}
+
+/** 中の段: 横に並べた項目(名前・大きな経過時間・値・補足) */
+function renderColumns(w, data, items, now, c) {
+  const row = w.addStack();
+  row.layoutHorizontally();
+  items.forEach((item, index) => {
+    if (index > 0) row.addSpacer(8);
+    const warn = effectiveLevel(item, now) === "warn";
+    const color = warn ? c.warn : c.text;
+    const col = row.addStack();
+    col.layoutVertically();
+    col.size = new Size(96, 0);
+    col.url = itemUrl(data, item.path);
+    addLabel(col, `${warn ? "! " : ""}${item.label}`, Font.semiboldSystemFont(12), warn ? c.warn : c.sub);
+    col.addSpacer(1);
+    const main = col.addStack();
+    main.layoutHorizontally();
+    addMain(main, item, data.elapsed, Font.semiboldRoundedSystemFont(17), color, now, false);
+    col.addSpacer(1);
+    if (item.text) addLabel(col, item.text, Font.systemFont(11), c.sub);
+    if (item.sub) addLabel(col, item.sub, Font.systemFont(11), c.sub);
+  });
+  row.addSpacer();
+  if (items.length === 0) addLabel(row, "表示できる項目がありません", Font.systemFont(12), c.sub);
+}
+
+/** 下の段: 気圧など(同じ ID のグラフがあれば、その説明と小さなグラフ) */
+function renderInfoRow(w, data, item, now, c, withMiniChart) {
+  const warn = effectiveLevel(item, now) === "warn";
+  const row = w.addStack();
+  row.layoutHorizontally();
+  row.centerAlignContent();
+  row.url = itemUrl(data, item.path);
+  const chart = data.charts.find((ch) => ch.id === item.id);
+  const text = row.addStack();
+  text.layoutVertically();
+  addLabel(text, `${warn ? "! " : ""}${chart ? chart.title.split("・")[0] : item.label}`, Font.semiboldSystemFont(12), warn ? c.warn : c.sub);
+  addLabel(text, [item.text, item.sub].filter(Boolean).join(" "), Font.semiboldSystemFont(13), warn ? c.warn : c.text);
+  row.addSpacer(8);
+  const image = chart && withMiniChart ? drawChart(chart, { from: Math.floor(now / HOUR) * HOUR - 3 * HOUR, to: Math.floor(now / HOUR) * HOUR + 27 * HOUR }, now, 360, 70, false, true) : null;
+  if (image) {
+    const img = row.addImage(image);
+    img.imageSize = new Size(170, 33);
+  } else {
+    row.addSpacer();
+  }
+}
+
+/** 大サイズ: 中サイズの内容(小さなグラフの代わりに、下に大きなグラフ) */
 function renderLarge(w, data, now, character) {
-  renderMedium(w, data, now, character);
+  renderMedium(w, data, now, character, !data.charts[0]);
   const chart = data.charts[0];
   if (!chart) return;
   w.addSpacer(10);
@@ -367,12 +405,19 @@ function renderChart(w, chart, data, now, family, standalone) {
 
 const BAND_COLORS = { 3: "#e8590c", 2: "#f59f00", 1: "#ffd43b", up: "#4dabf7" };
 
-/** グラフを描いた画像(1本の線、注意の帯、今の時刻の縦線、6時間ごとの目盛り) */
-function drawChart(chart, range, now, width, height, accessory) {
+/**
+ * グラフを描いた画像(1本の線、注意の帯、今の時刻の縦線、6時間ごとの目盛り)。
+ * compact は中サイズの下の段に置く小さなグラフ(文字を出さない)。
+ */
+function drawChart(chart, range, now, width, height, accessory, compact = false) {
   const points = chart.points.filter(([t]) => t >= range.from && t <= range.to);
   if (points.length < 2) return null;
   const { min, max } = valueRange(points.map(([, v]) => v));
-  const pad = accessory ? { left: 2, right: 0, top: 26, bottom: 30 } : { left: 2, right: 50, top: 22, bottom: 28 };
+  const pad = compact
+    ? { left: 0, right: 0, top: 4, bottom: 4 }
+    : accessory
+      ? { left: 2, right: 0, top: 26, bottom: 30 }
+      : { left: 2, right: 50, top: 22, bottom: 28 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
   const x = (t) => pad.left + ((t - range.from) / (range.to - range.from)) * plotW;
@@ -395,7 +440,7 @@ function drawChart(chart, range, now, width, height, accessory) {
     const color = band.up ? BAND_COLORS.up : BAND_COLORS[band.strength];
     ctx.setFillColor(accessory ? new Color("#ffffff", 0.15 + 0.12 * band.strength) : new Color(color, 0.35));
     ctx.fillRect(new Rect(x(from), pad.top, x(to) - x(from), plotH));
-    if (x(to) - x(from) >= 34) {
+    if (!compact && x(to) - x(from) >= 34) {
       ctx.setTextColor(accessory ? Color.white() : new Color(color));
       ctx.setTextAlignedCenter();
       ctx.drawTextInRect(band.label, new Rect(x(from) - 20, 0, x(to) - x(from) + 40, 20));
@@ -411,15 +456,15 @@ function drawChart(chart, range, now, width, height, accessory) {
     const h = jstHour(t);
     ctx.setFillColor(faint);
     ctx.fillRect(new Rect(x(t), pad.top, h === 0 ? 2 : 1, plotH));
-    // ロック画面は12時間ごとだけ
-    if (x(t) > 16 && x(t) < pad.left + plotW - 16 && (!accessory || h % 12 === 0)) {
+    // ロック画面は12時間ごとだけ。小さなグラフは文字を出さない
+    if (!compact && x(t) > 16 && x(t) < pad.left + plotW - 16 && (!accessory || h % 12 === 0)) {
       ctx.drawTextInRect(h === 0 ? jstDay(t) : `${h}時`, new Rect(x(t) - 40, height - pad.bottom + 4, 80, fontSize + 6));
     }
   }
 
   // 縦軸(上と下の値。ロック画面は狭いので出さない)
   ctx.setTextAlignedLeft();
-  if (!accessory) {
+  if (!accessory && !compact) {
   ctx.drawTextInRect(String(max), new Rect(pad.left + plotW + 6, pad.top - 10, pad.right, 20));
   ctx.drawTextInRect(String(min), new Rect(pad.left + plotW + 6, pad.top + plotH - 10, pad.right, 20));
   }
@@ -429,7 +474,7 @@ function drawChart(chart, range, now, width, height, accessory) {
   path.addLines(points.map(([t, v]) => new Point(x(t), y(v))));
   ctx.addPath(path);
   ctx.setStrokeColor(lineColor);
-  ctx.setLineWidth(accessory ? 4 : 3.5);
+  ctx.setLineWidth(accessory ? 4 : compact ? 4 : 3.5);
   ctx.strokePath();
 
   // 今の時刻
