@@ -19,12 +19,14 @@ export default defineFeature({
     icon: "https://www.piyolog.com/images/apple-touch-icon-180x180.png",
   },
   // iPhone のウィジェット(引き継ぎメモ 12 節)。order は全機能を通した並び順(さぶーるの気圧が 30)。
-  // ロック画面は上から3つ(授乳・おむつ・気圧)、中サイズは4つ(+活動限界)。室温・湿度は行にせず、基準の外のときだけ出す。
+  // 中サイズは、ぴよログのウィジェットのように ミルク・活動・おむつ を横に並べ、その下に気圧(2026-12-02 ユーザー決定)。
+  // ロック画面は ミルク・おむつ・気圧 の3行(活動はロック画面に出さない)。室温・湿度は行にせず、基準の外のときだけ出す。
+  // 上の段に「生後○日」(設定の誕生日から)。
   widget: {
     items: [
-      { key: "feeding", label: "授乳(経過・次の目安・前回の量)", order: 10 },
-      { key: "diaper", label: "おむつ替え(経過)", order: 20 },
-      { key: "awake", label: "活動限界(残り)・睡眠", order: 40 },
+      { key: "feeding", label: "ミルク(経過・前回の量・次の目安)", order: 10 },
+      { key: "awake", label: "活動(活動限界までの残り)・睡眠", order: 15, lockScreen: false },
+      { key: "diaper", label: "おむつ(経過)", order: 20 },
     ],
   },
   notifications: [
@@ -54,6 +56,15 @@ export default defineFeature({
     },
   ],
   settings: [
+    {
+      key: "birthDate",
+      group: "子ども",
+      label: "誕生日",
+      description: "iPhone のウィジェットに「生後○日」を出すために使います(夫婦共通)。ぴよログのフィードには誕生日が含まれないため、ここで入れます。",
+      scope: "shared",
+      type: "date",
+      default: null,
+    },
     {
       key: "feedingIntervalMinutes",
       group: "授乳",

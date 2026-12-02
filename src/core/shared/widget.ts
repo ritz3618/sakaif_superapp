@@ -16,8 +16,10 @@ export interface WidgetItemDef {
   key: string;
   /** 設定画面に出す名前 */
   label: string;
-  /** 全機能を通した並び順(小さいほど上) */
+  /** 全機能を通した並び順(小さいほど上・左) */
   order: number;
+  /** ロック画面の長方形に出すか(既定は出す。ロック画面は上から3つ) */
+  lockScreen?: boolean;
 }
 
 /** 機能が宣言する、ウィジェットに出せるグラフ */
@@ -87,6 +89,8 @@ export interface WidgetLine {
 
 /** 機能の server.ts の widget が返すもの */
 export interface FeatureWidgetData {
+  /** ウィジェットの上の段に出す短い文(例: 「生後45日」) */
+  headline?: string[];
   items?: WidgetItemValue[];
   charts?: WidgetChartValue[];
   /** 基準の外など、ふだんは出さず、そのときだけ目立たせる短い文(例: 「室温 19.2℃(下限 20℃)」) */
@@ -187,8 +191,10 @@ export interface WidgetResponse {
   v: 1;
   /** サーバーの時刻(ISO) */
   now: string;
-  /** 並び順に並べた項目。path は押したときに開く画面 */
-  items: (WidgetItemValue & { id: string; path: string })[];
+  /** 上の段に出す短い文 */
+  headline: string[];
+  /** 並び順に並べた項目。path は押したときに開く画面、lock はロック画面に出すか */
+  items: (WidgetItemValue & { id: string; path: string; lock: boolean })[];
   charts: (WidgetChartValue & { id: string; label: string; path: string })[];
   alerts: { text: string; path: string }[];
   line: string | null;

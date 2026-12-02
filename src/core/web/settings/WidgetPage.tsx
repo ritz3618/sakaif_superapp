@@ -93,13 +93,17 @@ export function WidgetPage() {
     }
   };
 
-  const saveOptions = async () => {
-    if (!options) return;
+  /** 開き方などを保存する(選択肢は選んだらすぐ、名前などの文字は「保存」で) */
+  const saveOptions = async (next: WidgetOptions) => {
+    setOptions(next);
     setBusy(true);
     try {
-      const r = await apiJson<{ options: WidgetOptions }>("/api/core/widget/options", { method: "PUT", body: JSON.stringify(options) });
+      const r = await apiJson<{ options: WidgetOptions }>("/api/core/widget/options", { method: "PUT", body: JSON.stringify(next) });
       setOptions(r.options);
-      setOptionsMessage("保存しました。ウィジェットの次の更新から反映されます。");
+      setState((prev) => (prev ? { ...prev, options: r.options } : prev));
+      setOptionsMessage(
+        "保存しました。ウィジェットに反映されるのは、次の更新(最大1時間ほど)からです。すぐ試すときは、Scriptable で SABU6 のスクリプトを実行して「押したときの動きを試す」を押してください。",
+      );
     } catch (error) {
       setOptionsMessage(errorMessage(error));
     } finally {
@@ -108,8 +112,9 @@ export function WidgetPage() {
   };
 
   const host = window.location.host;
-  const sample = options ? buildOpenUrl(openTemplate(options), host, "/", options.shortcutName) : "";
-  const changed = !!state && !!options && JSON.stringify(state.options) !== JSON.stringify(options);
+  const saved = state?.options ?? null;
+  const sample = saved ? buildOpenUrl(openTemplate(saved), host, "/", saved.shortcutName) : "";
+  const textChanged = !!saved && !!options && (saved.shortcutName !== options.shortcutName || saved.customTemplate !== options.customTemplate);
 
   return (
     <div className="page">
@@ -196,7 +201,7 @@ export function WidgetPage() {
               グラフの名前(下の「ウィジェットに出るもの」)を書きます。ホーム画面の中サイズがおすすめです。ロック画面の長方形にも置けます。
             </li>
             <li>
-              <strong>押したときに開く画面</strong>: 下の「4. 押したときの開き方」で選びます。Scriptable 側の「When Interacting」は、変えなくてかまいません(このウィジェットが決めた行き先が優先されます)。
+              <strong>押したときに開く画面</strong>: 下の「4. 押したときの開き方」で選びます。Scriptable 側の「When Interacting」は Open App のままにします(このウィジェットが決めた行き先が優先されます)。
             </li>
           </ol>
           <p className="note">iOS のバージョンによって、ボタンの名前が少し違うことがあります。</p>
@@ -204,8 +209,20 @@ export function WidgetPage() {
 
         <section className="panel">
           <h2>4. 押したときの開き方</h2>
-          {options && (
+          <p className="note">
+            ウィジェットを押すと、iPhone はまず Scriptable を開き、Scriptable がここで選んだ方法で SABU6 を開きます。選ぶとすぐに保存されます(iPhone で貼り直す必要はありません)。
+          </p>
+          {saved && options && (
             <>
+              <dl className="kv">
+                <div className="kv-row">
+                  <dt>今の設定</dt>
+                  <dd>
+                    {OPEN_MODE_LABEL[saved.open]}
+                    {saved.open === "shortcut" ? `(「${saved.shortcutName}」)` : ""}
+                  </dd>
+                </div>
+              </dl>
               <div className="setting">
                 <div className="setting__head">
                   <span className="setting__label">開き方</span>
@@ -214,7 +231,7 @@ export function WidgetPage() {
                   <select
                     value={options.open}
                     disabled={busy}
-                    onChange={(e) => setOptions({ ...options, open: e.target.value as WidgetOpenMode })}
+                    onChange={(e) => void saveOptions({ ...options, open: e.target.value as WidgetOpenMode })}
                     aria-label="開き方"
                   >
                     {(Object.keys(OPEN_MODE_LABEL) as WidgetOpenMode[]).map((mode) => (
@@ -226,25 +243,27 @@ export function WidgetPage() {
                 </div>
                 {options.open === "webapp" && (
                   <p className="note">
-                    ホーム画面に追加した SABU6 を、直接開く方法です。Apple の公式の方法ではないため、iOS の更新で使えなくなることがあります。
-                    開かないときや Safari が開くときは、「ショートカット経由」を試してください。
+                    ホーム画面に追加した SABU6 を、Scriptable から直接開く方法です。Apple の公式の方法ではありません。Scriptable が開いたまま止まるときは、「ショートカット経由」にしてください。
                   </p>
                 )}
                 {options.open === "shortcut" && (
                   <>
                     <p className="note">
-                      ショートカットのアプリに、SABU6 を開くショートカットを1つ作ります。押すと一瞬ショートカットのアプリを通ってから開きます。
+                      Scriptable → ショートカット → SABU6 の順に一瞬ずつ切り替わって開きます。ショートカットのアプリに、次のショートカットを1つ作っておきます。
                     </p>
                     <ol className="widget-steps">
-                      <li>ショートカットのアプリを開き、右上の <strong>＋</strong> を押します。</li>
+                      <li>ショートカットのアプリで、右上の <strong>＋</strong> を押します。</li>
                       <li>
-                        アクションの検索で <strong>URLを開く</strong> を選び、URL の欄に <code>webapp://{host}</code> と入力して、続けて変数の
-                        <strong>ショートカットの入力</strong> を入れます。
+                        アクションの検索で <strong>URLを開く</strong> を選び、URL に <code>webapp://{host}</code> と入力して、すぐ後ろに変数の
+                        <strong>ショートカットの入力</strong> を付けます。
                       </li>
                       <li>
-                        ショートカットの名前を、下の「ショートカットの名前」と同じ <strong>{options.shortcutName}</strong> にします。
+                        ショートカットの名前を、下の「ショートカットの名前」と同じ <strong>{saved.shortcutName}</strong> にします。
                       </li>
                     </ol>
+                    <div className="setting__head">
+                      <span className="setting__label">ショートカットの名前</span>
+                    </div>
                     <div className="setting__inputs">
                       <input
                         type="text"
@@ -253,12 +272,13 @@ export function WidgetPage() {
                         onChange={(e) => setOptions({ ...options, shortcutName: e.target.value })}
                         aria-label="ショートカットの名前"
                       />
+                      <button type="button" disabled={busy || !textChanged} onClick={() => void saveOptions(options)}>
+                        保存
+                      </button>
                     </div>
                   </>
                 )}
-                {options.open === "safari" && (
-                  <p className="note">Safari で開きます。Safari でも一度 SABU6 のログインが必要です。</p>
-                )}
+                {options.open === "safari" && <p className="note">Safari で開きます。Safari でも一度 SABU6 のログインが必要です。</p>}
                 {options.open === "custom" && (
                   <>
                     <p className="note">
@@ -272,10 +292,13 @@ export function WidgetPage() {
                         onChange={(e) => setOptions({ ...options, customTemplate: e.target.value })}
                         aria-label="URL の形"
                       />
+                      <button type="button" disabled={busy || !textChanged} onClick={() => void saveOptions(options)}>
+                        保存
+                      </button>
                     </div>
                   </>
                 )}
-                <p className="note">ホームを開くときの URL: {sample}</p>
+                <p className="note widget-url">ホームを開くときの URL(今の設定): {sample}</p>
               </div>
               <div className="setting">
                 <div className="setting__head">
@@ -285,7 +308,7 @@ export function WidgetPage() {
                   <select
                     value={options.elapsed}
                     disabled={busy}
-                    onChange={(e) => setOptions({ ...options, elapsed: e.target.value as WidgetElapsedStyle })}
+                    onChange={(e) => void saveOptions({ ...options, elapsed: e.target.value as WidgetElapsedStyle })}
                     aria-label="経過時間の出し方"
                   >
                     {(Object.keys(ELAPSED_STYLE_LABEL) as WidgetElapsedStyle[]).map((style) => (
@@ -296,11 +319,6 @@ export function WidgetPage() {
                   </select>
                 </div>
                 <p className="note">「iPhone が進める」は、ウィジェットの更新を待たずに表示が進みます。見づらいときは、ほかの出し方を試してください。</p>
-              </div>
-              <div className="buttons">
-                <button type="button" disabled={busy || !changed} onClick={saveOptions}>
-                  保存
-                </button>
               </div>
               {optionsMessage && <p className="message">{optionsMessage}</p>}
             </>
@@ -336,7 +354,8 @@ export function WidgetPage() {
           <ul className="widget-steps">
             <li>「SABU6 に接続できませんでした」: 通信を確かめてください。続くときは、Cloudflare の設定(docs/cloudflare-setup.md の「iPhone のウィジェット」)を Claude に確かめてもらってください。</li>
             <li>「合言葉が違うみたい」: 合言葉を作り直し、Scriptable で SABU6 のスクリプトを開いて「合言葉を入れ直す」を選びます。</li>
-            <li>更新の間隔は iOS が決めます(目安は15分〜1時間おき)。経過時間は、更新を待たずに進みます。</li>
+            <li>更新の間隔は iOS が決めます(目安は15分〜1時間おき)。経過時間は、更新を待たずに進みます。設定を変えたあとすぐ試すときは、ウィジェットを置き直してください。</li>
+            <li>押すと Scriptable が開いたまま止まる: Scriptable で SABU6 のスクリプトを実行し、「押したときの動きを試す」を押してください。SABU6 が開けば設定は正しく、ウィジェットの更新を待つ(または置き直す)だけです。開かなければ、開き方を変えてください。</li>
           </ul>
         </section>
       </main>
