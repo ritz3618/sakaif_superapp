@@ -12,12 +12,18 @@
 const KEYCHAIN_KEY = "sabu6-widget-key";
 const DATA_FILE = "sabu6-widget-data.json";
 const CHARACTER_PREFIX = "sabu6-character-";
+const IMAGE_PREFIX = "sabu6-widget-image-";
 const SUPPORTED_VERSION = 1;
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const JST = 9 * HOUR;
-/** 次の更新の目安(iOS が決めるので、この時刻より前には更新しない、という意味だけ) */
-const REFRESH_MS = 15 * MINUTE;
+/**
+ * 次の更新の目安(iOS が決めるので、この時刻より前には更新しない、という意味だけ)。
+ * 経過時間は「2h 15m前」の形で、更新したときの値を出す(2026-12-02 ユーザー決定)ので、なるべく短めに頼む。
+ */
+const REFRESH_MS = 5 * MINUTE;
+/** 注意の印(「!」は分かりにくいので、絵文字にした。2026-12-02 ユーザー要望) */
+const WARN = "⚠️";
 /** これより古い値を出すときは、取得した時刻を添える */
 const STALE_MS = 30 * MINUTE;
 
@@ -46,22 +52,34 @@ function pickFocus(items, now) {
   return null;
 }
 
-/** 「2時間10分」「45分」「1日3時間」 */
+/** 「2h 15m」「45m」「1d 3h」(2026-12-02 ユーザー決定の書き方) */
 function formatSpan(milliseconds) {
   const minutes = Math.max(0, Math.floor(milliseconds / MINUTE));
-  if (minutes < 60) return `${minutes}分`;
+  if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}時間${minutes % 60 ? `${minutes % 60}分` : ""}`;
-  return `${Math.floor(hours / 24)}日${hours % 24 ? `${hours % 24}時間` : ""}`;
+  if (hours < 24) return `${hours}h ${minutes % 60}m`;
+  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
-/** 項目の本文(経過時間・残り・文字)を、時刻を固定した文字で(1行のウィジェットと「更新したときの値」で使う) */
-function staticMain(item, now) {
+/** 項目の本文。経過は「2h 15m前」、残りは「あと40m」、それ以外は文字。withText なら経過の後ろに値(例: 120ml)を付ける */
+function staticMain(item, now, withText = true) {
   const since = ms(item.since);
   const until = ms(item.until);
-  if (since !== null) return formatSpan(now - since) + (item.text ? ` ${item.text}` : "");
+  if (since !== null) return `${formatSpan(now - since)}前` + (withText && item.text ? ` ${item.text}` : "");
   if (until !== null) return until > now ? `あと${formatSpan(until - now)}` : `${formatSpan(now - until)}超過`;
   return item.text || "";
+}
+
+/** 差し迫ったものが無く、さぶろーを出すときか(設定でオフなら出さない。Parameter が「さぶろー」ならいつも出す) */
+function showsCharacter(data, now, parameter) {
+  if ((parameter || "").trim() === "さぶろー") return true;
+  return data.idleCharacter !== false && !pickFocus(data.items, now);
+}
+
+/** ウィジェット用のさぶろーの画像から、ランダムに1枚(random は 0 以上 1 未満) */
+function pickImage(images, random) {
+  if (!images || images.length === 0) return null;
+  return images[Math.min(images.length - 1, Math.floor(random * images.length))];
 }
 
 /** 押したときの URL(サーバーの core/shared/widget.ts の buildOpenUrl と同じ計算) */
@@ -99,12 +117,9 @@ function pickChart(charts, parameter) {
   return charts.find((c) => c.label === p) || (p === "グラフ" ? charts[0] : null);
 }
 
-/** グラフの時間の幅(大きさごと) */
+/** グラフの時間の幅: どの大きさでも、今の2時間前から24時間後まで(2026-12-02 ユーザー決定) */
 function chartWindow(family, now) {
-  const hour = Math.floor(now / HOUR) * HOUR;
-  if (family === "small" || family === "accessoryRectangular") return { from: hour - 3 * HOUR, to: hour + 21 * HOUR };
-  if (family === "large") return { from: hour - 6 * HOUR, to: hour + 66 * HOUR };
-  return { from: hour - 6 * HOUR, to: hour + 42 * HOUR };
+  return { from: now - 2 * HOUR, to: now + 24 * HOUR };
 }
 
 /** 縦軸の範囲(変化を大きく見せすぎないよう、幅は6hPa以上にする) */
@@ -118,6 +133,16 @@ function valueRange(values) {
     max = mid + minSpan / 2;
   }
   return { min: Math.floor(min - 0.5), max: Math.ceil(max + 0.5) };
+}
+
+/** グラフの線の、時刻 t の値(前後の点を直線でつなぐ)。範囲の外なら null */
+function valueAt(points, t) {
+  for (let i = 1; i < points.length; i++) {
+    const [t0, v0] = points[i - 1];
+    const [t1, v1] = points[i];
+    if (t0 <= t && t <= t1) return t1 === t0 ? v0 : v0 + ((v1 - v0) * (t - t0)) / (t1 - t0);
+  }
+  return null;
 }
 
 /** 日本時間の時(0〜23) */
@@ -163,29 +188,9 @@ function addLabel(stack, text, font, color, lines) {
   return t;
 }
 
-/**
- * 項目の本文(経過時間・残り・文字)。経過時間と残りは、設定の「経過時間の出し方」に従って、iPhone が進める表示にする。
- * 残りの表示は、目標を過ぎると iOS が「過ぎてからの時間」を数え始めるので、目標の時刻に更新する(nextRefresh)。
- */
-function addMain(stack, item, style, font, color, now, withText = true) {
-  const since = ms(item.since);
-  const until = ms(item.until);
-  const base = since !== null ? since : until;
-  if (base === null) return addLabel(stack, item.text || "", font, color);
-  if (style === "static") return addLabel(stack, staticMain(withText ? item : { ...item, text: null }, now), font, color);
-  if (since === null && until !== null) addLabel(stack, until > now ? "あと" : "超過", font, color);
-  const d = stack.addDate(new Date(base));
-  if (style === "timer") d.applyTimerStyle();
-  else d.applyRelativeStyle();
-  d.font = font;
-  d.textColor = color;
-  d.lineLimit = 1;
-  d.minimumScaleFactor = 0.6;
-  if (withText && since !== null && item.text) {
-    stack.addSpacer(4);
-    addLabel(stack, item.text, font, color);
-  }
-  return d;
+/** 項目の本文(「2h 15m前」など。更新したときの値) */
+function addMain(stack, item, font, color, now, withText = true) {
+  return addLabel(stack, staticMain(item, now, withText), font, color);
 }
 
 function itemUrl(data, path) {
@@ -204,9 +209,9 @@ function renderAccessoryRectangular(w, data, now) {
     row.layoutHorizontally();
     row.centerAlignContent();
     const font = warn ? Font.boldSystemFont(13) : Font.systemFont(13);
-    addLabel(row, `${warn ? "!" : ""}${item.label}`, Font.boldSystemFont(13), c.text);
+    addLabel(row, `${warn ? WARN : ""}${item.label}`, Font.boldSystemFont(13), c.text);
     row.addSpacer(5);
-    addMain(row, item, data.elapsed, font, c.text, now, false);
+    addMain(row, item, font, c.text, now, false);
     if (item.sub) {
       row.addSpacer(5);
       addLabel(row, item.sub, Font.systemFont(11), c.sub);
@@ -236,73 +241,84 @@ function renderAccessoryCircular(w, data, now) {
   t2.centerAlignText();
 }
 
-/** 小サイズ: いちばん差し迫ったものを大きく。無ければ、さぶろーと一言 */
-function renderSmall(w, data, now, character, forceCharacter = false) {
+/** 小サイズ: いちばん差し迫ったものを大きく出す(さぶろーを出すときは、呼ぶ側で renderCharacterFull を使う) */
+function renderSmall(w, data, now) {
   const c = palette(false);
-  // 開発者向け設定「小サイズで、いつもさぶろーを出す」がオンなら、差し迫ったものがあってもさぶろーを出す
-  const focus = forceCharacter || (data.debug && data.debug.forceCharacter) ? null : pickFocus(data.items, now);
-  if (!focus) {
-    w.url = itemUrl(data, "/");
-    renderCharacter(w, data, character, 64, 4);
-    return;
-  }
+  const focus = pickFocus(data.items, now) || data.items[0];
+  if (!focus) return renderMessage(w, "表示できる項目がありません", "small");
   const warn = effectiveLevel(focus, now) === "warn";
   const color = warn ? c.warn : c.text;
   w.url = itemUrl(data, focus.path);
   const f = focus.focus || { title: focus.label, sub: focus.sub };
-  addLabel(w, `${warn ? "! " : ""}${focus.icon ? `${focus.icon} ` : ""}${f.title}`, Font.boldSystemFont(14), color);
+  addLabel(w, `${warn ? `${WARN} ` : ""}${focus.icon ? `${focus.icon} ` : ""}${f.title}`, Font.boldSystemFont(14), color);
   w.addSpacer();
   const big = w.addStack();
   if (f.big) addLabel(big, f.big, Font.boldRoundedSystemFont(28), color);
-  else addMain(big, focus, data.elapsed, Font.boldRoundedSystemFont(28), color, now, false);
+  else addMain(big, focus, Font.boldRoundedSystemFont(28), color, now, false);
   w.addSpacer();
   if (f.sub) addLabel(w, f.sub, Font.systemFont(12), c.sub, 2);
 }
 
-/** さぶろーの画像と一言(小サイズと中サイズの左側) */
-function renderCharacter(stack, data, character, size, lines) {
+/**
+ * さぶろーを、ウィジェット全体に出す(差し迫ったものが無いとき。小・中・大。2026-12-02 ユーザー決定)。
+ * 画像は、ウィジェット用に登録したもの(最大10枚)からランダムに1枚。無ければ、設定の「アイコン」のキャラクターを小さく出す。
+ * 重ねて出すもの(名前と生後の日数、一言)は、開発者向け設定で試せる(data.overlay)。
+ */
+function renderCharacterFull(w, data, image, fallback, family) {
+  w.url = itemUrl(data, "/");
+  const overlay = data.overlay || "none";
+  const lines = [];
+  if (overlay !== "none" && data.headline.length > 0) lines.push([data.headline.join("・"), Font.boldSystemFont(family === "small" ? 12 : 14)]);
+  if (overlay === "headline_line" && data.line) lines.push([data.line, Font.systemFont(family === "small" ? 10 : 12)]);
+  if (image) {
+    w.backgroundImage = image;
+    w.addSpacer();
+    for (const [text, font] of lines) {
+      const t = addLabel(w, text, font, Color.white(), 3);
+      t.shadowColor = new Color("#000000", 0.8);
+      t.shadowRadius = 3;
+      t.shadowOffset = new Point(0, 1);
+    }
+    return;
+  }
+  // ウィジェット用の画像がまだ無いとき: キャラクターの画像(あれば)と一言を真ん中に
   const c = palette(false);
-  const top = stack.addStack();
-  top.layoutHorizontally();
-  if (character) {
-    const img = top.addImage(character);
-    img.imageSize = new Size(size, size);
-    img.cornerRadius = size / 4;
+  w.addSpacer();
+  const row = w.addStack();
+  row.layoutHorizontally();
+  row.addSpacer();
+  if (fallback) {
+    const img = row.addImage(fallback);
+    img.imageSize = new Size(64, 64);
+    img.cornerRadius = 16;
   } else {
-    addLabel(top, "SABU6", Font.boldRoundedSystemFont(18), c.text);
+    addLabel(row, "SABU6", Font.boldRoundedSystemFont(18), c.text);
   }
-  if (data.unread > 0) {
-    top.addSpacer(4);
-    const badge = top.addStack();
-    badge.backgroundColor = new Color("#e03131");
-    badge.cornerRadius = 8;
-    badge.setPadding(1, 5, 1, 5);
-    addLabel(badge, data.unread >= 10 ? "9+" : String(data.unread), Font.boldSystemFont(11), Color.white());
+  row.addSpacer();
+  w.addSpacer(6);
+  for (const [text, font] of lines) {
+    const t = addLabel(w, text, font, c.text, 3);
+    t.centerAlignText();
   }
-  stack.addSpacer(4);
-  if (data.alerts.length > 0) {
-    for (const alert of data.alerts.slice(0, 2)) addLabel(stack, `! ${alert.text}`, Font.semiboldSystemFont(11), c.warn, 2);
-  } else if (data.line) {
-    addLabel(stack, data.line, Font.systemFont(11), c.text, lines);
-  }
+  w.addSpacer();
 }
 
-/** 経過時間・残りを数える項目か(中サイズで横に並べる) */
+/** 経過時間・残りを数える項目か(中・大サイズで横に並べる) */
 function isTimer(item) {
   return !!(item.since || item.until);
 }
 
 /**
  * 中サイズ(2026-12-02 ユーザー決定。ぴよログのウィジェットを参考にした形):
- * - 上の段: さぶろーの小さな画像と未読の数、「生後○日」など。基準の外の室温などは右に注意の色で。
- * - 中の段: 経過時間・残りを数える項目(ミルク・活動・おむつ)を横に3つ並べる。それぞれ押すとその画面。
- * - 下の段: そのほかの項目(気圧)。同じ ID のグラフがあれば、その1行の説明と小さなグラフ。
+ * - 上の段: 「名前 (生後 Mカ月 d日)」。基準の外の室温などは、右に注意の色で。
+ * - 中の段: 経過時間の項目(ミルク・活動・おむつ)を横に3つ。経過・次の目安・今日の集計。それぞれ押すとその画面。
+ * - 下の段: そのほかの項目(気圧)。同じ ID のグラフがあれば、今の気圧と小さなグラフ。
  */
-function renderMedium(w, data, now, character, withMiniChart = true) {
+function renderMedium(w, data, now, withMiniChart = true) {
   const c = palette(false);
   w.url = itemUrl(data, "/");
-  renderHeader(w, data, character, c);
-  w.addSpacer();
+  renderHeader(w, data, c);
+  w.addSpacer(4);
   renderColumns(w, data, data.items.filter(isTimer).slice(0, 3), now, c);
   w.addSpacer();
   const info = data.items.find((i) => !isTimer(i));
@@ -310,27 +326,13 @@ function renderMedium(w, data, now, character, withMiniChart = true) {
 }
 
 /** 上の段 */
-function renderHeader(w, data, character, c) {
+function renderHeader(w, data, c) {
   const head = w.addStack();
   head.layoutHorizontally();
   head.centerAlignContent();
-  if (character) {
-    const img = head.addImage(character);
-    img.imageSize = new Size(22, 22);
-    img.cornerRadius = 6;
-    head.addSpacer(6);
-  }
-  if (data.unread > 0) {
-    const badge = head.addStack();
-    badge.backgroundColor = new Color("#e03131");
-    badge.cornerRadius = 8;
-    badge.setPadding(1, 5, 1, 5);
-    addLabel(badge, data.unread >= 10 ? "9+" : String(data.unread), Font.boldSystemFont(11), Color.white());
-    head.addSpacer(6);
-  }
-  addLabel(head, (data.headline || []).join("・") || "SABU6", Font.boldSystemFont(15), c.text);
+  addLabel(head, (data.headline || []).join("・") || "SABU6", Font.semiboldSystemFont(13), c.text);
   head.addSpacer();
-  if (data.alerts.length > 0) addLabel(head, `! ${data.alerts[0].text}`, Font.semiboldSystemFont(11), c.warn);
+  if (data.alerts.length > 0) addLabel(head, `${WARN} ${data.alerts[0].text}`, Font.semiboldSystemFont(11), c.warn);
 }
 
 /** 横に1行を真ん中に置く(Scriptable のスタックの中では、文字の寄せは効かないので、両側に余白を置く) */
@@ -343,7 +345,7 @@ function addCentered(stack, text, font, color) {
   return t;
 }
 
-/** 中の段: 横に並べた項目(絵文字つきの名前・大きな経過時間・値・補足)。3つを均等に、それぞれ真ん中寄せで並べる */
+/** 中の段: 横に並べた項目(絵文字つきの名前・経過・前回の量と次の目安・今日の集計)。3つを均等に、真ん中寄せで並べる */
 function renderColumns(w, data, items, now, c) {
   const row = w.addStack();
   row.layoutHorizontally();
@@ -356,22 +358,25 @@ function renderColumns(w, data, items, now, c) {
     col.layoutVertically();
     col.size = new Size(98, 0);
     col.url = itemUrl(data, item.path);
-    addCentered(col, `${warn ? "! " : ""}${item.icon ? `${item.icon} ` : ""}${item.label}`, Font.semiboldSystemFont(13), warn ? c.warn : c.sub);
-    col.addSpacer(2);
+    addCentered(col, `${warn ? `${WARN} ` : ""}${item.icon ? `${item.icon} ` : ""}${item.label}`, Font.semiboldSystemFont(12), warn ? c.warn : c.sub);
+    col.addSpacer(1);
     const main = col.addStack();
     main.layoutHorizontally();
     main.addSpacer();
-    addMain(main, item, data.elapsed, Font.semiboldRoundedSystemFont(20), color, now, false);
+    addMain(main, item, Font.semiboldRoundedSystemFont(17), color, now, false);
     main.addSpacer();
-    col.addSpacer(2);
-    if (item.text) addCentered(col, item.text, Font.systemFont(12), c.sub);
-    if (item.sub) addCentered(col, item.sub, Font.systemFont(12), c.sub);
+    const detail = [isTimer(item) ? item.text : null, item.sub].filter(Boolean).join("・");
+    if (detail) addCentered(col, detail, Font.systemFont(11), c.sub);
+    if (item.stats && item.stats.length > 0) {
+      col.addSpacer(2);
+      for (const stat of item.stats) addCentered(col, `${stat.icon} ${stat.text}`, Font.systemFont(11), c.text);
+    }
   });
   row.addSpacer();
   if (items.length === 0) addLabel(row, "表示できる項目がありません", Font.systemFont(12), c.sub);
 }
 
-/** 下の段: 気圧など(同じ ID のグラフがあれば、その説明と小さなグラフ) */
+/** 下の段: 気圧など(同じ ID のグラフがあれば、今の気圧と小さなグラフ)。高さは抑える */
 function renderInfoRow(w, data, item, now, c, withMiniChart) {
   const warn = effectiveLevel(item, now) === "warn";
   const row = w.addStack();
@@ -379,24 +384,22 @@ function renderInfoRow(w, data, item, now, c, withMiniChart) {
   row.centerAlignContent();
   row.url = itemUrl(data, item.path);
   const chart = data.charts.find((ch) => ch.id === item.id);
-  const text = row.addStack();
-  text.layoutVertically();
   const icon = item.icon ? `${item.icon} ` : "";
-  addLabel(text, `${warn ? "! " : ""}${icon}${chart ? chart.title.split("・")[0] : item.label}`, Font.semiboldSystemFont(13), warn ? c.warn : c.sub);
-  addLabel(text, [item.text, item.sub].filter(Boolean).join(" "), Font.semiboldSystemFont(14), warn ? c.warn : c.text);
-  row.addSpacer(8);
-  const image = chart && withMiniChart ? drawChart(chart, { from: Math.floor(now / HOUR) * HOUR - 3 * HOUR, to: Math.floor(now / HOUR) * HOUR + 27 * HOUR }, now, 360, 70, false, true) : null;
+  const head = `${warn ? `${WARN} ` : ""}${icon}${chart ? chart.title.split("・")[0] : item.label}`;
+  addLabel(row, `${head}  ${[item.text, item.sub].filter(Boolean).join(" ")}`, Font.semiboldSystemFont(12), warn ? c.warn : c.text);
+  row.addSpacer(6);
+  const image = chart && withMiniChart ? drawChart(chart, chartWindow("medium", now), now, 360, 56, false, true) : null;
   if (image) {
     const img = row.addImage(image);
-    img.imageSize = new Size(170, 33);
+    img.imageSize = new Size(130, 20);
   } else {
     row.addSpacer();
   }
 }
 
 /** 大サイズ: 中サイズの内容(小さなグラフの代わりに、下に大きなグラフ) */
-function renderLarge(w, data, now, character) {
-  renderMedium(w, data, now, character, !data.charts[0]);
+function renderLarge(w, data, now) {
+  renderMedium(w, data, now, !data.charts[0]);
   const chart = data.charts[0];
   if (!chart) return;
   w.addSpacer(10);
@@ -472,16 +475,20 @@ function drawChart(chart, range, now, width, height, accessory, compact = false)
     ctx.setFillColor(faint);
     ctx.fillRect(new Rect(x(t), pad.top, h === 0 ? 2 : 1, plotH));
     // ロック画面は12時間ごとだけ。小さなグラフは文字を出さない
-    if (!compact && x(t) > 16 && x(t) < pad.left + plotW - 16 && (!accessory || h % 12 === 0)) {
+    const nearNow = Math.abs(t - now) < 1.5 * HOUR;
+    if (!compact && !nearNow && x(t) > 16 && x(t) < pad.left + plotW - 16 && (!accessory || h % 12 === 0)) {
       ctx.drawTextInRect(h === 0 ? jstDay(t) : `${h}時`, new Rect(x(t) - 40, height - pad.bottom + 4, 80, fontSize + 6));
     }
   }
 
-  // 縦軸(上と下の値。ロック画面は狭いので出さない)
+  // 縦軸(上と下の値。上の値のすぐ下に単位。ロック画面と小さなグラフは狭いので出さない)
   ctx.setTextAlignedLeft();
   if (!accessory && !compact) {
-  ctx.drawTextInRect(String(max), new Rect(pad.left + plotW + 6, pad.top - 10, pad.right, 20));
-  ctx.drawTextInRect(String(min), new Rect(pad.left + plotW + 6, pad.top + plotH - 10, pad.right, 20));
+    ctx.drawTextInRect(String(max), new Rect(pad.left + plotW + 6, pad.top - 10, pad.right, 20));
+    ctx.setFont(Font.systemFont(fontSize - 3));
+    ctx.drawTextInRect(chart.unit || "", new Rect(pad.left + plotW + 6, pad.top + 8, pad.right, 18));
+    ctx.setFont(Font.systemFont(fontSize));
+    ctx.drawTextInRect(String(min), new Rect(pad.left + plotW + 6, pad.top + plotH - 10, pad.right, 20));
   }
 
   // 線
@@ -492,10 +499,22 @@ function drawChart(chart, range, now, width, height, accessory, compact = false)
   ctx.setLineWidth(accessory ? 4 : compact ? 4 : 3.5);
   ctx.strokePath();
 
-  // 今の時刻
+  // 今の時刻: 赤い縦線と、線の上の点、上に「今」(分かりやすくした。2026-12-02 ユーザー要望)
   if (now >= range.from && now <= range.to) {
-    ctx.setFillColor(ink);
-    ctx.fillRect(new Rect(x(now) - 1, pad.top, 2, plotH));
+    const nowColor = accessory ? Color.white() : new Color("#e03131");
+    ctx.setFillColor(nowColor);
+    ctx.fillRect(new Rect(x(now) - 1.5, pad.top, 3, plotH));
+    const value = valueAt(points, now);
+    if (value !== null) {
+      const r = compact ? 6 : 8;
+      ctx.fillEllipse(new Rect(x(now) - r, y(value) - r, r * 2, r * 2));
+    }
+    if (!compact) {
+      ctx.setFont(Font.boldSystemFont(fontSize));
+      ctx.setTextColor(nowColor);
+      ctx.setTextAlignedCenter();
+      ctx.drawTextInRect("今", new Rect(x(now) - 30, height - pad.bottom + 4, 60, fontSize + 6));
+    }
   }
   return ctx.getImage();
 }
@@ -565,6 +584,30 @@ async function loadCharacter(origin, key, data) {
   }
 }
 
+/** ウィジェット用のさぶろーの画像(ID ごとに保存して使い回す。一覧から消えた画像のファイルは消す) */
+async function loadWidgetImage(origin, key, data) {
+  const chosen = pickImage(data.images, Math.random());
+  if (!chosen) return null;
+  const { fm, dir } = files();
+  const keep = new Set(data.images.map((i) => `${IMAGE_PREFIX}${i.id}`));
+  for (const name of fm.listContents(dir)) {
+    if (name.startsWith(IMAGE_PREFIX) && !keep.has(name)) fm.remove(fm.joinPath(dir, name));
+  }
+  const file = fm.joinPath(dir, `${IMAGE_PREFIX}${chosen.id}`);
+  if (fm.fileExists(file)) return Image.fromFile(file);
+  try {
+    const r = new Request(`${origin}/api/widget/image/${chosen.id}`);
+    r.headers = { Authorization: `Bearer ${key}`, "User-Agent": "SABU6-Widget" };
+    r.timeoutInterval = 20;
+    const bytes = await r.load();
+    if (r.response.statusCode !== 200) return null;
+    fm.write(file, bytes);
+    return Image.fromData(bytes);
+  } catch (e) {
+    return null;
+  }
+}
+
 /** ウィジェットを作る。family は大きさ(アプリの中でのプレビューでは、選んだ大きさ) */
 async function buildWidget(origin, family, parameter) {
   const w = new ListWidget();
@@ -603,11 +646,15 @@ async function buildWidget(origin, family, parameter) {
     renderAccessoryInline(w, data, now);
   } else if (family === "accessoryCircular") {
     renderAccessoryCircular(w, data, now);
+  } else if (showsCharacter(data, now, parameter)) {
+    const image = await loadWidgetImage(origin, key, data);
+    renderCharacterFull(w, data, image, image ? null : await loadCharacter(origin, key, data), family || "medium");
+  } else if (family === "small") {
+    renderSmall(w, data, now);
+  } else if (family === "large") {
+    renderLarge(w, data, now);
   } else {
-    const character = family === "small" || family === "medium" || family === "large" ? await loadCharacter(origin, key, data) : null;
-    if (family === "small") renderSmall(w, data, now, character, parameter === "さぶろー");
-    else if (family === "large") renderLarge(w, data, now, character);
-    else renderMedium(w, data, now, character);
+    renderMedium(w, data, now);
   }
   // 通信できずに前回の値を出しているときは、その時刻を添える
   if (now - result.savedAt > STALE_MS && !accessory) {
@@ -651,6 +698,7 @@ async function runInApp(origin) {
     ["ロック画面(長方形)", "accessoryRectangular", ""],
     ["ホーム画面(小)", "small", ""],
     ["ホーム画面(小・さぶろーが出るとき)", "small", "さぶろー"],
+    ["ホーム画面(中・さぶろーが出るとき)", "medium", "さぶろー"],
     ["ホーム画面(中)", "medium", ""],
     ["ホーム画面(大)", "large", ""],
     ["気圧などのグラフ(中)", "medium", "グラフ"],
@@ -705,5 +753,5 @@ async function main(options) {
 module.exports = {
   main,
   // テスト用(Node から純粋な計算だけを呼ぶ)
-  _test: { openLabel, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
+  _test: { openLabel, showsCharacter, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
 };

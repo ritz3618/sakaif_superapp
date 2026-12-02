@@ -21,7 +21,7 @@ export default defineFeature({
   // iPhone のウィジェット(引き継ぎメモ 12 節)。order は全機能を通した並び順(さぶーるの気圧が 30)。
   // 中サイズは、ぴよログのウィジェットのように ミルク・活動・おむつ を横に並べ、その下に気圧(2026-12-02 ユーザー決定)。
   // ロック画面は ミルク・おむつ・気圧 の3行(活動はロック画面に出さない)。室温・湿度は行にせず、基準の外のときだけ出す。
-  // 上の段に「生後○日」(設定の誕生日から)。
+  // 上の段に「名前 (生後 ○カ月 ○日)」(設定の名前と誕生日から)。
   widget: {
     items: [
       { key: "feeding", label: "ミルク(経過・前回の量・次の目安)", order: 10 },
@@ -57,10 +57,19 @@ export default defineFeature({
   ],
   settings: [
     {
+      key: "babyName",
+      group: "子ども",
+      label: "名前",
+      description: "iPhone のウィジェットの上に「名前 (生後 ○カ月 ○日)」と出すために使います(夫婦共通)。呼び名でかまいません。",
+      scope: "shared",
+      type: "text",
+      default: "",
+    },
+    {
       key: "birthDate",
       group: "子ども",
       label: "誕生日",
-      description: "iPhone のウィジェットに「生後○日」を出すために使います(夫婦共通)。ぴよログのフィードには誕生日が含まれないため、ここで入れます。",
+      description: "iPhone のウィジェットに「生後 ○カ月 ○日」を出すために使います(夫婦共通)。ぴよログのフィードには誕生日が含まれないため、ここで入れます。",
       scope: "shared",
       type: "date",
       default: null,

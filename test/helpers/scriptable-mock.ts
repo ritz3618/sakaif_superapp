@@ -268,6 +268,7 @@ class WidgetStack {
 }
 class ListWidget extends WidgetStack {
   refreshAfterDate?: Date;
+  backgroundImage?: MockImage;
   addAccessoryWidgetBackground = false;
   presented: string | null = null;
   constructor() {
@@ -351,9 +352,15 @@ export function widgetHtml(widget: unknown, family: string, mode: Mode, now: num
   const [width, height] = FAMILY_SIZE[family] ?? FAMILY_SIZE.medium!;
   const accessory = family.startsWith("accessory");
   const [t, l, b, r] = accessory ? [0, 0, 0, 0] : w.padding;
-  const bg = accessory ? "rgba(40,40,60,0.9)" : css(w.backgroundColor, mode);
+  // 背景の画像(さぶろー)は、見分けがつくように緑の模様と「さぶろーの画像」の文字で代わりに描く
+  const bg = accessory
+    ? "rgba(40,40,60,0.9)"
+    : w.backgroundImage
+      ? "repeating-linear-gradient(45deg,#a5d6a7 0 12px,#c8e6c9 12px 24px)"
+      : css(w.backgroundColor, mode);
   const style = `width:${width}px;height:${height}px;box-sizing:border-box;padding:${t}px ${r}px ${b}px ${l}px;background:${bg};border-radius:${accessory ? 12 : 22}px;display:flex;flex-direction:column;overflow:hidden;color-scheme:${mode}`;
-  return `<div style="${style}">${w.children.map((c) => elementHtml(c, mode, now, accessory)).join("")}</div>`;
+  const marker = w.backgroundImage ? `<div style="position:absolute;top:8px;left:12px;font-size:11px;color:#1b5e20">さぶろーの画像</div>` : "";
+  return `<div style="${style};position:relative">${marker}${w.children.map((c) => elementHtml(c, mode, now, accessory)).join("")}</div>`;
 }
 
 export interface MockOptions {
