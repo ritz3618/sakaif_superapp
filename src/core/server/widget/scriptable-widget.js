@@ -449,42 +449,73 @@ function renderLarge(w, data, now) {
   w.addSpacer();
 }
 
-/** 予報の段: 時間ごとの欄(時刻・天気・気温)を均等に並べ、右に小さく明日。過ぎた欄は薄く */
+/**
+ * 予報の段: 地点の名前と、1枚の絵(時間ごとの欄と、右に日ごとの欄)。
+ * 文字を Scriptable の段で並べると、狭い欄で iOS が文字を縮めて大きさがばらつく(2026-12-03 実機で確認)ので、
+ * 気圧のグラフと同じく絵として描き、どの欄も同じ大きさの文字にそろえる。
+ */
 function renderForecast(w, data, forecast, c) {
   if (forecast.title) {
     addLabel(w, forecast.title, Font.semiboldSystemFont(11), c.sub);
     w.addSpacer(2);
   }
-  const row = w.addStack();
-  row.layoutHorizontally();
-  row.centerAlignContent();
-  row.url = itemUrl(data, forecast.path);
-  // 欄は幅を決めて詰めて並べ、右に明日の欄の場所を残す(2026-12-03 ユーザー決定)
-  forecast.slots.forEach((slot, index) => {
-    if (index > 0) row.addSpacer(2);
-    const col = row.addStack();
-    col.layoutVertically();
-    col.size = new Size(30, 0);
-    const color = slot.past ? c.sub : c.text;
-    addCentered(col, slot.label, Font.systemFont(10), c.sub);
-    addCentered(col, slot.icon, Font.systemFont(16), color);
-    addCentered(col, slot.text, Font.semiboldSystemFont(11), color);
-    // 降水確率など(2026-12-03 ユーザー決定)。無い欄は空の行で高さをそろえる
-    addCentered(col, slot.sub || " ", Font.systemFont(9), c.rain);
+  const image = drawForecast(forecast);
+  if (!image) return;
+  const img = w.addImage(image);
+  img.resizable = true;
+  img.applyFittingContentMode();
+  img.url = itemUrl(data, forecast.path);
+}
+
+/** 予報の段の絵(幅 660、2倍の大きさで描く。大サイズの幅 約330pt に合う) */
+function drawForecast(forecast) {
+  const lines = Math.max(0, ...forecast.slots.map((s) => s.lines.length), ...forecast.days.map((d) => d.lines.length));
+  const width = 660;
+  const rowH = { label: 22, icon: 34, line: 24 };
+  const height = rowH.label + rowH.icon + lines * rowH.line + 8;
+  const dayW = 86;
+  const gap = 8;
+  const daysW = forecast.days.length * dayW + Math.max(0, forecast.days.length - 1) * gap;
+  const slotsW = width - (daysW > 0 ? daysW + 12 : 0);
+  const slotW = forecast.slots.length > 0 ? Math.min(66, slotsW / forecast.slots.length) : 0;
+  const ctx = new DrawContext();
+  ctx.size = new Size(width, height);
+  ctx.opaque = false;
+  ctx.respectScreenScale = true;
+  ctx.setTextAlignedCenter();
+  const ink = Color.dynamic(new Color("#1d1d1f"), new Color("#f5f5f7"));
+  const sub = Color.dynamic(new Color("#6e6e73"), new Color("#a1a1a6"));
+  const rain = Color.dynamic(new Color("#1971c2"), new Color("#74c0fc"));
+  const toneColor = (tone, past) => (past ? sub : tone === "rain" ? rain : tone === "sub" ? sub : ink);
+
+  const drawCell = (x, w, label, icon, cellLines, past) => {
+    let y = 2;
+    ctx.setFont(Font.systemFont(18));
+    ctx.setTextColor(sub);
+    ctx.drawTextInRect(label, new Rect(x, y, w, rowH.label));
+    y += rowH.label;
+    ctx.setFont(Font.systemFont(26));
+    ctx.drawTextInRect(icon, new Rect(x, y, w, rowH.icon));
+    y += rowH.icon;
+    for (const line of cellLines) {
+      ctx.setFont(line.tone === "main" ? Font.semiboldSystemFont(20) : Font.systemFont(18));
+      ctx.setTextColor(toneColor(line.tone, past));
+      ctx.drawTextInRect(line.text || "", new Rect(x, y, w, rowH.line));
+      y += rowH.line;
+    }
+  };
+
+  forecast.slots.forEach((slot, i) => drawCell(i * slotW, slotW, slot.label, slot.icon, slot.lines, !!slot.past));
+  forecast.days.forEach((day, i) => {
+    const x = width - daysW + i * (dayW + gap);
+    ctx.setFillColor(Color.dynamic(new Color("#000000", 0.05), new Color("#ffffff", 0.08)));
+    const box = new Path();
+    box.addRoundedRect(new Rect(x, 0, dayW, height), 14, 14);
+    ctx.addPath(box);
+    ctx.fillPath();
+    drawCell(x, dayW, day.label, day.icon, day.lines, false);
   });
-  row.addSpacer();
-  if (forecast.aside) {
-    const aside = row.addStack();
-    aside.layoutVertically();
-    aside.size = new Size(50, 0);
-    aside.backgroundColor = Color.dynamic(new Color("#000000", 0.05), new Color("#ffffff", 0.08));
-    aside.cornerRadius = 8;
-    aside.setPadding(3, 6, 3, 6);
-    addCentered(aside, forecast.aside.label, Font.systemFont(9), c.sub);
-    addCentered(aside, forecast.aside.icon, Font.systemFont(13), c.text);
-    addCentered(aside, forecast.aside.text, Font.systemFont(9), c.sub);
-    if (forecast.aside.sub) addCentered(aside, forecast.aside.sub, Font.systemFont(9), c.rain);
-  }
+  return ctx.getImage();
 }
 
 /** グラフのウィジェット(Parameter にグラフの名前を書いたもの) */
@@ -564,9 +595,9 @@ function drawChart(chart, range, now, width, height, accessory, compact = false)
     const h = jstHour(t);
     ctx.setFillColor(faint);
     ctx.fillRect(new Rect(x(t), pad.top, h === 0 ? 2 : 1, plotH));
-    // 文字は6時間ごと(ロック画面は12時間ごと)。小さなグラフは文字を出さない
+    // 文字は3時間ごと(0時は日付。2026-12-03 ユーザー決定)。ロック画面は狭いので12時間ごと。小さなグラフは文字を出さない
     const nearNow = Math.abs(t - now) < 1.5 * HOUR;
-    if (h % 6 === 0 && !compact && !nearNow && x(t) > 16 && x(t) < pad.left + plotW - 16 && (!accessory || h % 12 === 0)) {
+    if (!compact && !nearNow && x(t) > 16 && x(t) < pad.left + plotW - 16 && (!accessory || h % 12 === 0)) {
       ctx.drawTextInRect(h === 0 ? jstDay(t) : `${h}時`, new Rect(x(t) - 40, height - pad.bottom + 4, 80, fontSize + 6));
     }
   }

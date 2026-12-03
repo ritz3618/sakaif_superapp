@@ -592,7 +592,7 @@ describe("ウィジェット用のさぶろーの画像", () => {
 
 describe("大サイズの予報の段", () => {
   it("今日の3時間ごとの天気と気温、過ぎた欄の印、明日の天気と最高・最低", async () => {
-    const { weatherForecast, weatherEmoji } = await import("../src/features/weather/shared/widget-values");
+    const { weatherForecast, weatherEmoji, mmText } = await import("../src/features/weather/shared/widget-values");
     const DAY0 = Date.parse("2026-11-30T15:00:00Z"); // 日本時間 12/1 0:00
     const points: HourPoint[] = Array.from({ length: 48 }, (_, h) => ({
       at: DAY0 + h * HOUR_MS,
@@ -607,17 +607,25 @@ describe("大サイズの予報の段", () => {
       precipProbability: h < 3 ? null : h < 24 ? (h >= 12 && h < 15 ? 43 + (h - 12) * 10 : 4) : 34,
     }));
     const f = weatherForecast(points, DAY0 + 10 * HOUR_MS)!;
+    const text = (lines: { text: string }[]) => lines.map((l) => l.text);
     expect(f.slots.map((s) => s.label)).toEqual(["0時", "3時", "6時", "9時", "12時", "15時", "18時", "21時"]);
-    expect(f.slots[0]).toMatchObject({ icon: "🌙", text: "5°", past: true });
+    expect(f.slots[0]).toMatchObject({ icon: "🌙", past: true });
+    // 気温・降水確率(その3時間の最大、10% 単位)・降水量(その3時間の合計)。値の無い行は空
+    expect(text(f.slots[0]!.lines)).toEqual(["5°", "", "0mm"]);
     expect(f.slots[2]).toMatchObject({ icon: "☀️", past: true });
-    expect(f.slots[3]).toMatchObject({ label: "9時", text: "10°" });
+    expect(f.slots[3]).toMatchObject({ label: "9時" });
+    expect(text(f.slots[3]!.lines)[0]).toBe("10°");
     expect(f.slots[3]!.past).toBeUndefined(); // 9〜12時は、10時にはまだ過ぎていない
-    expect(f.slots[4]).toMatchObject({ icon: "☔", text: "11°" });
-    expect(f.aside).toEqual({ label: "明日", icon: "☁️", text: "18°/10°", sub: "30%" });
-    // 欄ごとの降水確率は、その3時間の中でいちばん高い値を 10% 単位で
-    expect(f.slots.map((s) => s.sub)).toEqual([null, "0%", "0%", "0%", "60%", "0%", "0%", "0%"]);
+    expect(f.slots[4]).toMatchObject({ icon: "☔" });
+    expect(text(f.slots[4]!.lines)).toEqual(["11°", "60%", "0mm"]);
+    expect(f.slots[4]!.lines.map((l) => l.tone)).toEqual(["main", "rain", "sub"]);
+    // 右に明日(明後日は予報が無いので出さない)
+    expect(f.days).toEqual([{ label: "明日", icon: "☁️", lines: [{ text: "18°/10°", tone: "main" }, { text: "30%", tone: "rain" }, { text: "0mm", tone: "sub" }] }]);
     expect(f.title).toBeNull();
     expect(weatherForecast(points, DAY0 + 10 * HOUR_MS, "自宅")!.title).toBe("📍自宅");
+    expect(mmText(0)).toBe("0mm");
+    expect(mmText(0.44)).toBe("0.4mm");
+    expect(mmText(12.6)).toBe("13mm");
     expect(weatherEmoji(null, true)).toBe("・");
     expect(weatherForecast([], DAY0)).toBeNull();
   });
@@ -636,6 +644,7 @@ describe("大サイズの予報の段", () => {
       expect(html).toContain("<svg");
       expect(html).toContain("12時");
       expect(html).toContain("明日");
+      expect(html).toContain("明後日");
       expect(html).toContain("📍自宅");
     } finally {
       vi.useRealTimers();

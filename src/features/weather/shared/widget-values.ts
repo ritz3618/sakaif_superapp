@@ -110,9 +110,9 @@ const temp = (v: number | null) => (v === null ? "—" : `${Math.round(v)}°`);
 
 /**
  * 予報の段(大サイズの気圧のグラフの下。2026-12-03 ユーザー決定)。title に地点の名前(どこの天気か)を出す。
- * 今日の0・3・6…21時の8欄(その時刻からの3時間の天気と、その時刻の気温。過ぎた欄は薄く)と、右に小さく明日(天気と最高・最低)。
- * 降水確率も添える(2026-12-03 ユーザー決定): 欄はその3時間の中でいちばん高い値、明日は1日の中でいちばん高い値。
- * どちらも 10% 単位で、さぶーるの画面と同じ Open-Meteo の通常の予報の値(気象庁のモデルには降水確率が無いため)。
+ * 今日の0・3・6…21時の8欄(その時刻からの3時間の天気と、その時刻の気温。過ぎた欄は薄く)と、右に明日・明後日(天気と最高・最低)。
+ * 降水確率と降水量も添える(2026-12-03 ユーザー決定): 降水確率は、欄はその3時間の中でいちばん高い値、日はその日の中でいちばん高い値。
+ * 10% 単位で、さぶーるの画面と同じ Open-Meteo の通常の予報の値(気象庁のモデルには降水確率が無いため)。降水量は合計(mm)。
  * 予報の値が無い欄は出さない。
  */
 export function weatherForecast(points: readonly HourPoint[], now: number, placeName = ""): WidgetForecast | null {
@@ -124,30 +124,47 @@ export function weatherForecast(points: readonly HourPoint[], now: number, place
     const block = [0, 1, 2].map((i) => byTime.get(at + i * HOUR_MS)).filter((p): p is HourPoint => !!p);
     if (block.length === 0) continue;
     const kind = summarizeDay(block.map((p) => p.weather))?.main ?? null;
-    const pop = popBetween(points, at, at + 3 * HOUR_MS);
+    const rain = block.map((p) => p.precipitation).filter((v): v is number => v !== null);
     slots.push({
       label: `${h}時`,
       icon: weatherEmoji(kind, block[0]!.isDay),
-      text: temp(block[0]!.temperature),
-      sub: pop === null ? null : `${pop}%`,
+      lines: [
+        { text: temp(block[0]!.temperature), tone: "main" },
+        { text: popText(popBetween(points, at, at + 3 * HOUR_MS)), tone: "rain" },
+        { text: rain.length ? mmText(rain.reduce((a, b) => a + b, 0)) : "", tone: "sub" },
+      ],
       ...(at + 3 * HOUR_MS <= now ? { past: true } : {}),
     });
   }
-  const tomorrow = summarizeDays(points).find((d) => d.day === jstDayOf(today + DAY_MS));
-  if (slots.length === 0 && !tomorrow) return null;
-  return {
-    key: "weather",
-    title: placeName ? `📍${placeName}` : null,
-    slots,
-    aside: tomorrow
-      ? {
-          label: "明日",
-          icon: weatherEmoji(tomorrow.weather?.main ?? null, true),
-          text: `${temp(tomorrow.max)}/${temp(tomorrow.min)}`,
-          sub: roundPop(tomorrow.popMax) === null ? null : `${roundPop(tomorrow.popMax)}%`,
-        }
-      : null,
-  };
+  // 右に、明日と明後日(2026-12-03 ユーザー決定。試しに2日分)
+  const summaries = summarizeDays(points);
+  const days: WidgetForecast["days"] = [];
+  for (const [offset, label] of [[1, "明日"], [2, "明後日"]] as const) {
+    const day = summaries.find((d) => d.day === jstDayOf(today + offset * DAY_MS));
+    if (!day) continue;
+    days.push({
+      label,
+      icon: weatherEmoji(day.weather?.main ?? null, true),
+      lines: [
+        { text: `${temp(day.max)}/${temp(day.min)}`, tone: "main" },
+        { text: popText(roundPop(day.popMax)), tone: "rain" },
+        { text: day.precipitation === null ? "" : mmText(day.precipitation), tone: "sub" },
+      ],
+    });
+  }
+  if (slots.length === 0 && days.length === 0) return null;
+  return { key: "weather", title: placeName ? `📍${placeName}` : null, slots, days };
+}
+
+/** 降水確率の文字(値が無ければ空) */
+function popText(pop: number | null): string {
+  return pop === null ? "" : `${pop}%`;
+}
+
+/** 降水量の文字(0 は「0mm」、10mm 未満は小数1桁、それ以上は整数) */
+export function mmText(mm: number): string {
+  if (mm <= 0) return "0mm";
+  return mm < 10 ? `${Math.round(mm * 10) / 10}mm` : `${Math.round(mm)}mm`;
 }
 
 /** ウィジェットに載せる値(地点が無ければ null) */

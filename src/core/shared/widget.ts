@@ -87,17 +87,23 @@ export interface WidgetChartValue {
   bands: WidgetBand[];
 }
 
+/** 予報の欄の値の1行。tone で色を変える(main: ふつう、rain: 降水の青、sub: 薄い) */
+export interface WidgetForecastLine {
+  text: string;
+  tone?: "main" | "rain" | "sub";
+}
+
 /**
- * 予報の段(大サイズの気圧のグラフの下。2026-12-03 ユーザー決定)。
- * slots は時間ごとの欄(例: 今日の3時間ごと)、aside は右に小さく添える欄(例: 明日)。past は過ぎた欄(薄く出す)。
+ * 予報の段(大サイズの気圧のグラフの下。2026-12-03 ユーザー決定)。iPhone 側は1枚の絵として描く(文字の大きさをそろえるため)。
+ * slots は時間ごとの欄(例: 今日の3時間ごと)、days は右に並べる日ごとの欄(例: 明日・明後日)。past は過ぎた欄(薄く出す)。
+ * 欄の lines は、どの欄も同じ行数にそろえる(値の無い行は空の文字)。
  */
 export interface WidgetForecast {
   key: string;
   /** 段の見出し(例: 「📍自宅」。どこの予報かを出す) */
   title?: string | null;
-  /** sub は欄の下に小さく添える値(例: 降水確率「30%」) */
-  slots: { label: string; icon: string; text: string; sub?: string | null; past?: boolean }[];
-  aside?: { label: string; icon: string; text: string; sub?: string | null } | null;
+  slots: { label: string; icon: string; lines: WidgetForecastLine[]; past?: boolean }[];
+  days: { label: string; icon: string; lines: WidgetForecastLine[] }[];
 }
 
 /** 一言の候補。共通部分は priority がいちばん大きいものを選ぶ */
