@@ -4,6 +4,7 @@
  * - ミルク: 前回の飲み始めからの経過、前回の量、次の目安(前回 + 授乳の通知の間隔)。
  *   目安の30分前から小サイズで大きく出し、目安を過ぎたら注意にする(2026-12-01 ユーザー了承)。
  * - 活動: 起きているなら起きてからの経過と、次の目安(起きた時刻 + 活動限界)。寝ているなら「睡眠」として寝てからの経過。
+ * - 3項目とも、前回の時刻を hh:mm で出す(2026-12-03 ユーザー決定。活動は「起きた」、睡眠は「寝た」)。
  * - おむつ: 最後のおしっこ・うんちからの経過と、次の目安(最後 + おむつ替えの通知の間隔)。
  * - 中・大サイズの横並びに、今日(0時から)の集計を絵文字つきで添える(2026-12-02 ユーザー決定):
  *   ミルクの回数と量、睡眠と活動の合計時間、うんちとおしっこの回数(おむつ替えの回数ではない)。
@@ -132,13 +133,14 @@ export function piyologWidget(input: WidgetInput, now: number): FeatureWidgetDat
       label: "活動",
       icon: "🧸",
       since: iso(s.at),
+      sinceLabel: "起きた",
       sub: `次 ${clock(limit)}`,
       level: now >= limit ? "warn" : "normal",
       warnFrom: iso(limit),
       stats: sleepStats,
     });
   } else if (s?.type === SLEEP_TYPE) {
-    items.push({ key: "awake", label: "睡眠", icon: "🌙", since: iso(s.at), sub: `${clock(s.at)}から`, level: "normal", stats: sleepStats });
+    items.push({ key: "awake", label: "睡眠", icon: "🌙", since: iso(s.at), sinceLabel: "寝た", level: "normal", stats: sleepStats });
   }
 
   const d = input.diaper;
