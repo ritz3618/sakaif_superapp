@@ -85,6 +85,8 @@ export interface WidgetChartValue {
   /** [UTC ミリ秒, 値] の組(時刻の順) */
   points: [number, number][];
   bands: WidgetBand[];
+  /** 日ごとのまとめ(大サイズで、グラフの右の、予報の段の日の欄の真上に出す。例: 明日・明後日) */
+  days?: { label: string; lines: WidgetForecastLine[] }[];
 }
 
 /** 予報の欄の値の1行。tone で色を変える(main: ふつう、rain: 降水の青、sub: 薄い) */

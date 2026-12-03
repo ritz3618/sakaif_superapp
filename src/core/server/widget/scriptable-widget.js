@@ -438,15 +438,15 @@ function renderLarge(w, data, now) {
   renderMedium(w, data, now, !data.charts[0], false);
   const chart = data.charts[0];
   const forecast = data.forecasts && data.forecasts[0];
+  const aligned = chart && forecast && forecast.slots.length > 0 ? alignedLayout(forecast, LARGE_CANVAS_W) : null;
   if (chart) {
     w.addSpacer(6);
-    // 天気の段があれば、グラフの時刻を天気の欄にそろえる
-    const range = forecast && forecast.slots.length > 0 ? alignedRange(forecast, LARGE_CANVAS_W) : null;
-    renderChart(w, chart, data, now, "large", false, range);
+    // 天気の段があれば、グラフを天気の欄にそろえ、時刻の行は天気の段と共有する。地点の名前は見出しの右に
+    renderChart(w, chart, data, now, "large", false, aligned, aligned ? forecast.title : null);
   }
   if (forecast) {
-    w.addSpacer(6);
-    renderForecast(w, data, forecast, palette(false));
+    w.addSpacer(aligned ? 2 : 6);
+    renderForecast(w, data, forecast, palette(false), !aligned);
   }
   w.addSpacer();
 }
@@ -456,8 +456,8 @@ function renderLarge(w, data, now) {
  * 文字を Scriptable の段で並べると、狭い欄で iOS が文字を縮めて大きさがばらつく(2026-12-03 実機で確認)ので、
  * 気圧のグラフと同じく絵として描き、どの欄も同じ大きさの文字にそろえる。
  */
-function renderForecast(w, data, forecast, c) {
-  if (forecast.title) {
+function renderForecast(w, data, forecast, c, withTitle = true) {
+  if (withTitle && forecast.title) {
     addLabel(w, forecast.title, Font.semiboldSystemFont(11), c.sub);
     w.addSpacer(2);
   }
@@ -485,14 +485,23 @@ function forecastLayout(forecast, width) {
 }
 
 /**
- * 大サイズの気圧のグラフの時刻の幅を、天気の欄にそろえる(2026-12-03 ユーザー要望)。
- * 欄の真ん中が、その欄の時刻(例: 15時)になるように、絵の左端と右端の時刻を決める。
+ * 大サイズの気圧のグラフを、天気の段にそろえる並び(2026-12-03 ユーザー決定)。
+ * - グラフは天気の8欄の範囲だけ(plotW)。欄の真ん中が、その欄の時刻(例: 15時)になるように、左端と右端の時刻を決める。
+ * - 右の日の欄の真上には、その日の気圧のまとめを置く(dayBoxes は日の欄と同じ位置)。
  */
-function alignedRange(forecast, width) {
-  const { slotW, shift } = forecastLayout(forecast, width);
+function alignedLayout(forecast, width) {
+  const { slotW, shift, dayW, gap, daysW } = forecastLayout(forecast, width);
   const first = forecast.slots[0].at;
   const at = (x) => first + ((x + shift) / slotW - 0.5) * 3 * HOUR;
-  return { from: at(0), to: at(width) };
+  const plotW = Math.min(width, forecast.slots.length * slotW - shift);
+  const dayBoxes = forecast.days.map((_, i) => ({ x: width - daysW + i * (dayW + gap), w: dayW }));
+  return { from: at(0), to: at(plotW), plotW, dayBoxes };
+}
+
+/** 大サイズで alignedLayout の時刻の範囲だけを使う(テスト用の互換) */
+function alignedRange(forecast, width) {
+  const { from, to } = alignedLayout(forecast, width);
+  return { from, to };
 }
 
 /**
@@ -579,19 +588,27 @@ function drawForecast(forecast) {
 }
 
 /** グラフのウィジェット(Parameter にグラフの名前を書いたもの) */
-function renderChart(w, chart, data, now, family, standalone, alignRange = null) {
+function renderChart(w, chart, data, now, family, standalone, aligned = null, place = null) {
   const accessory = family === "accessoryRectangular";
   const c = palette(accessory);
   const url = itemUrl(data, chart.path);
   if (standalone) w.url = url;
-  const title = addLabel(w, chart.title, accessory ? Font.boldSystemFont(12) : Font.semiboldSystemFont(12), c.text);
-  if (!standalone) title.url = url;
+  const head = w.addStack();
+  head.layoutHorizontally();
+  head.centerAlignContent();
+  if (!standalone) head.url = url;
+  addLabel(head, chart.title, accessory ? Font.boldSystemFont(12) : Font.semiboldSystemFont(12), c.text);
+  if (place) {
+    head.addSpacer(6);
+    head.addSpacer();
+    addLabel(head, place, Font.systemFont(10), c.sub);
+  }
   w.addSpacer(accessory ? 2 : 4);
-  // 大サイズで天気の欄にそろえるときは、天気の段と同じ幅の絵にし、縦軸の値はグラフの中の右端に置く
-  const size = alignRange
-    ? [LARGE_CANVAS_W, 230]
+  // 大サイズで天気の欄にそろえるときは、天気の段と同じ幅の絵にし、時刻の行は出さない(天気の段の時刻と共有する)
+  const size = aligned
+    ? [LARGE_CANVAS_W, 250]
     : { small: [300, 220], accessoryRectangular: [320, 104], medium: [640, 230], large: [640, 227] }[family] || [640, 230];
-  const image = drawChart(chart, alignRange || chartWindow(family, now), now, size[0], size[1], accessory, false, !!alignRange);
+  const image = drawChart(chart, aligned || chartWindow(family, now), now, size[0], size[1], accessory, false, aligned);
   if (!image) return addLabel(w, "グラフの値がありません", Font.systemFont(11), c.sub);
   if (accessory || family === "small") {
     const img = w.addImage(image);
@@ -609,7 +626,8 @@ const BAND_COLORS = { 3: "#e8590c", 2: "#f59f00", 1: "#ffd43b", up: "#4dabf7" };
  * グラフを描いた画像(1本の線、注意の帯、今の時刻の縦線、3時間ごとの薄い縦線と6時間ごとの目盛り、5hPa ごとの薄い点線)。
  * compact は中サイズの下の段に置く小さなグラフ(文字を出さない)。
  */
-function drawChart(chart, range, now, width, height, accessory, compact = false, insideLabels = false) {
+function drawChart(chart, range, now, width, height, accessory, compact = false, aligned = null) {
+  const insideLabels = !!aligned;
   const points = chart.points.filter(([t]) => t >= range.from && t <= range.to);
   if (points.length < 2) return null;
   const { min, max } = valueRange(points.map(([, v]) => v));
@@ -617,8 +635,8 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
     ? { left: 0, right: 0, top: 4, bottom: 4 }
     : accessory
       ? { left: 2, right: 0, top: 26, bottom: 30 }
-      : insideLabels
-        ? { left: 0, right: 0, top: 22, bottom: 28 }
+      : aligned
+        ? { left: 0, right: width - aligned.plotW, top: 22, bottom: 4 }
         : { left: 2, right: 44, top: 22, bottom: 28 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
@@ -665,11 +683,13 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
   const firstTick = Math.ceil((range.from + JST) / (3 * HOUR)) * 3 * HOUR - JST;
   for (let t = firstTick; t <= range.to; t += 3 * HOUR) {
     const h = jstHour(t);
+    // 日付の変わる0時の線は、少し太く濃くして区切りが分かるように
+    ctx.setFillColor(h === 0 ? ink : faint);
+    ctx.fillRect(new Rect(x(t) - (h === 0 ? 1 : 0), pad.top, h === 0 ? 2 : 1, plotH));
     ctx.setFillColor(faint);
-    ctx.fillRect(new Rect(x(t), pad.top, h === 0 ? 2 : 1, plotH));
     // 文字は3時間ごと(0時は日付。2026-12-03 ユーザー決定)。ロック画面は狭いので12時間ごと。小さなグラフは文字を出さない
     const nearNow = Math.abs(t - now) < 1.5 * HOUR;
-    if (!compact && !nearNow && x(t) > 16 && x(t) < pad.left + plotW - 16 && (!accessory || h % 12 === 0)) {
+    if (!compact && !aligned && !nearNow && x(t) > 16 && x(t) < pad.left + plotW - 16 && (!accessory || h % 12 === 0)) {
       ctx.drawTextInRect(h === 0 ? jstDay(t) : `${h}時`, new Rect(x(t) - 40, height - pad.bottom + 4, 80, fontSize + 6));
     }
   }
@@ -679,15 +699,16 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
   if (!accessory && !compact) {
     ctx.setTextAlignedRight();
     const backing = insideLabels ? Color.dynamic(new Color("#ffffff", 0.75), new Color("#1c1c1e", 0.75)) : null;
+    const right = insideLabels ? pad.left + plotW : width;
     const label = (text, cy, size) => {
       ctx.setFont(Font.systemFont(size));
       if (backing) {
         const w2 = text.length * size * 0.62 + 8;
         ctx.setFillColor(backing);
-        ctx.fillRect(new Rect(width - w2, cy - size / 2 - 1, w2, size + 4));
+        ctx.fillRect(new Rect(right - w2, cy - size / 2 - 1, w2, size + 4));
       }
       ctx.setTextColor(ink);
-      ctx.drawTextInRect(text, new Rect(width - 120, cy - size / 2 - 2, 118, size + 6));
+      ctx.drawTextInRect(text, new Rect(right - 120, cy - size / 2 - 2, 118, size + 6));
     };
     label(String(max), pad.top, fontSize);
     label(chart.unit || "", pad.top + fontSize, fontSize - 3);
@@ -721,12 +742,34 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
       const r = compact ? 6 : 8;
       ctx.fillEllipse(new Rect(x(now) - r, y(value) - r, r * 2, r * 2));
     }
-    if (!compact) {
+    if (!compact && !aligned) {
       ctx.setFont(Font.boldSystemFont(fontSize));
       ctx.setTextColor(nowColor);
       ctx.setTextAlignedCenter();
       ctx.drawTextInRect("今", new Rect(x(now) - 30, height - pad.bottom + 4, 60, fontSize + 6));
     }
+  }
+
+  // 大サイズ: 右の日の欄の真上に、その日の気圧のまとめ(2026-12-03 ユーザー決定)
+  if (aligned && chart.days) {
+    const sub = Color.dynamic(new Color("#6e6e73"), new Color("#a1a1a6"));
+    chart.days.slice(0, aligned.dayBoxes.length).forEach((day, i) => {
+      const box = aligned.dayBoxes[i];
+      ctx.setFillColor(Color.dynamic(new Color("#000000", 0.05), new Color("#ffffff", 0.08)));
+      const p = new Path();
+      p.addRoundedRect(new Rect(box.x, pad.top, box.w, height - pad.top), 14, 14);
+      ctx.addPath(p);
+      ctx.fillPath();
+      ctx.setTextAlignedCenter();
+      const lineH = 26;
+      let ly = pad.top + (height - pad.top - day.lines.length * lineH) / 2;
+      for (const line of day.lines) {
+        ctx.setFont(line.tone === "main" ? Font.semiboldSystemFont(19) : Font.systemFont(17));
+        ctx.setTextColor(line.tone === "main" ? ink : sub);
+        ctx.drawTextInRect(line.text || "", new Rect(box.x, ly, box.w, lineH));
+        ly += lineH;
+      }
+    });
   }
   return ctx.getImage();
 }
@@ -965,5 +1008,5 @@ async function main(options) {
 module.exports = {
   main,
   // テスト用(Node から純粋な計算だけを呼ぶ)
-  _test: { forecastLayout, alignedRange, sinceLine, openLabel, showsCharacter, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
+  _test: { forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
 };
