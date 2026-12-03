@@ -308,7 +308,7 @@ export function WidgetPage() {
           {options && (
             <div className="setting">
               <div className="setting__head">
-                <span className="setting__label">差し迫ったものが無いとき、さぶろーを出す</span>
+                <span className="setting__label">注意が無いとき、さぶろーを出す</span>
                 <label className="switch">
                   <input
                     type="checkbox"
@@ -317,11 +317,11 @@ export function WidgetPage() {
                     onChange={(e) => void saveOptions({ ...options, idleCharacter: e.target.checked })}
                   />
                   <span className="switch__track" aria-hidden="true" />
-                  <span className="visually-hidden">差し迫ったものが無いとき、さぶろーを出す</span>
+                  <span className="visually-hidden">注意が無いとき、さぶろーを出す</span>
                 </label>
               </div>
               <p className="note">
-                ミルクの目安の30分前や、気圧の注意以上の3時間前など、差し迫ったものが無いときに、ホーム画面のウィジェット(小・中・大)全体を、さぶろーの画像にします。
+                今の時点で注意(⚠️)になっている項目が1つも無いとき(ミルク・おむつの目安を過ぎていない、活動限界に達していない、気圧が今 注意以上でない)に、ホーム画面のウィジェット(小・中・大・特大)全体を、さぶろーの画像にします。
                 画像は、ウィジェット用に登録したもの(最大10枚)からランダムに選びます。オフにすると、いつも記録と気圧を出します(自分のウィジェットだけ)。
               </p>
             </div>

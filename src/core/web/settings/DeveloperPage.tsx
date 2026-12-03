@@ -80,7 +80,7 @@ function WidgetImagesPanel() {
     <section className="panel">
       <h2>ウィジェットのさぶろーの画像</h2>
       <p className="note">
-        差し迫ったものが無いときに、ホーム画面のウィジェット全体に出す画像です(夫婦共通、{WIDGET_IMAGE_MAX}枚まで、ランダムに1枚)。
+        注意になっている項目が無いときに、ホーム画面のウィジェット全体に出す画像です(夫婦共通、{WIDGET_IMAGE_MAX}枚まで、ランダムに1枚)。
         設定の「アイコン」のキャラクターとは別です。ウィジェットは横長(中・大)と正方形(小)なので、さぶろーが真ん中にいる写真が向いています。
       </p>
       <div className="widget-images">

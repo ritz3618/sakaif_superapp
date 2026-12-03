@@ -14,6 +14,8 @@ const DATA_FILE = "sabu6-widget-data.json";
 const CHARACTER_PREFIX = "sabu6-character-";
 const IMAGE_PREFIX = "sabu6-widget-image-";
 const LINK_PREFIX = "sabu6-link-";
+/** さぶろーを出している間に使う画像(1枚)の ID。IMAGE_PREFIX・CHARACTER_PREFIX で始めない(掃除で消されないように) */
+const IDLE_CHOICE_FILE = "sabu6-idle-choice.json";
 const SUPPORTED_VERSION = 1;
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -71,10 +73,26 @@ function staticMain(item, now, withText = true) {
   return item.text || "";
 }
 
-/** 差し迫ったものが無く、さぶろーを出すときか(設定でオフなら出さない。Parameter が「さぶろー」ならいつも出す) */
+/**
+ * さぶろーを出すときか: 今の時点で、注意(warn)になっている項目が1つも無いとき(2026-12-03 ユーザー決定)。
+ * 各機能が「注意」を決める(warnFrom を過ぎた、または level が warn)。今の機能では、ミルク・おむつの目安を過ぎた、
+ * 活動限界に達した、気圧が今 注意以上の時間帯、のどれかがあると出さない。目安の少し前(focusFrom)や、先の気圧の注意では隠さない。
+ * 設定でオフなら出さない。Parameter が「さぶろー」ならいつも出す。
+ */
 function showsCharacter(data, now, parameter) {
   if ((parameter || "").trim() === "さぶろー") return true;
-  return data.idleCharacter !== false && !pickFocus(data.items, now);
+  return data.idleCharacter !== false && !data.items.some((item) => effectiveLevel(item, now) === "warn");
+}
+
+/**
+ * さぶろーを出している間に使う画像を決める(2026-12-03 ユーザー決定)。
+ * 出し始めたときにランダムに1枚選び、さぶろーを出さない表示に戻るまで同じ画像を使う。
+ * saved は前回選んだ ID(無ければ null)。選んだ画像が一覧から消えていたら、選び直す。
+ */
+function chooseIdleImage(images, saved, random) {
+  if (!images || images.length === 0) return null;
+  const kept = saved === null || saved === undefined ? null : images.find((i) => i.id === saved);
+  return kept || pickImage(images, random);
 }
 
 /** ウィジェット用のさぶろーの画像から、ランダムに1枚(random は 0 以上 1 未満) */
@@ -343,7 +361,7 @@ function renderSmall(w, data, now) {
 }
 
 /**
- * さぶろーを、ウィジェット全体に出す(差し迫ったものが無いとき。小・中・大。2026-12-02 ユーザー決定)。
+ * さぶろーを、ウィジェット全体に出す(注意になっている項目が無いとき。showsCharacter。小・中・大・特大。2026-12-02 ユーザー決定)。
  * 画像は、ウィジェット用に登録したもの(最大10枚)からランダムに1枚。無ければ、設定の「アイコン」のキャラクターを小さく出す。
  * 重ねて出すもの(名前と生後の日数、一言)は、開発者向け設定で試せる(data.overlay)。
  */
@@ -1129,15 +1147,35 @@ async function loadCharacter(origin, key, data) {
   }
 }
 
+/** さぶろーを出している間に使う画像の ID(無ければ null) */
+function readIdleChoice() {
+  const { fm, dir } = files();
+  const file = fm.joinPath(dir, IDLE_CHOICE_FILE);
+  if (!fm.fileExists(file)) return null;
+  try {
+    return JSON.parse(fm.readString(file)).id;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** さぶろーを出さない表示に戻ったら、選んだ画像を忘れる(次に出すときは選び直す) */
+function clearIdleChoice() {
+  const { fm, dir } = files();
+  const file = fm.joinPath(dir, IDLE_CHOICE_FILE);
+  if (fm.fileExists(file)) fm.remove(file);
+}
+
 /** ウィジェット用のさぶろーの画像(ID ごとに保存して使い回す。一覧から消えた画像のファイルは消す) */
 async function loadWidgetImage(origin, key, data) {
-  const chosen = pickImage(data.images, Math.random());
+  const chosen = chooseIdleImage(data.images, readIdleChoice(), Math.random());
   if (!chosen) return null;
   const { fm, dir } = files();
   const keep = new Set(data.images.map((i) => `${IMAGE_PREFIX}${i.id}`));
   for (const name of fm.listContents(dir)) {
     if (name.startsWith(IMAGE_PREFIX) && !keep.has(name)) fm.remove(fm.joinPath(dir, name));
   }
+  fm.writeString(fm.joinPath(dir, IDLE_CHOICE_FILE), JSON.stringify({ id: chosen.id }));
   const file = fm.joinPath(dir, `${IMAGE_PREFIX}${chosen.id}`);
   if (fm.fileExists(file)) return Image.fromFile(file);
   try {
@@ -1229,8 +1267,10 @@ async function buildWidget(origin, family, parameter) {
     const image = await loadWidgetImage(origin, key, data);
     renderCharacterFull(w, data, image, image ? null : await loadCharacter(origin, key, data), family || "medium");
   } else if (family === "small") {
+    clearIdleChoice();
     renderSmall(w, data, now);
   } else {
+    clearIdleChoice();
     // 中・大・特大は、上の段の右に外部のアプリのアイコンを出す(先に読んでおく)
     data.linkImages = await Promise.all((data.links || []).slice(0, 2).map(async (link) => ({ link, image: await loadLinkIcon(origin, key, link) })));
     if (family === "extraLarge") renderExtraLarge(w, data, now);
@@ -1408,5 +1448,5 @@ async function main(options) {
 module.exports = {
   main,
   // テスト用(Node から純粋な計算だけを呼ぶ)
-  _test: { runUrl, linkRunUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
+  _test: { runUrl, linkRunUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, chooseIdleImage, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
 };
