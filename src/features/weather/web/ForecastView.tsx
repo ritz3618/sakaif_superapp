@@ -194,7 +194,7 @@ interface WeekRow {
   jma: JmaWeekDay | null;
 }
 
-function WeekList({ rows, jmaName }: { rows: WeekRow[]; jmaName: string | null }) {
+function WeekList({ rows, jmaName, jmaNote }: { rows: WeekRow[]; jmaName: string | null; jmaNote: string | null }) {
   return (
     <>
       <div className="weather-week__head" aria-hidden="true">
@@ -248,7 +248,9 @@ function WeekList({ rows, jmaName }: { rows: WeekRow[]; jmaName: string | null }
           の週間天気予報({jmaName})を加工して作成。最高・最低・降水量・湿度は地点の予報(4日目以降は目安)。
         </p>
       ) : (
-        <p className="weather-note">気象庁の週間天気予報を読めていないため、地点の予報(Open-Meteo)の値を出しています。</p>
+        <p className="weather-note">
+          気象庁の週間天気予報を読めていないため、地点の予報(Open-Meteo)の値を出しています。{jmaNote && `(${jmaNote})`}
+        </p>
       )}
     </>
   );
@@ -299,7 +301,7 @@ export function ForecastView({ state, now }: { state: WeatherState; now: number 
         <p className="weather-note">観測値ではなく、最新の予報のこの時間の値です。</p>
       </section>
       <section className="weather-card">
-        <WeekList rows={week} jmaName={jma && week.some((r) => r.jma) ? jma.areaName : null} />
+        <WeekList rows={week} jmaName={jma && week.some((r) => r.jma) ? jma.areaName : null} jmaNote={state.jmaNote ?? null} />
       </section>
       <p className="weather-footer">
         <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
