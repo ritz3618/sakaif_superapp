@@ -422,7 +422,7 @@ function renderHeader(w, data, c, size = { font: 13, alert: 11, icon: 0 }) {
   head.centerAlignContent();
   addLabel(head, (data.headline || []).join("・") || "SABU6", Font.semiboldSystemFont(size.font), c.text);
   head.addSpacer();
-  if (data.alerts.length > 0) addLabel(head, `${WARN} ${data.alerts[0].text}`, Font.semiboldSystemFont(size.alert), c.warn);
+  if (size.alerts !== false && data.alerts.length > 0) addLabel(head, `${WARN} ${data.alerts[0].text}`, Font.semiboldSystemFont(size.alert), c.warn);
   if (size.icon > 0) {
     for (const { link, image } of data.linkImages || []) {
       head.addSpacer(Math.round(size.icon / 3));
@@ -562,40 +562,68 @@ function renderChartAndForecast(stack, data, now, width, titleSize = 12, chartHe
 
 /**
  * 特大サイズ(iPad。2026-12-03 ユーザー要望): 大サイズと同じ内容を、横長の広さに合わせて左右に分けて大きく出す。
- * - 上の段: 名前と生後の日数、右に外部のアプリのアイコン(大きめ)。
- * - 左: 経過時間の項目(ミルク・活動・おむつ)を縦に3段。名前と経過を大きく、右に前回・次の目安と今日の集計。
- * - 右: 気圧のグラフと天気の段(大サイズと同じ絵を、右の幅に合わせて置く)。
+ * - 左: 上の段(名前と生後の日数)、経過時間の項目(ミルク・活動・おむつ)を縦に3段、
+ *   左下に注意書き(室温など)と外部のアプリのアイコン(大きめ)。2026-12-03 ユーザー決定(右上から左下へ移した)。
+ * - 右: 気圧のグラフと天気の段。右の幅と、ウィジェットの高さいっぱいに広げる(2026-12-03 ユーザー要望)。
  * iPad の特大は高さが大サイズの iPhone より低いので、上下に並べず左右に分ける。文字は高さに合わせて大きくする。
  */
 function renderExtraLarge(w, data, now) {
   const c = palette(false);
   w.url = itemUrl(data, "/");
-  const inner = widgetSize("extraLarge") || { width: 600, height: 276 };
-  const s = Math.max(1, Math.min(1.35, inner.height / 276));
-  renderHeader(w, data, c, { font: Math.round(17 * s), alert: Math.round(13 * s), icon: Math.round(34 * s) });
-  w.addSpacer(Math.round(8 * s));
+  const inner = widgetSize("extraLarge") || { width: 687, height: 318 };
+  const s = Math.max(1, Math.min(1.25, inner.height / 318));
   const body = w.addStack();
   body.layoutHorizontally();
   body.topAlignContent();
   const gap = Math.round(16 * s);
-  const leftW = Math.round(inner.width * 0.46);
+  const leftW = Math.min(Math.round(280 * s), Math.round(inner.width * 0.44));
   const rightW = inner.width - leftW - gap;
+
   const left = body.addStack();
   left.layoutVertically();
-  left.size = new Size(leftW, 0);
+  left.size = new Size(leftW, inner.height);
+  renderHeader(left, data, c, { font: Math.round(16 * s), alert: 0, icon: 0, alerts: false });
+  left.addSpacer(Math.round(8 * s));
   renderItemRows(left, data, data.items.filter(isTimer).slice(0, 3), now, c, s, leftW);
+  left.addSpacer();
+  renderBottomLeft(left, data, c, s);
+
   body.addSpacer(gap);
   const right = body.addStack();
   right.layoutVertically();
-  right.size = new Size(rightW, 0);
-  if (data.charts[0] || (data.forecasts && data.forecasts[0])) {
-    // 特大は高さに余裕があるので、グラフを縦に伸ばす(絵の高さ。幅は 660)
-    renderChartAndForecast(right, data, now, rightW, Math.round(13 * s), 310);
+  right.size = new Size(rightW, inner.height);
+  const forecast = data.forecasts && data.forecasts[0];
+  if (data.charts[0] || forecast) {
+    // グラフの高さは、天気の段と見出しを置いた残りの高さいっぱい(絵は幅 660 で描き、右の幅に縮める)
+    const scale = rightW / LARGE_CANVAS_W;
+    const titleH = Math.round(13 * s) + 8;
+    const forecastH = forecast ? forecastCanvasHeight(forecast) * scale + 4 : 0;
+    const chartH = Math.max(250, Math.floor((inner.height - titleH - forecastH - 6) / scale));
+    renderChartAndForecast(right, data, now, rightW, Math.round(13 * s), chartH);
   } else {
     const info = data.items.find((i) => !isTimer(i));
     if (info) renderInfoRow(right, data, info, now, c, true);
   }
-  w.addSpacer();
+  right.addSpacer();
+}
+
+/** 特大サイズの左下: 外部のアプリのアイコン(大きめ)と、注意書き(室温など) */
+function renderBottomLeft(stack, data, c, s) {
+  const links = data.linkImages || [];
+  if (links.length === 0 && data.alerts.length === 0) return;
+  const row = stack.addStack();
+  row.layoutHorizontally();
+  row.centerAlignContent();
+  links.forEach(({ link, image }, i) => {
+    if (i > 0) row.addSpacer(Math.round(10 * s));
+    addLinkButton(row, link, image, Math.round(64 * s), c);
+  });
+  if (data.alerts.length > 0) {
+    if (links.length > 0) row.addSpacer(Math.round(12 * s));
+    const notes = row.addStack();
+    notes.layoutVertically();
+    for (const alert of data.alerts.slice(0, 2)) addLabel(notes, `${WARN} ${alert.text}`, Font.semiboldSystemFont(Math.round(13 * s)), c.warn, 2);
+  }
 }
 
 /** 特大サイズの左: 経過時間の項目を縦に並べる(1段に、名前と経過・前回と次の目安・今日の集計) */
@@ -688,20 +716,20 @@ function alignedRange(forecast, width) {
 }
 
 /**
- * iPad のウィジェットの大きさ(pt。Apple の HIG の表の「Device」の値。2026-12-03 確認)。
+ * iPad のウィジェットの大きさ(pt。Apple の HIG の表の「Canvas」の値)。
  * [画面の短い辺, 長い辺, 中の幅, 中の高さ(=小), 大の幅(=高さ), 特大の幅, 特大の高さ]。
- * 表には、アプリのアイコンを大きくしたとき(Canvas)の、もう少し大きな値もある。小さいほうに合わせ、はみ出さないようにする。
+ * 表には小さいほうの「Device」の値もあり、最初はそちらに合わせたが、実機の特大で右と下が大きく空いた(2026-12-03)ので、Canvas の値にした。
  */
 const IPAD_WIDGETS = [
-  [744, 1133, 260, 120, 260, 540, 260],
-  [768, 1024, 260, 120, 260, 540, 260],
-  [810, 1080, 272, 124, 272, 568, 272],
-  [820, 1180, 300, 136, 300, 628, 300],
-  [834, 1112, 288, 132, 288, 600, 288],
-  [834, 1194, 300, 136, 300, 628, 300],
+  [744, 1133, 305.5, 141, 305.5, 634.5, 305.5],
+  [768, 1024, 305.5, 141, 305.5, 634.5, 305.5],
+  [810, 1080, 320.5, 146, 320.5, 669, 320.5],
+  [820, 1180, 342, 155, 342, 715.5, 342],
+  [834, 1112, 327.5, 150, 327.5, 682, 327.5],
+  [834, 1194, 342, 155, 342, 715.5, 342],
   [954, 1373, 350, 162, 350, 726, 350],
   [970, 1389, 350, 162, 350, 726, 350],
-  [1024, 1366, 356, 160, 356, 748, 356],
+  [1024, 1366, 378.5, 170, 378.5, 795, 378.5],
   [1192, 1590, 412, 188, 412, 860, 412],
 ];
 
@@ -717,7 +745,7 @@ function widgetSize(family) {
   const { width, height } = Device.screenSize();
   const w = Math.min(width, height);
   const h = Math.max(width, height);
-  const pad = (ow, oh) => ({ width: ow - WIDGET_PADDING.x * 2, height: oh === null ? null : oh - WIDGET_PADDING.y * 2 });
+  const pad = (ow, oh) => ({ width: Math.floor(ow - WIDGET_PADDING.x * 2), height: oh === null ? null : Math.floor(oh - WIDGET_PADDING.y * 2) });
   if (Device.isPad && Device.isPad()) {
     // 表に無い画面は、短い辺の近いものを使う
     const row = IPAD_WIDGETS.reduce((best, r) => (Math.abs(r[0] - w) + Math.abs(r[1] - h) < Math.abs(best[0] - w) + Math.abs(best[1] - h) ? r : best));
@@ -745,12 +773,23 @@ function addFullWidthImage(w, image, canvasW, canvasH, width = widgetInnerWidth(
   return img;
 }
 
+const FORECAST_ROW_H = { label: 22, icon: 34, line: 24 };
+
+function forecastLineCount(forecast) {
+  return Math.max(0, ...forecast.slots.map((s) => s.lines.length), ...forecast.days.map((d) => d.lines.length));
+}
+
+/** 予報の段の絵の高さ(幅 660 のとき) */
+function forecastCanvasHeight(forecast) {
+  return FORECAST_ROW_H.label + FORECAST_ROW_H.icon + forecastLineCount(forecast) * FORECAST_ROW_H.line + 8;
+}
+
 /** 予報の段の絵(幅 660、2倍の大きさで描く) */
 function drawForecast(forecast) {
-  const lines = Math.max(0, ...forecast.slots.map((s) => s.lines.length), ...forecast.days.map((d) => d.lines.length));
+  const lines = forecastLineCount(forecast);
   const width = LARGE_CANVAS_W;
-  const rowH = { label: 22, icon: 34, line: 24 };
-  const height = rowH.label + rowH.icon + lines * rowH.line + 8;
+  const rowH = FORECAST_ROW_H;
+  const height = forecastCanvasHeight(forecast);
   const { dayW, gap, daysW, slotW, shift } = forecastLayout(forecast, width);
   const ctx = new DrawContext();
   ctx.size = new Size(width, height);
