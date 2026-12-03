@@ -320,15 +320,18 @@ function isTimer(item) {
  * - 中の段: 経過時間の項目(ミルク・活動・おむつ)を横に3つ。経過・次の目安・今日の集計。それぞれ押すとその画面。
  * - 下の段: そのほかの項目(気圧)。同じ ID のグラフがあれば、今の気圧と小さなグラフ。
  */
-function renderMedium(w, data, now, withMiniChart = true) {
+function renderMedium(w, data, now, withMiniChart = true, fill = true) {
   const c = palette(false);
   w.url = itemUrl(data, "/");
   renderHeader(w, data, c);
   w.addSpacer(4);
   renderColumns(w, data, data.items.filter(isTimer).slice(0, 3), now, c);
-  w.addSpacer();
+  // 中サイズは下の段を一番下へ。大サイズは詰めて並べる(2026-12-03 ユーザー決定)
+  if (fill) w.addSpacer();
+  else w.addSpacer(4);
   const info = data.items.find((i) => !isTimer(i));
-  if (info) renderInfoRow(w, data, info, now, c, withMiniChart);
+  // 大サイズで大きなグラフを出すときは、グラフの見出しと重なるので出さない
+  if (info && (fill || withMiniChart)) renderInfoRow(w, data, info, now, c, withMiniChart);
 }
 
 /** 上の段 */
@@ -408,11 +411,46 @@ function renderInfoRow(w, data, item, now, c, withMiniChart) {
 
 /** 大サイズ: 中サイズの内容(小さなグラフの代わりに、下に大きなグラフ) */
 function renderLarge(w, data, now) {
-  renderMedium(w, data, now, !data.charts[0]);
+  renderMedium(w, data, now, !data.charts[0], false);
   const chart = data.charts[0];
-  if (!chart) return;
-  w.addSpacer(10);
-  renderChart(w, chart, data, now, "large", false);
+  if (chart) {
+    w.addSpacer(6);
+    renderChart(w, chart, data, now, "large", false);
+  }
+  const forecast = data.forecasts && data.forecasts[0];
+  if (forecast) {
+    w.addSpacer(6);
+    renderForecast(w, data, forecast, palette(false));
+  }
+  w.addSpacer();
+}
+
+/** 予報の段: 時間ごとの欄(時刻・天気・気温)を均等に並べ、右に小さく明日。過ぎた欄は薄く */
+function renderForecast(w, data, forecast, c) {
+  const row = w.addStack();
+  row.layoutHorizontally();
+  row.centerAlignContent();
+  row.url = itemUrl(data, forecast.path);
+  forecast.slots.forEach((slot, index) => {
+    if (index > 0) row.addSpacer();
+    const col = row.addStack();
+    col.layoutVertically();
+    const color = slot.past ? c.sub : c.text;
+    addCentered(col, slot.label, Font.systemFont(10), c.sub);
+    addCentered(col, slot.icon, Font.systemFont(16), color);
+    addCentered(col, slot.text, Font.semiboldSystemFont(11), color);
+  });
+  if (forecast.aside) {
+    row.addSpacer(8);
+    const aside = row.addStack();
+    aside.layoutVertically();
+    aside.backgroundColor = Color.dynamic(new Color("#000000", 0.05), new Color("#ffffff", 0.08));
+    aside.cornerRadius = 8;
+    aside.setPadding(3, 6, 3, 6);
+    addCentered(aside, forecast.aside.label, Font.systemFont(9), c.sub);
+    addCentered(aside, forecast.aside.icon, Font.systemFont(13), c.text);
+    addCentered(aside, forecast.aside.text, Font.systemFont(9), c.sub);
+  }
 }
 
 /** グラフのウィジェット(Parameter にグラフの名前を書いたもの) */
@@ -422,7 +460,7 @@ function renderChart(w, chart, data, now, family, standalone) {
   if (standalone) w.url = itemUrl(data, chart.path);
   addLabel(w, chart.title, accessory ? Font.boldSystemFont(12) : Font.semiboldSystemFont(12), c.text);
   w.addSpacer(accessory ? 2 : 4);
-  const size = { small: [300, 220], accessoryRectangular: [320, 104], medium: [640, 230], large: [640, 340] }[family] || [640, 230];
+  const size = { small: [300, 220], accessoryRectangular: [320, 104], medium: [640, 230], large: [640, 227] }[family] || [640, 230];
   const image = drawChart(chart, chartWindow(family, now), now, size[0], size[1], accessory);
   if (!image) return addLabel(w, "グラフの値がありません", Font.systemFont(11), c.sub);
   const img = w.addImage(image);
@@ -433,7 +471,7 @@ function renderChart(w, chart, data, now, family, standalone) {
 const BAND_COLORS = { 3: "#e8590c", 2: "#f59f00", 1: "#ffd43b", up: "#4dabf7" };
 
 /**
- * グラフを描いた画像(1本の線、注意の帯、今の時刻の縦線、6時間ごとの目盛り)。
+ * グラフを描いた画像(1本の線、注意の帯、今の時刻の縦線、3時間ごとの薄い縦線と6時間ごとの目盛り、5hPa ごとの薄い点線)。
  * compact は中サイズの下の段に置く小さなグラフ(文字を出さない)。
  */
 function drawChart(chart, range, now, width, height, accessory, compact = false) {
@@ -474,18 +512,27 @@ function drawChart(chart, range, now, width, height, accessory, compact = false)
     }
   }
 
-  // 6時間ごとの目盛り(0時は日付)
+  // 5hPa ごと(末尾が5か0)の、薄い点線の横線(2026-12-03 ユーザー決定。小さなグラフは出さない)
+  if (!compact) {
+    ctx.setFillColor(faint);
+    for (let v = Math.ceil(min / 5) * 5; v <= max; v += 5) {
+      if (v === min || v === max) continue;
+      for (let px = pad.left; px < pad.left + plotW; px += 8) ctx.fillRect(new Rect(px, y(v) - 1, 3, 2));
+    }
+  }
+
+  // 3時間ごとの薄い縦線(2026-12-03 ユーザー決定)と、6時間ごとの目盛り(0時は日付)
   ctx.setFont(Font.systemFont(fontSize));
   ctx.setTextColor(ink);
   ctx.setTextAlignedCenter();
-  const firstTick = Math.ceil((range.from + JST) / (6 * HOUR)) * 6 * HOUR - JST;
-  for (let t = firstTick; t <= range.to; t += 6 * HOUR) {
+  const firstTick = Math.ceil((range.from + JST) / (3 * HOUR)) * 3 * HOUR - JST;
+  for (let t = firstTick; t <= range.to; t += 3 * HOUR) {
     const h = jstHour(t);
     ctx.setFillColor(faint);
     ctx.fillRect(new Rect(x(t), pad.top, h === 0 ? 2 : 1, plotH));
-    // ロック画面は12時間ごとだけ。小さなグラフは文字を出さない
+    // 文字は6時間ごと(ロック画面は12時間ごと)。小さなグラフは文字を出さない
     const nearNow = Math.abs(t - now) < 1.5 * HOUR;
-    if (!compact && !nearNow && x(t) > 16 && x(t) < pad.left + plotW - 16 && (!accessory || h % 12 === 0)) {
+    if (h % 6 === 0 && !compact && !nearNow && x(t) > 16 && x(t) < pad.left + plotW - 16 && (!accessory || h % 12 === 0)) {
       ctx.drawTextInRect(h === 0 ? jstDay(t) : `${h}時`, new Rect(x(t) - 40, height - pad.bottom + 4, 80, fontSize + 6));
     }
   }

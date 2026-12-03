@@ -87,6 +87,16 @@ export interface WidgetChartValue {
   bands: WidgetBand[];
 }
 
+/**
+ * 予報の段(大サイズの気圧のグラフの下。2026-12-03 ユーザー決定)。
+ * slots は時間ごとの欄(例: 今日の3時間ごと)、aside は右に小さく添える欄(例: 明日)。past は過ぎた欄(薄く出す)。
+ */
+export interface WidgetForecast {
+  key: string;
+  slots: { label: string; icon: string; text: string; past?: boolean }[];
+  aside?: { label: string; icon: string; text: string } | null;
+}
+
 /** 一言の候補。共通部分は priority がいちばん大きいものを選ぶ */
 export interface WidgetLine {
   text: string;
@@ -99,6 +109,8 @@ export interface FeatureWidgetData {
   headline?: string[];
   items?: WidgetItemValue[];
   charts?: WidgetChartValue[];
+  /** 予報の段(大サイズ) */
+  forecasts?: WidgetForecast[];
   /** 基準の外など、ふだんは出さず、そのときだけ目立たせる短い文(例: 「室温 19.2℃(下限 20℃)」) */
   alerts?: string[];
   /** さぶろーの一言の候補 */
@@ -193,6 +205,7 @@ export interface WidgetResponse {
   /** 並び順に並べた項目。path は押したときに開く画面、lock はロック画面に出すか */
   items: (WidgetItemValue & { id: string; path: string; lock: boolean })[];
   charts: (WidgetChartValue & { id: string; label: string; path: string })[];
+  forecasts: (WidgetForecast & { id: string; path: string })[];
   alerts: { text: string; path: string }[];
   line: string | null;
   /** キャラクターの画像(登録が無ければ null)。version が変わったときだけ取り直す */

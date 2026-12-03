@@ -589,3 +589,49 @@ describe("ウィジェット用のさぶろーの画像", () => {
     expect(data.images).toHaveLength(9);
   });
 });
+
+describe("大サイズの予報の段", () => {
+  it("今日の3時間ごとの天気と気温、過ぎた欄の印、明日の天気と最高・最低", async () => {
+    const { weatherForecast, weatherEmoji } = await import("../src/features/weather/shared/widget-values");
+    const DAY0 = Date.parse("2026-11-30T15:00:00Z"); // 日本時間 12/1 0:00
+    const points: HourPoint[] = Array.from({ length: 48 }, (_, h) => ({
+      at: DAY0 + h * HOUR_MS,
+      pressure: 1015,
+      temperature: h < 24 ? 5 + (h % 24) / 2 : 10 + (h % 24) / 3,
+      weather: h < 24 ? (h >= 12 && h < 15 ? "rain" : "clear") : "cloudy",
+      precipitation: 0,
+      humidity: 50,
+      isDay: h % 24 >= 6 && h % 24 < 17,
+      resolution: "fine",
+    }));
+    const f = weatherForecast(points, DAY0 + 10 * HOUR_MS)!;
+    expect(f.slots.map((s) => s.label)).toEqual(["0時", "3時", "6時", "9時", "12時", "15時", "18時", "21時"]);
+    expect(f.slots[0]).toMatchObject({ icon: "🌙", text: "5°", past: true });
+    expect(f.slots[2]).toMatchObject({ icon: "☀️", past: true });
+    expect(f.slots[3]).toMatchObject({ label: "9時", text: "10°" });
+    expect(f.slots[3]!.past).toBeUndefined(); // 9〜12時は、10時にはまだ過ぎていない
+    expect(f.slots[4]).toMatchObject({ icon: "☔", text: "11°" });
+    expect(f.aside).toEqual({ label: "明日", icon: "☁️", text: "18°/10°" });
+    expect(weatherEmoji(null, true)).toBe("・");
+    expect(weatherForecast([], DAY0)).toBeNull();
+  });
+
+  it("大サイズは、横並び・気圧のグラフ・予報の段を並べる", async () => {
+    const { now, data } = sampleResponse("feeding");
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    try {
+      const r = await runWidgetScript(scriptSource, "https://sabu6.example.invalid", {
+        family: "large",
+        key: generateWidgetKey(),
+        respond: (url) => (url.endsWith("/data") ? { status: 200, body: JSON.stringify(data) } : { status: 200, body: "png" }),
+      });
+      const html = widgetHtml(r.widget, "large", "light", now);
+      expect(html).toContain("🍼 ミルク");
+      expect(html).toContain("<svg");
+      expect(html).toContain("12時");
+      expect(html).toContain("明日");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -23,7 +23,10 @@ export function sampleResponse(scene: SampleScene): { now: number; data: WidgetR
     const h = i - 6;
     const base = 1016 + Math.sin(h / 5) * 0.8;
     const drop = Math.min(Math.max(h - dropAt, 0), 4) * 1.1;
-    return { at: hour0 + h * HOUR_MS, pressure: base - drop, temperature: 10, weather: "clear", precipitation: 0, humidity: 50, isDay: true, resolution: "fine" };
+    const at = hour0 + h * HOUR_MS;
+    const jstHour = new Date(at + 9 * HOUR_MS).getUTCHours();
+    const kinds = ["clear", "partly", "cloudy", "rain"] as const;
+    return { at, pressure: base - drop, temperature: 8 + Math.round(6 * Math.sin(((jstHour - 8) / 24) * 2 * Math.PI)), weather: kinds[Math.floor((h + 30) / 7) % 4]!, precipitation: 0, humidity: 50, isDay: jstHour >= 6 && jstHour < 17, resolution: "fine" };
   });
   const piyolog = piyologWidget(
     {
@@ -55,6 +58,7 @@ export function sampleResponse(scene: SampleScene): { now: number; data: WidgetR
       headline: piyolog.headline ?? [],
       items,
       charts: weather.charts!.map((c) => ({ ...c, id: `weather.${c.key}`, label: "気圧", path: "/weather/" })),
+      forecasts: (weather.forecasts ?? []).map((f) => ({ ...f, id: `weather.${f.key}`, path: "/weather/" })),
       alerts: piyolog.alerts!.map((text) => ({ text, path: "/piyolog/" })),
       line: weather.lines![0]!.text,
       character: { version: 1 },

@@ -5,11 +5,12 @@
  * - グラフ「気圧」: 細かい予報(1時間ごと)の、6時間前から72時間先まで。帯は、やや注意と上昇注意も含めて画面と同じものを出す。
  * - 一言: 気圧の画面の吹き出しの、さぶろーのひとこと(comments.ts。ユーザー確認済み)をそのまま使う(2026-12-01 ユーザー決定)。
  */
-import type { FeatureWidgetData, WidgetBand, WidgetItemValue } from "../../../core/shared/widget";
+import type { FeatureWidgetData, WidgetBand, WidgetForecast, WidgetItemValue } from "../../../core/shared/widget";
+import { jstDayOf, summarizeDay, summarizeDays } from "./weather-kind";
 import { commentLine } from "./comments";
 import { formatChange, HOUR_MS, LEVEL_LABEL, LEVEL_RANK, pressureAt } from "./judge";
 import { dayWord, fineBands, hourLabel, jstDayStart, todaySituation } from "./summary";
-import type { Band, HourPoint, Thresholds } from "./types";
+import type { Band, HourPoint, Thresholds, WeatherKind } from "./types";
 
 const DAY_MS = 24 * HOUR_MS;
 /** 小サイズで大きく出し始める、帯の始まりの何時間前か */
@@ -83,6 +84,60 @@ export function pressureChart(points: readonly HourPoint[], thresholds: Threshol
   };
 }
 
+/** 天気の絵文字(夜の晴れは月) */
+export function weatherEmoji(kind: WeatherKind | null, isDay: boolean | null): string {
+  switch (kind) {
+    case "clear":
+      return isDay === false ? "🌙" : "☀️";
+    case "partly":
+      return isDay === false ? "☁️" : "⛅";
+    case "cloudy":
+      return "☁️";
+    case "fog":
+      return "🌫️";
+    case "rain":
+      return "☔";
+    case "snow":
+      return "❄️";
+    case "thunder":
+      return "⛈️";
+    default:
+      return "・";
+  }
+}
+
+const temp = (v: number | null) => (v === null ? "—" : `${Math.round(v)}°`);
+
+/**
+ * 予報の段(大サイズの気圧のグラフの下。2026-12-03 ユーザー決定)。
+ * 今日の0・3・6…21時の8欄(その時刻からの3時間の天気と、その時刻の気温。過ぎた欄は薄く)と、右に小さく明日(天気と最高・最低)。
+ * 予報の値が無い欄は出さない。
+ */
+export function weatherForecast(points: readonly HourPoint[], now: number): WidgetForecast | null {
+  const today = jstDayStart(now);
+  const byTime = new Map(points.map((p) => [p.at, p]));
+  const slots: WidgetForecast["slots"] = [];
+  for (let h = 0; h < 24; h += 3) {
+    const at = today + h * HOUR_MS;
+    const block = [0, 1, 2].map((i) => byTime.get(at + i * HOUR_MS)).filter((p): p is HourPoint => !!p);
+    if (block.length === 0) continue;
+    const kind = summarizeDay(block.map((p) => p.weather))?.main ?? null;
+    slots.push({
+      label: `${h}時`,
+      icon: weatherEmoji(kind, block[0]!.isDay),
+      text: temp(block[0]!.temperature),
+      ...(at + 3 * HOUR_MS <= now ? { past: true } : {}),
+    });
+  }
+  const tomorrow = summarizeDays(points).find((d) => d.day === jstDayOf(today + DAY_MS));
+  if (slots.length === 0 && !tomorrow) return null;
+  return {
+    key: "weather",
+    slots,
+    aside: tomorrow ? { label: "明日", icon: weatherEmoji(tomorrow.weather?.main ?? null, true), text: `${temp(tomorrow.max)}/${temp(tomorrow.min)}` } : null,
+  };
+}
+
 /** ウィジェットに載せる値(地点が無ければ null) */
 export function weatherWidget(points: readonly HourPoint[] | null, thresholds: Thresholds, now: number): FeatureWidgetData | null {
   if (points === null) return null;
@@ -90,9 +145,11 @@ export function weatherWidget(points: readonly HourPoint[] | null, thresholds: T
   if (points.length === 0) return { items: [item] };
   const situation = todaySituation(points, thresholds, now);
   const rank = situation === "passed" || situation === "calm" ? 0 : LEVEL_RANK[situation];
+  const forecast = weatherForecast(points, now);
   return {
     items: [item],
     charts: [pressureChart(points, thresholds, now, item)],
+    forecasts: forecast ? [forecast] : [],
     lines: [{ text: commentLine(situation, Math.round(jstDayStart(now) / DAY_MS)), priority: rank }],
   };
 }
