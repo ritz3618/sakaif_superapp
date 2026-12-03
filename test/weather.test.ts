@@ -16,8 +16,10 @@ import { bandsWithin, dailyMessageValues, dayWord, homeLine, jstDayStart, todayC
 import type { HourPoint } from "../src/features/weather/shared/types";
 import { COMMENT_LINES } from "../src/features/weather/shared/comments";
 import { messageProblems } from "../src/core/shared/messages";
-import { summarizeDay, summarizeDays } from "../src/features/weather/shared/weather-kind";
-import { buildUrl, parseResponse, weatherKindFromWmo } from "../src/features/weather/server/open-meteo";
+import { popBetween, roundPop, summarizeDay, summarizeDays, windName } from "../src/features/weather/shared/weather-kind";
+import { buildPopUrl, buildUrl, parsePop, parseResponse, weatherKindFromWmo } from "../src/features/weather/server/open-meteo";
+import { jmaDayWeather, jmaTelop } from "../src/features/weather/shared/jma-telops";
+import { areaOfMuni, parseWeekly } from "../src/features/weather/server/jma";
 import { parseGsi, parseOpenMeteo, shortName } from "../src/features/weather/server/geocode";
 import { packPoints, unpackPoints } from "../src/features/weather/server/repo";
 import { mergePoints, placeTimeline } from "../src/features/weather/server/service";
@@ -198,14 +200,88 @@ describe("Open-Meteo の応答を同じ形に直す", () => {
     expect(points[0]).toMatchObject({ at: DAY0, pressure: 1012.3, temperature: 5, weather: "clear", isDay: false, resolution: "fine" });
     expect(points[1]).toMatchObject({ pressure: 1011, weather: "rain", isDay: true, resolution: "coarse" });
   });
-  it("取得する変数は 6変数 × 2モデル(1回の取得で 1.2回分)", () => {
+  it("気象庁のモデルは 8変数 × 2モデル(1.6回分)、風速は m/s。降水確率は通常の予報から1変数(1回分)", () => {
     const url = new URL(buildUrl(35.68, 139.77));
-    expect(url.searchParams.get("hourly")!.split(",")).toHaveLength(6);
+    expect(url.searchParams.get("hourly")!.split(",")).toHaveLength(8);
     expect(url.searchParams.get("models")).toBe("jma_msm,jma_gsm");
+    expect(url.searchParams.get("wind_speed_unit")).toBe("ms");
+    const pop = new URL(buildPopUrl(35.68, 139.77));
+    expect(pop.pathname).toBe("/v1/forecast");
+    expect(pop.searchParams.get("hourly")).toBe("precipitation_probability");
   });
-  it("保存用の詰めた形と、元の形を行き来できる", () => {
-    const points = series([1010.5, 1011]);
+  it("降水確率の応答を、時刻ごとの表に直す(読めなければ空)", () => {
+    const t0 = DAY0 / 1000;
+    const pops = parsePop({ hourly: { time: [t0, t0 + 3600], precipitation_probability: [12, null] } });
+    expect([...pops.entries()]).toEqual([[DAY0, 12]]);
+    expect(parsePop(null).size).toBe(0);
+  });
+  it("保存用の詰めた形と、元の形を行き来できる(風と降水確率も)", () => {
+    const points = series([1010.5, 1011]).map((p, i) => ({ ...p, windSpeed: 2.4, windDirection: 315, precipProbability: i * 30 }));
     expect(unpackPoints(packPoints(points))).toEqual(points);
+  });
+  it("風と降水確率を足す前に保存した予報も読める(無い値は null)", () => {
+    const old = JSON.stringify([[DAY0 / 1000, 1010, 5, "clear", 0, 60, 1, "f"]]);
+    expect(unpackPoints(old)[0]).toMatchObject({ pressure: 1010, windSpeed: null, windDirection: null, precipProbability: null });
+  });
+});
+
+describe("1時間ごとの帯の値(降水確率・風)", () => {
+  it("降水確率は 10% 単位にする", () => {
+    expect([0, 4, 5, 18, 94, 100, null].map(roundPop)).toEqual([0, 0, 10, 20, 90, 100, null]);
+  });
+  it("その時間の中で、いちばん高い降水確率", () => {
+    const points = series([1010, 1010, 1010]).map((p, i) => ({ ...p, precipProbability: [5, 34, 12][i]! }));
+    expect(popBetween(points, at(0), at(3))).toBe(30);
+    expect(popBetween(points, at(5), at(6))).toBeNull();
+  });
+  it("風の向きは16方位(吹いてくる向き)、0m は静穏", () => {
+    expect(windName(315, 3)).toBe("北西");
+    expect(windName(0, 1.2)).toBe("北");
+    expect(windName(202, 2)).toBe("南南西");
+    expect(windName(350, 0.4)).toBe("静穏");
+    expect(windName(null, null)).toBeNull();
+  });
+});
+
+describe("気象庁の週間予報", () => {
+  it("天気コードを、文と、主の天気・添える天気に直す", () => {
+    expect(jmaTelop("101")).toBe("晴時々曇");
+    expect(jmaDayWeather("101")).toEqual({ main: "clear", sub: "cloudy" });
+    expect(jmaDayWeather("214")).toEqual({ main: "cloudy", sub: "rain" });
+    expect(jmaDayWeather("300")).toEqual({ main: "rain", sub: null });
+    expect(jmaDayWeather("999")).toBeNull();
+    expect(jmaDayWeather("199")).toEqual({ main: "clear", sub: null });
+  });
+  it("市区町村から、府県と週間予報の区域を決める(政令市の区は市で引く。区域の週間予報が無ければ府県の最初のもの)", () => {
+    expect(areaOfMuni("13112")).toEqual({ office: "130000", weekArea: "130010" });
+    expect(areaOfMuni("14104")).toEqual({ office: "140000", weekArea: "140000" });
+    expect(areaOfMuni("11201")).toEqual({ office: "110000", weekArea: "110000" });
+    expect(areaOfMuni("99999")).toBeNull();
+  });
+  it("府県の予報のファイルから、週間予報の区域ごとに、日付・天気・降水確率・信頼度を取り出す", () => {
+    const body = [
+      {},
+      {
+        reportDatetime: "2026-12-03T11:00:00+09:00",
+        timeSeries: [
+          {
+            timeDefines: ["2026-12-03T00:00:00+09:00", "2026-12-04T00:00:00+09:00"],
+            areas: [{ area: { name: "埼玉県", code: "110000" }, weatherCodes: ["101", "201"], pops: ["", "30"], reliabilities: ["", "A"] }],
+          },
+        ],
+      },
+    ];
+    expect(parseWeekly(body)).toEqual({
+      "110000": {
+        areaName: "埼玉県",
+        reportAt: "2026-12-03T11:00:00+09:00",
+        days: [
+          { day: "2026-12-03", weatherCode: "101", weatherText: "晴時々曇", pop: null, reliability: null },
+          { day: "2026-12-04", weatherCode: "201", weatherText: "曇時々晴", pop: 30, reliability: "A" },
+        ],
+      },
+    });
+    expect(parseWeekly(null)).toEqual({});
   });
 });
 

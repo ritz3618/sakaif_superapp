@@ -29,6 +29,34 @@ export interface HourPoint {
   /** 昼(日の出〜日の入り)なら true */
   isDay: boolean | null;
   resolution: Resolution;
+  /** 風速(m/s)。履歴(古い時間)には無いことがある */
+  windSpeed?: number | null;
+  /** 風が吹いてくる向き(度。0 = 北、90 = 東) */
+  windDirection?: number | null;
+  /** 降水確率(%)。気象庁のモデルには無いため、別のモデル(Open-Meteo の通常の予報)の値(12-03 ユーザー決定) */
+  precipProbability?: number | null;
+}
+
+/** 気象庁が発表した週間予報の1日分(府県などの区域ごとの値) */
+export interface JmaWeekDay {
+  /** 日本時間の日付(YYYY-MM-DD) */
+  day: string;
+  /** 気象庁の天気コード(3桁) */
+  weatherCode: string | null;
+  /** 天気の文(例: 「晴時々曇」) */
+  weatherText: string | null;
+  /** 降水確率(%) */
+  pop: number | null;
+  /** 信頼度(A〜C) */
+  reliability: string | null;
+}
+
+export interface JmaWeek {
+  /** 区域の名前(例: 「埼玉県」) */
+  areaName: string;
+  /** 気象庁が発表した時刻(ISO) */
+  reportAt: string;
+  days: JmaWeekDay[];
 }
 
 /** 登録した地点(夫婦共通の一覧) */
@@ -174,6 +202,8 @@ export interface WeatherState {
   /** 本人の、続いている症状 */
   active: SymptomRecord[];
   forecast: PlaceForecast | null;
+  /** 選んでいる地点の、気象庁の週間予報(まだ取得していない・取得できないときは null) */
+  jmaWeek: JmaWeek | null;
   /** サーバーの現在時刻(ISO) */
   now: string;
 }

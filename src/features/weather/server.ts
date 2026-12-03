@@ -34,7 +34,16 @@ import {
   setLearned,
   updateRecord,
 } from "./server/repo";
-import { buildHomeSummary, buildLearning, buildState, buildWidget, refreshPlace, runScheduledJob, snapshotFor } from "./server/service";
+import {
+  buildHomeSummary,
+  buildLearning,
+  buildState,
+  buildWidget,
+  mapPlaceToJma,
+  refreshPlace,
+  runScheduledJob,
+  snapshotFor,
+} from "./server/service";
 
 const MAX_NAME = 20;
 const MAX_SYMPTOM = 12;
@@ -141,7 +150,11 @@ export default defineFeatureServer({
       if (user.placeId === null) await selectPlace(ctx.db, ctx.user.id, id);
       // 追加した地点の予報は、すぐに取りに行く(失敗しても、定期実行で取り直す)
       const place = (await listPlaces(ctx.db)).find((p) => p.id === id);
-      if (place) await refreshPlace(ctx.db, place, new Date()).catch(() => undefined);
+      if (place) {
+        await refreshPlace(ctx.db, place, new Date()).catch(() => undefined);
+        // 気象庁の週間予報の区域にも結び付けておく(週間予報そのものは、次の定期実行で読む)
+        await mapPlaceToJma(ctx.db, { placeId: place.id, latitude: place.latitude, longitude: place.longitude }, new Date());
+      }
       return c.json({ id });
     });
 
