@@ -96,6 +96,10 @@ class Path {
   addLine(p: Point) {
     this.points.push(p);
   }
+  rounded: Rect | null = null;
+  addRoundedRect(r: Rect) {
+    this.rounded = r;
+  }
 }
 
 /** 描いた操作を SVG にする(色は明るい・暗いの両方を、CSS の変数で切り替える) */
@@ -149,6 +153,10 @@ class DrawContext {
   }
   addPath(p: Path) {
     this.path = p;
+  }
+  fillPath() {
+    const r = this.path?.rounded;
+    if (r) this.ops.push(`<rect x="${r.x}" y="${r.y}" width="${r.width}" height="${r.height}" rx="14" style="fill:${colorVar(this.fill)}"/>`);
   }
   strokePath() {
     if (!this.path) return;
