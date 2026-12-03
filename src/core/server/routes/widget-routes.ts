@@ -5,7 +5,10 @@
  * - GET /api/widget/script.js      Scriptable の本体。中身はリポジトリと同じで秘密を含まないので、合言葉なしで返す(2026-12-01 ユーザー決定)
  * - GET /api/widget/data           ウィジェットに出す値(合言葉が必要。読み取りだけ、値は最小限)
  * - GET /api/widget/character.png  キャラクターの画像(合言葉が必要)
- * Access の設定では、この3つだけを対象から外す(パス api/widget/* に Bypass。手順は docs/cloudflare-setup.md)。
+ * - GET /api/widget/link-icon/:id  外部のアプリを開くボタンのアイコン(合言葉が必要)
+ * - POST /api/widget/navigate      押したときに開く画面を預かる(合言葉が必要)
+ * - GET /api/widget/image/:id      ウィジェット用の画像(合言葉が必要)
+ * Access の設定では、これらだけを対象から外す(パス api/widget/* に Bypass。手順は docs/cloudflare-setup.md)。
  * ほかの API は、今までどおり Access のログインが必要(このファイルの登録は、ログイン確認より前に置く)。
  *
  * ログイン済みの人だけが使う口(設定の「ウィジェット」画面): /api/core/widget
@@ -13,7 +16,7 @@
  */
 import type { Hono } from "hono";
 import { CHARACTER_ICON_ID } from "../../shared/app";
-import { featurePath, type FeatureMeta } from "../../shared/feature";
+import { featurePath, headerLinkIconId, type FeatureMeta } from "../../shared/feature";
 import { NAMESPACE_CORE } from "../../shared/settings";
 import {
   generateWidgetKey,
@@ -27,6 +30,7 @@ import {
   WIDGET_SCRIPT_MARKER,
   type FeatureWidgetData,
   type WidgetImageInfo,
+  type WidgetLink,
   type WidgetOverlay,
   type WidgetOptions,
   type WidgetResponse,
@@ -76,12 +80,37 @@ export async function readWidgetOptions(db: D1Database, userId: number): Promise
   return normalizeWidgetOptions(row ? JSON.parse(row.value) : null);
 }
 
-async function characterVersion(db: D1Database): Promise<number | null> {
+/** 登録(アップロード)した 180px の画像の版(登録日時)。無ければ null */
+async function uploadedIconVersion(db: D1Database, targetId: string): Promise<number | null> {
   const row = await db
     .prepare("SELECT updated_at FROM core_icons WHERE target_id = ? AND size = 180 AND source = 'upload'")
-    .bind(CHARACTER_ICON_ID)
+    .bind(targetId)
     .first<{ updated_at: string }>();
   return row ? Date.parse(row.updated_at) : null;
+}
+
+/** 登録した 180px の画像(PNG)を返す。無ければ 404 */
+async function uploadedIconResponse(db: D1Database, targetId: string): Promise<Response> {
+  const row = await db
+    .prepare("SELECT png FROM core_icons WHERE target_id = ? AND size = 180 AND source = 'upload'")
+    .bind(targetId)
+    .first<{ png: ArrayBuffer | number[] }>();
+  if (!row) return Response.json({ error: "画像が登録されていません" }, { status: 404 });
+  const png = row.png instanceof ArrayBuffer ? new Uint8Array(row.png) : Uint8Array.from(row.png);
+  return new Response(png, { headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } });
+}
+
+/** 外部のアプリを開くボタン(機能の headerLink)。アイコンは、設定で登録した画像を優先する */
+async function widgetLinks(db: D1Database, features: readonly FeatureMeta[]): Promise<WidgetLink[]> {
+  return Promise.all(
+    features
+      .filter((f) => f.headerLink)
+      .map(async (f) => {
+        const version = await uploadedIconVersion(db, headerLinkIconId(f.id));
+        const icon = version !== null ? { version } : f.headerLink!.icon ? { url: f.headerLink!.icon } : null;
+        return { id: f.id, label: f.headerLink!.label, url: f.headerLink!.url, icon };
+      }),
+  );
 }
 
 export interface WidgetDeps {
@@ -157,12 +186,13 @@ export async function buildWidgetResponse(
   }
   items.sort((a, b) => orders.get(a.id)! - orders.get(b.id)!);
 
-  const [unread, version, options, developer, images] = await Promise.all([
+  const [unread, version, options, developer, images, links] = await Promise.all([
     unreadNotificationCount(db, user.id),
-    characterVersion(db),
+    uploadedIconVersion(db, CHARACTER_ICON_ID),
     readWidgetOptions(db, user.id),
     readDeveloperState(db, user.id),
     db.prepare("SELECT id FROM core_widget_images ORDER BY id").all<{ id: number }>(),
+    widgetLinks(db, deps.features),
   ]);
   return {
     v: 1,
@@ -179,6 +209,7 @@ export async function buildWidgetResponse(
     images: images.results.map((r) => ({ id: r.id })),
     idleCharacter: options.idleCharacter,
     overlay: developer.options.widgetCharacterOverlay as WidgetOverlay,
+    links,
   };
 }
 
@@ -257,12 +288,16 @@ export function registerWidgetPublicRoutes(app: Hono<AppBindings>, deps: WidgetD
   app.get("/api/widget/character.png", async (c) => {
     const user = await userForWidgetKey(c.env.DB, bearer(c.req.header("Authorization")));
     if (!user) return c.json({ error: "合言葉が違います", reason: "bad_key" }, 401);
-    const row = await c.env.DB.prepare("SELECT png FROM core_icons WHERE target_id = ? AND size = 180 AND source = 'upload'")
-      .bind(CHARACTER_ICON_ID)
-      .first<{ png: ArrayBuffer | number[] }>();
-    if (!row) return c.json({ error: "画像が登録されていません" }, 404);
-    const png = row.png instanceof ArrayBuffer ? new Uint8Array(row.png) : Uint8Array.from(row.png);
-    return new Response(png, { headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } });
+    return uploadedIconResponse(c.env.DB, CHARACTER_ICON_ID);
+  });
+
+  // 外部のアプリを開くボタンのアイコン(設定の「アイコン」で登録した画像。合言葉が必要)
+  app.get("/api/widget/link-icon/:id", async (c) => {
+    const user = await userForWidgetKey(c.env.DB, bearer(c.req.header("Authorization")));
+    if (!user) return c.json({ error: "合言葉が違います", reason: "bad_key" }, 401);
+    const feature = deps.features.find((f) => f.id === c.req.param("id") && f.headerLink);
+    if (!feature) return c.json({ error: "見つかりません" }, 404);
+    return uploadedIconResponse(c.env.DB, headerLinkIconId(feature.id));
   });
 
   // ウィジェットを押したときに開く画面を預かる(合言葉が必要。2026-12-03 ユーザー決定)。

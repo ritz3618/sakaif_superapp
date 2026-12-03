@@ -385,6 +385,28 @@ describe("Access の外の口(/api/widget)", () => {
     expect((await call("/api/widget/other", { headers: { Authorization: `Bearer ${key}` } })).status).toBe(404);
   });
 
+  it("外部のアプリを開くボタン: 登録したアイコンがあれば版を、無ければ機能が宣言した画像を返す。アイコンは合言葉が要る", async () => {
+    const { db, call, key } = await setup();
+    const auth = { headers: { Authorization: `Bearer ${key}` } };
+    const first = (await (await call("/api/widget/data", auth)).json()) as WidgetResponse;
+    const linked = features.filter((f) => f.headerLink);
+    expect(first.links.map((l) => l.id)).toEqual(linked.map((f) => f.id));
+    expect(first.links[0]).toMatchObject({ label: linked[0]!.headerLink!.label, url: linked[0]!.headerLink!.url, icon: { url: linked[0]!.headerLink!.icon } });
+    const id = linked[0]!.id;
+    expect((await call(`/api/widget/link-icon/${id}`)).status).toBe(401);
+    expect((await call(`/api/widget/link-icon/${id}`, auth)).status).toBe(404);
+    expect((await call("/api/widget/link-icon/nothing", auth)).status).toBe(404);
+    await db
+      .prepare("INSERT INTO core_icons (target_id, size, png, source, updated_at) VALUES (?, 180, ?, 'upload', '2026-12-03T00:00:00Z')")
+      .bind(`${id}-link`, new Uint8Array([137, 80, 78, 71]))
+      .run();
+    const second = (await (await call("/api/widget/data", auth)).json()) as WidgetResponse;
+    expect(second.links[0]!.icon).toEqual({ version: Date.parse("2026-12-03T00:00:00Z") });
+    const icon = await call(`/api/widget/link-icon/${id}`, auth);
+    expect(icon.status).toBe(200);
+    expect(icon.headers.get("Content-Type")).toBe("image/png");
+  });
+
   it("ほかの API と設定の口は、今までどおりログインが要る(合言葉では入れない)", async () => {
     const { call, key } = await setup();
     for (const path of ["/api/core/widget", "/api/core/home", "/api/f/piyolog/summary"]) {
@@ -667,6 +689,87 @@ describe("大サイズの予報の段", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("上の段のアプリのアイコンと、iPad の特大サイズ", () => {
+  const origin = "https://sabu6.example.invalid";
+  it("中・大は上の段の右にアイコンを出し、押すとそのアプリのリンクを開く。アイコンは版ごとに保存して使い回す", async () => {
+    const { now, data } = sampleResponse("feeding");
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    try {
+      const files = new Map<string, string>();
+      for (const family of ["medium", "large"] as const) {
+        const r = await runWidgetScript(scriptSource, origin, {
+          family,
+          key: generateWidgetKey(),
+          files,
+          respond: (url) => (url.endsWith("/data") ? { status: 200, body: JSON.stringify(data) } : { status: 200, body: "png" }),
+        });
+        expect(JSON.stringify(r.widget)).toContain(`"url":"${data.links[0]!.url}"`);
+        // 2回目(大)は、保存したアイコンを使う
+        const iconRequests = r.requests.filter((u) => u.includes("/api/widget/link-icon/piyolog"));
+        expect(iconRequests.length, family).toBe(family === "medium" ? 1 : 0);
+      }
+      expect([...files.keys()]).toContain("/lib/sabu6-link-piyolog-v1");
+      // 版が変わったら取り直し、古いファイルは消す
+      const v2 = { ...data, links: [{ ...data.links[0]!, icon: { version: 2 } }] };
+      await runWidgetScript(scriptSource, origin, {
+        family: "medium",
+        key: generateWidgetKey(),
+        files,
+        respond: (url) => (url.endsWith("/data") ? { status: 200, body: JSON.stringify(v2) } : { status: 200, body: "png" }),
+      });
+      expect([...files.keys()].filter((k) => k.startsWith("/lib/sabu6-link-"))).toEqual(["/lib/sabu6-link-piyolog-v2"]);
+      // アイコンを読めなければ、名前の文字を出す
+      const failed = await runWidgetScript(scriptSource, origin, {
+        family: "medium",
+        key: generateWidgetKey(),
+        respond: (url) => (url.endsWith("/data") ? { status: 200, body: JSON.stringify(data) } : { status: 404, body: "{}" }),
+      });
+      expect(widgetHtml(failed.widget, "medium", "light", now)).toContain("ぴよログ");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("特大(iPad)は、左に3項目を縦に、右に気圧のグラフと天気を並べ、文字を大きくする", async () => {
+    const { now, data } = sampleResponse("pressure");
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    try {
+      const r = await runWidgetScript(scriptSource, origin, {
+        family: "extraLarge",
+        key: generateWidgetKey(),
+        device: { width: 834, height: 1194, isPad: true },
+        respond: (url) => (url.endsWith("/data") ? { status: 200, body: JSON.stringify(data) } : { status: 200, body: "png" }),
+      });
+      const html = widgetHtml(r.widget, "extraLarge", "light", now);
+      expect(html).toMatch(/ミルク[\s\S]*活動[\s\S]*おむつ[\s\S]*<svg[\s\S]*明日/);
+      expect(html).toContain("font-size:24px");
+      const json = JSON.stringify(r.widget);
+      expect(json).toContain(data.links[0]!.url);
+      expect(json).toContain("scriptable:///run/SABU6?sabu6open=%2Fpiyolog%2F");
+      // 左右の幅は、HIG の大きさ(628×300)から外側の余白を除いた 600 を分ける
+      expect(json).toContain('"width":276');
+      expect(json).toContain('"width":308');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ウィジェットの中の大きさ: iPad は HIG の表(小さいほう)、iPhone は幅だけ。分からなければ null", () => {
+    const load = (device: { width: number; height: number; isPad: boolean } | null) => {
+      const g = device ? { Device: { screenSize: () => device, isPad: () => device.isPad } } : {};
+      const src = readFileSync(join(__dirname, "../src/core/server/widget/scriptable-widget.js"), "utf8");
+      const module = { exports: {} as Record<string, unknown> };
+      new Function("module", "exports", ...Object.keys(g), `${src}\nmodule.exports.__size = widgetSize;`)(module, module.exports, ...Object.values(g));
+      return module.exports.__size as (f: string) => { width: number; height: number | null } | null;
+    };
+    expect(load({ width: 834, height: 1194, isPad: true })("extraLarge")).toEqual({ width: 600, height: 276 });
+    expect(load({ width: 1366, height: 1024, isPad: true })("large")).toEqual({ width: 328, height: 332 });
+    expect(load({ width: 393, height: 852, isPad: false })("large")).toEqual({ width: 310, height: null });
+    expect(load({ width: 393, height: 852, isPad: false })("extraLarge")).toBeNull();
+    expect(load(null)("large")).toBeNull();
   });
 });
 
