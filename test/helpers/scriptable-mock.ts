@@ -309,8 +309,8 @@ export const FAMILY_SIZE: Record<string, [number, number]> = {
   small: [158, 158],
   medium: [338, 158],
   large: [338, 354],
-  // iPad(11インチ級、834×1194)の特大。Apple の HIG の Device の値
-  extraLarge: [628, 300],
+  // iPad(11インチ級、834×1194)の特大。Apple の HIG の Canvas の値
+  extraLarge: [715, 342],
   accessoryRectangular: [160, 72],
   accessoryInline: [234, 26],
   accessoryCircular: [72, 72],

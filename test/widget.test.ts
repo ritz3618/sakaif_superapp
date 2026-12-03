@@ -763,15 +763,18 @@ describe("上の段のアプリのアイコンと、iPad の特大サイズ", ()
       const json = JSON.stringify(r.widget);
       expect(json).toContain("sabu6link=piyolog");
       expect(json).toContain("scriptable:///run/SABU6?sabu6open=%2Fpiyolog%2F");
-      // 左右の幅は、HIG の大きさ(628×300)から外側の余白を除いた 600 を分ける
-      expect(json).toContain('"width":276');
-      expect(json).toContain('"width":308');
+      // 左右の幅と高さは、HIG の大きさ(715.5×342)から外側の余白を除いた 687×318 を分ける。右はグラフと天気で高さいっぱい
+      expect(json).toContain('"size":{"width":280,"height":318}');
+      expect(json).toContain('"size":{"width":391,"height":318}');
+      // 注意書きとアプリのアイコンは、右上ではなく左下(3項目の下)。アイコンは 64pt
+      expect(html).toMatch(/おむつ[\s\S]*sabu6link|おむつ[\s\S]*さぶろー[\s\S]*<svg/);
+      expect(json).toContain('"imageSize":{"width":64,"height":64}');
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("ウィジェットの中の大きさ: iPad は HIG の表(小さいほう)、iPhone は幅だけ。分からなければ null", () => {
+  it("ウィジェットの中の大きさ: iPad は HIG の表(Canvas)、iPhone は幅だけ。分からなければ null", () => {
     const load = (device: { width: number; height: number; isPad: boolean } | null) => {
       const g = device ? { Device: { screenSize: () => device, isPad: () => device.isPad } } : {};
       const src = readFileSync(join(__dirname, "../src/core/server/widget/scriptable-widget.js"), "utf8");
@@ -779,8 +782,8 @@ describe("上の段のアプリのアイコンと、iPad の特大サイズ", ()
       new Function("module", "exports", ...Object.keys(g), `${src}\nmodule.exports.__size = widgetSize;`)(module, module.exports, ...Object.values(g));
       return module.exports.__size as (f: string) => { width: number; height: number | null } | null;
     };
-    expect(load({ width: 834, height: 1194, isPad: true })("extraLarge")).toEqual({ width: 600, height: 276 });
-    expect(load({ width: 1366, height: 1024, isPad: true })("large")).toEqual({ width: 328, height: 332 });
+    expect(load({ width: 834, height: 1194, isPad: true })("extraLarge")).toEqual({ width: 687, height: 318 });
+    expect(load({ width: 1366, height: 1024, isPad: true })("large")).toEqual({ width: 350, height: 354 });
     expect(load({ width: 393, height: 852, isPad: false })("large")).toEqual({ width: 310, height: null });
     expect(load({ width: 393, height: 852, isPad: false })("extraLarge")).toBeNull();
     expect(load(null)("large")).toBeNull();
