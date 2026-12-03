@@ -12,6 +12,7 @@ import { SettingsPage } from "./settings/SettingsPage";
 import { WidgetPage } from "./settings/WidgetPage";
 import { DeveloperPage } from "./settings/DeveloperPage";
 import { DEVELOPER_PATH } from "../shared/developer";
+import { useWidgetNavigation } from "./widget-nav";
 
 export interface AppProps {
   features: readonly FeatureMeta[];
@@ -20,6 +21,8 @@ export interface AppProps {
 
 export function App({ features, loaders }: AppProps) {
   const path = usePath();
+  // ウィジェットを押して開いたときは、押した場所の画面へ移る
+  useWidgetNavigation();
 
   if (path === "/") return <Home appName={APP_INFO.name} />;
   if (path === NOTIFICATIONS_PATH) return <NotificationsPage />;

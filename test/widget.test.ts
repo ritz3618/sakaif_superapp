@@ -442,12 +442,17 @@ describe("Scriptable の本体を、代わりの機能の上で動かす", () =>
       const medium = (await runWidgetScript(scriptSource, origin, { family: "medium", key: generateWidgetKey(), respond: respond(data) })).widget as {
         url: string;
       };
-      expect(medium.url).toBe("webapp://sabu6.example.invalid/");
-      expect(JSON.stringify(medium)).toContain("webapp://sabu6.example.invalid/weather/");
+      // webapp:// やショートカット経由のときは、いったんこのスクリプトを開き、開く画面を SABU6 に伝える
+      expect(medium.url).toBe("scriptable:///run/SABU6?sabu6open=%2F");
+      expect(JSON.stringify(medium)).toContain("scriptable:///run/SABU6?sabu6open=%2Fweather%2F");
       const small = (await runWidgetScript(scriptSource, origin, { family: "small", key: generateWidgetKey(), respond: respond(data) })).widget as {
         url: string;
       };
-      expect(small.url).toBe("webapp://sabu6.example.invalid/piyolog/");
+      expect(small.url).toBe("scriptable:///run/SABU6?sabu6open=%2Fpiyolog%2F");
+      // Safari で開く設定なら、その画面の URL を直接
+      const safari = { ...data, open: { ...data.open, template: OPEN_TEMPLATES.safari } };
+      const s2 = (await runWidgetScript(scriptSource, origin, { family: "small", key: generateWidgetKey(), respond: respond(safari) })).widget as { url: string };
+      expect(s2.url).toBe("https://sabu6.example.invalid/piyolog/");
     } finally {
       vi.useRealTimers();
     }
@@ -627,12 +632,15 @@ describe("大サイズの予報の段", () => {
     expect(f.days).toEqual([{ label: "明日", icon: "☁️", lines: [{ text: "18°/10°", tone: "main" }, { text: "30%", tone: "rain" }, { text: "0mm", tone: "sub" }] }]);
     expect(f.title).toBeNull();
     expect(weatherForecast(points, DAY0 + 10 * HOUR_MS, "自宅")!.title).toBe("📍自宅");
-    // 気圧のまとめ(明日): 予報が平らなら「穏やか」と気圧の幅
+    // 気圧のまとめ(明日): 予報が平らなら「穏やか」だけ。その日の範囲(from・to)も返す(iPhone 側で小さなグラフを描く)
     expect(pressureDays(points, DEFAULT_THRESHOLDS, DAY0 + 10 * HOUR_MS)).toEqual([
-      { label: "明日", lines: [{ text: "穏やか", tone: "main" }, { text: "", tone: "sub" }, { text: "1015〜1015", tone: "sub" }] },
+      { label: "明日", from: DAY0 + 24 * HOUR_MS, to: DAY0 + 48 * HOUR_MS, lines: [{ text: "穏やか", tone: "main" }] },
     ]);
     const dropping = points.map((p) => ({ ...p, pressure: p.at >= DAY0 + 27 * HOUR_MS ? 1015 - Math.min(p.at - (DAY0 + 27 * HOUR_MS), 3 * HOUR_MS) / HOUR_MS : 1015 }));
-    expect(pressureDays(dropping, DEFAULT_THRESHOLDS, DAY0 + 10 * HOUR_MS)[0]!.lines.map((l) => l.text)).toEqual(["⚠️警戒", "3時〜", "1012〜1015"]);
+    expect(pressureDays(dropping, DEFAULT_THRESHOLDS, DAY0 + 10 * HOUR_MS)[0]!.lines).toEqual([
+      { text: "⚠️警戒", tone: "warn" },
+      { text: "3時〜", tone: "sub" },
+    ]);
     expect(mmText(0)).toBe("0mm");
     expect(mmText(0.44)).toBe("0.4mm");
     expect(mmText(12.6)).toBe("13mm");
@@ -691,5 +699,52 @@ describe("大サイズの気圧のグラフと天気の欄の時刻をそろえ�
     const { data } = sampleResponse("feeding");
     // 共通部分は、機能のホームの後ろに subPath を付ける(サンプルは共通部分を通らないので、機能が返す値で確かめる)
     expect(data.forecasts[0]!.subPath).toBe("forecast/");
+  });
+});
+
+describe("押した場所の画面を開く(Scriptable → SABU6 に開く画面を伝える)", () => {
+  it("スクリプトが URL で開かれたら、開く画面を伝えてから、設定の開き方で SABU6 を開く", async () => {
+    const { data } = sampleResponse("feeding");
+    const shortcut = { ...data, open: { ...data.open, template: OPEN_TEMPLATES.shortcut } };
+    const r = await runWidgetScript(scriptSource, "https://sabu6.example.invalid", {
+      family: null,
+      key: generateWidgetKey(),
+      queryParameters: { sabu6open: "/weather/forecast/" },
+      respond: (url) => (url.endsWith("/data") ? { status: 200, body: JSON.stringify(shortcut) } : { status: 200, body: "{}" }),
+    });
+    expect(r.posted).toEqual([{ url: "https://sabu6.example.invalid/api/widget/navigate", body: JSON.stringify({ path: "/weather/forecast/" }) }]);
+    expect(r.opened).toEqual(["shortcuts://run-shortcut?name=SABU6%E3%82%92%E9%96%8B%E3%81%8F&input=text&text=%2Fweather%2Fforecast%2F"]);
+  });
+
+  it("サーバー: 開く画面は1回だけ、1分まで受け取れる。形の違うパスは断る", async () => {
+    const { isWidgetNavPath, takeWidgetNav } = await import("../src/core/server/routes/widget-routes");
+    expect(isWidgetNavPath("/")).toBe(true);
+    expect(isWidgetNavPath("/weather/forecast/")).toBe(true);
+    expect(isWidgetNavPath("https://example.invalid/")).toBe(false);
+    expect(isWidgetNavPath("//example.invalid/")).toBe(false);
+    expect(isWidgetNavPath("/weather")).toBe(false);
+
+    const db = createFakeD1();
+    await applyMigrations(db, [...coreMigrations, ...featureMigrations]);
+    const env = { DB: db, ASSETS: { fetch: async () => new Response("") } as unknown as Fetcher, AUTH_MODE: "dev", DEV_USER_EMAIL: "nav@example.invalid" } as Env;
+    const core = createCore({ features, servers: featureServers, featureMigrations });
+    const call = (path: string, init?: RequestInit) =>
+      core.fetch!(new Request(`http://localhost${path}`, init) as never, env, {} as ExecutionContext) as Promise<Response>;
+    // 合言葉の持ち主(ログインする人と同じ)
+    expect((await call("/api/core/me")).status).toBe(200);
+    const key = generateWidgetKey();
+    await db.prepare("INSERT INTO core_widget_keys (user_id, key_hash, created_at) VALUES (1, ?, '2026-12-03T00:00:00Z')").bind(await hashWidgetKey(key)).run();
+    const post = (path: string, k = key) =>
+      call("/api/widget/navigate", { method: "POST", headers: { Authorization: `Bearer ${k}`, "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
+
+    expect((await post("/weather/forecast/", generateWidgetKey())).status).toBe(401);
+    expect((await post("https://example.invalid/")).status).toBe(400);
+    expect((await post("/weather/forecast/")).status).toBe(200);
+    expect(await (await call("/api/core/widget/navigate")).json()).toEqual({ path: "/weather/forecast/" });
+    // 2回目は無い
+    expect(await (await call("/api/core/widget/navigate")).json()).toEqual({ path: null });
+    // 1分より前のものは捨てる
+    expect((await post("/piyolog/")).status).toBe(200);
+    expect(await takeWidgetNav(db, 1, Date.now() + 61 * 1000)).toBeNull();
   });
 });
