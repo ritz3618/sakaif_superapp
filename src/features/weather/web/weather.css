@@ -811,6 +811,22 @@
   color: #fff;
 }
 
+/* 記録する時刻(グラフで今以外の時刻を選んでいるとき) */
+.weather-recordat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 -2px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--feature-color) 14%, var(--surface));
+  font-size: var(--font-sm);
+}
+
+.weather-recordat__text {
+  flex: 1;
+}
+
 /* ---- キャラクターと吹き出し ---- */
 .weather-talk {
   display: flex;

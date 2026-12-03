@@ -474,6 +474,8 @@ export interface NewRecord {
   symptomId: number;
   symptomLabel: string;
   startedAt: string;
+  /** ボタンを押した時刻(省略すると startedAt。グラフで前の時刻を選んで記録したときは、押した今の時刻) */
+  pressedAt?: string;
   placeId: number | null;
   pressure: number | null;
   change3h: number | null;
@@ -487,7 +489,7 @@ export async function insertRecord(db: D1Database, r: NewRecord): Promise<number
       "INSERT INTO weather_records (user_id, symptom_id, symptom_label, started_at, pressed_at, confirmed_at, place_id, pressure, change3h, change6h, created_at, updated_at) " +
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
-    .bind(r.userId, r.symptomId, r.symptomLabel, r.startedAt, r.startedAt, r.startedAt, r.placeId, r.pressure, r.change3h, r.change6h, now, now)
+    .bind(r.userId, r.symptomId, r.symptomLabel, r.startedAt, r.pressedAt ?? r.startedAt, r.pressedAt ?? r.startedAt, r.placeId, r.pressure, r.change3h, r.change6h, now, now)
     .first<{ id: number }>();
   if (!row) throw new Error("記録を保存できませんでした");
   return row.id;

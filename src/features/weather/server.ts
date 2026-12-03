@@ -75,7 +75,12 @@ async function ownRecord(ctx: FeatureRequestContext, id: number | null): Promise
   return record && record.userId === ctx.user.id ? record : null;
 }
 
-async function recordSymptom(ctx: FeatureRequestContext, symptomId: number, label: string, at: Date): Promise<number> {
+/**
+ * 症状を記録する。at は始まった時刻(グラフで選んだ時刻。選んでいなければ今)。
+ * 押した時刻(pressedAt)は今にする。「治った」が押されないまま3時間で自動で終わる決まりは、押した時刻から数える
+ * (前の時刻を選んで記録しても、押してすぐに終わった扱いにならないように。Claude の判断)。
+ */
+async function recordSymptom(ctx: FeatureRequestContext, symptomId: number, label: string, at: Date, pressedAt: Date = at): Promise<number> {
   const user = await ensureUser(ctx.db, ctx.user.id);
   const snapshot = await snapshotFor(ctx.db, user.placeId, at.getTime());
   return insertRecord(ctx.db, {
@@ -83,6 +88,7 @@ async function recordSymptom(ctx: FeatureRequestContext, symptomId: number, labe
     symptomId,
     symptomLabel: label,
     startedAt: at.toISOString(),
+    pressedAt: pressedAt.toISOString(),
     placeId: user.placeId,
     ...snapshot,
   });
@@ -190,14 +196,24 @@ export default defineFeatureServer({
 
     app.post("/records", async (c) => {
       const ctx = featureContext(c);
-      const { symptomId } = await body<{ symptomId: number }>(c);
+      const { symptomId, startedAt } = await body<{ symptomId: number; startedAt: string }>(c);
       const symptom = (await listSymptoms(ctx.db, ctx.user.id)).find((s) => s.id === symptomId);
       if (!symptom) return c.json({ error: "そのボタンはありません" }, 404);
+      // グラフで選んだ時刻で記録する(省略すると今。2026-12-04 ユーザー決定)。先の時刻と、60日より前は受け付けない
+      const now = new Date();
+      let at = now;
+      if (startedAt !== undefined) {
+        const t = Date.parse(startedAt);
+        if (!Number.isFinite(t) || t > now.getTime() + 60_000 || t < now.getTime() - EDITABLE_DAYS * 86_400_000) {
+          return c.json({ error: "記録する時刻が正しくありません(先の時刻には記録できません)" }, 400);
+        }
+        at = new Date(Math.min(t, now.getTime()));
+      }
       const active = await activeRecords(ctx.db, ctx.user.id);
       const running = active.find((r) => r.symptomId === symptom.id);
       // 「治った」を押さずに3時間以内に同じ症状を押したときは、画面で2択を出す(10-5c)
       if (running) return c.json({ choice: running }, 409);
-      const id = await recordSymptom(ctx, symptom.id, symptom.label, new Date());
+      const id = await recordSymptom(ctx, symptom.id, symptom.label, at, now);
       return c.json({ record: await getRecord(ctx.db, id), active: await activeRecords(ctx.db, ctx.user.id) });
     });
 
@@ -223,8 +239,12 @@ export default defineFeatureServer({
       const record = await ownRecord(ctx, idParam(c.req.param("id")));
       if (!record || record.endedAt) return c.json({ error: "続いている記録がありません" }, 404);
       const now = new Date();
-      await updateRecord(ctx.db, ctx.user.id, record.id, { endedAt: now.toISOString(), endReason: "restarted" });
-      const id = await recordSymptom(ctx, record.symptomId, record.symptomLabel, now);
+      // グラフで時刻を選んでいれば、その時刻に区切る(続いている記録の始まりより前と、先の時刻は使わない)
+      const { startedAt } = await body<{ startedAt: string }>(c);
+      const chosen = startedAt === undefined ? NaN : Date.parse(startedAt);
+      const at = Number.isFinite(chosen) && chosen > Date.parse(record.startedAt) && chosen <= now.getTime() ? new Date(chosen) : now;
+      await updateRecord(ctx.db, ctx.user.id, record.id, { endedAt: at.toISOString(), endReason: "restarted" });
+      const id = await recordSymptom(ctx, record.symptomId, record.symptomLabel, at, now);
       return c.json({ record: await getRecord(ctx.db, id), active: await activeRecords(ctx.db, ctx.user.id) });
     });
 

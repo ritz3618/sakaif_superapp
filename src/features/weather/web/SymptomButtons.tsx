@@ -1,6 +1,7 @@
 /**
  * 症状のボタン(10-5c)。
- * - 1回押せば記録が終わる。押したあと5秒だけ「取り消す」「詳しく」を出す。
+ * - 1回押せば記録が終わる。押したあと30秒だけ「取り消す」「詳しく」を出す(2026-12-04 に5秒から変更、ユーザー決定)。
+ * - 気圧のグラフで時刻を選んでいれば、その時刻に始まったものとして記録する。選んでいなければ今(2026-12-04 ユーザー決定)。
  * - 押したボタンは「続いている ○時間○分」に変わり、横に「治った」を出す。
  * - 「治った」を押さずに3時間以内に同じボタンを押したときだけ、「まだ続いている」「新しく始まった」の2択を出す。
  * - 詳しくは任意で、強さ・始まった時刻のずれ・薬を選ぶだけ(文字の入力なし)。
@@ -10,11 +11,11 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../../../core/web/feature-api";
 import type { Symptom, SymptomRecord } from "../shared/types";
-import { duration } from "./format";
+import { duration, hm } from "./format";
 
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
 
-const UNDO_MS = 5000;
+const UNDO_MS = 30_000;
 const SEVERITIES = [
   { value: 1, label: "弱" },
   { value: 2, label: "中" },
@@ -68,8 +69,12 @@ function JustRecorded({
 function DetailSheet({ record, apiFetch, onDone }: { record: SymptomRecord; apiFetch: ApiFetch; onDone(active?: SymptomRecord[]): void }) {
   const pressed = Date.parse(record.pressedAt);
   const currentOffset = Math.round((pressed - Date.parse(record.startedAt)) / 60000);
+  // グラフで選んだ時刻で記録したときは、その時刻も選べるようにし、初めはそれを選んでおく
+  const offsets = OFFSETS.some((o) => o.value === currentOffset)
+    ? OFFSETS
+    : [{ value: currentOffset, label: `${hm(Date.parse(record.startedAt))}(選んだ時刻)` }, ...OFFSETS];
   const [severity, setSeverity] = useState<number | null>(record.severity);
-  const [offset, setOffset] = useState<number>(OFFSETS.some((o) => o.value === currentOffset) ? currentOffset : 0);
+  const [offset, setOffset] = useState<number>(currentOffset);
   const [medicine, setMedicine] = useState<boolean | null>(record.medicine);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,7 +116,7 @@ function DetailSheet({ record, apiFetch, onDone }: { record: SymptomRecord; apiF
         <p className="weather-sheet__label">強さ</p>
         <Choice options={[{ value: null as number | null, label: "なし" }, ...SEVERITIES]} value={severity} onChange={setSeverity} />
         <p className="weather-sheet__label">始まったのは</p>
-        <Choice options={OFFSETS} value={offset} onChange={setOffset} />
+        <Choice options={offsets} value={offset} onChange={setOffset} />
         <p className="weather-sheet__label">薬</p>
         <Choice
           options={[
@@ -155,6 +160,7 @@ export function SymptomButtons({
   now,
   onActive,
   hasPlace,
+  recordAt,
 }: {
   symptoms: readonly Symptom[];
   active: readonly SymptomRecord[];
@@ -162,7 +168,10 @@ export function SymptomButtons({
   now: number;
   onActive(active: SymptomRecord[]): void;
   hasPlace: boolean;
+  /** 記録する時刻(グラフで選んだ時刻、UTC ミリ秒)。null なら今 */
+  recordAt: number | null;
 }) {
+  const when = recordAt === null ? {} : { startedAt: new Date(recordAt).toISOString() };
   const [busy, setBusy] = useState<number | null>(null);
   const [recent, setRecent] = useState<SymptomRecord | null>(null);
   const [detail, setDetail] = useState<SymptomRecord | null>(null);
@@ -193,7 +202,7 @@ export function SymptomButtons({
       setChoice(running);
       return;
     }
-    const record = await run(symptom.id, () => post(apiFetch, "/records", { symptomId: symptom.id }));
+    const record = await run(symptom.id, () => post(apiFetch, "/records", { symptomId: symptom.id, ...when }));
     if (record) setRecent(record);
   };
 
@@ -254,7 +263,7 @@ export function SymptomButtons({
             className="button--small"
             disabled={busy !== null}
             onClick={async () => {
-              const record = await run(choice.id, () => post(apiFetch, `/records/${choice.id}/restart`));
+              const record = await run(choice.id, () => post(apiFetch, `/records/${choice.id}/restart`, when));
               setChoice(null);
               if (record) setRecent(record);
             }}
