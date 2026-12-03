@@ -20,7 +20,7 @@ export const DEVELOPER_OPTIONS: readonly DeveloperOptionDef[] = [
     group: "ウィジェットのさぶろー",
     label: "画像の上に重ねて出すもの",
     description:
-      "差し迫ったものが無いときに出す、さぶろーの画像の上に重ねるものです(見た目を試すため。自分のウィジェットだけ)。",
+      "注意になっている項目が無いときに出す、さぶろーの画像の上に重ねるものです(見た目を試すため。自分のウィジェットだけ)。",
     default: "none",
     options: [
       { value: "none", label: "画像だけ" },

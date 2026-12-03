@@ -53,6 +53,7 @@ const script = loadScript() as unknown as {
   staticMain(item: Partial<WidgetItemValue>, now: number, withText?: boolean): string;
   showsCharacter(data: { items: Partial<WidgetItemValue>[]; idleCharacter?: boolean }, now: number, parameter: string | null): boolean;
   pickImage(images: { id: number }[], random: number): { id: number } | null;
+  chooseIdleImage(images: { id: number }[], saved: number | null, random: number): { id: number } | null;
   valueAt(points: [number, number][], t: number): number | null;
   buildOpenUrl(template: string, host: string, path: string, name: string): string;
   nextRefresh(data: { items: Partial<WidgetItemValue>[] }, now: number): number;
@@ -520,7 +521,7 @@ describe("開発者向け設定", () => {
     expect(normalizeDeveloperState(null)).toEqual({ enabled: false, options: { widgetCharacterOverlay: "none" } });
   });
 
-  it("差し迫ったものが無いときは、ウィジェット全体をさぶろーの画像にする(設定でオフにできる)", async () => {
+  it("注意になっている項目が無いときは、ウィジェット全体をさぶろーの画像にする(設定でオフにできる)", async () => {
     const origin = "https://sabu6.example.invalid";
     const requests: string[] = [];
     const respond = (d: unknown) => (url: string) => {
@@ -545,26 +546,79 @@ describe("開発者向け設定", () => {
     } finally {
       vi.useRealTimers();
     }
-    const feeding = sampleResponse("feeding");
+    // ミルクの目安の少し前(注意ではない)なら、さぶろーを出す。目安を過ぎたら出さない(2026-12-03 ユーザー決定)
+    const sample = sampleResponse("feeding");
+    const feeding = { now: sample.now, data: { ...sample.data, idleCharacter: true } };
+    const feedingItem = feeding.data.items.find((i) => i.id === "piyolog.feeding")!;
+    const due = Date.parse(feedingItem.warnFrom!);
+    expect(feeding.now).toBeLessThan(due);
     vi.useFakeTimers({ now: feeding.now, toFake: ["Date"] });
     try {
+      const before = await runWidgetScript(scriptSource, origin, { family: "medium", key: generateWidgetKey(), respond: respond(feeding.data) });
+      expect(widgetHtml(before.widget, "medium", "light", feeding.now)).not.toContain("🍼 ミルク");
+    } finally {
+      vi.useRealTimers();
+    }
+    vi.useFakeTimers({ now: due + 60_000, toFake: ["Date"] });
+    try {
       const busy = await runWidgetScript(scriptSource, origin, { family: "medium", key: generateWidgetKey(), respond: respond(feeding.data) });
-      expect(widgetHtml(busy.widget, "medium", "light", feeding.now)).toContain("🍼 ミルク");
+      expect(widgetHtml(busy.widget, "medium", "light", due + 60_000)).toContain("🍼 ミルク");
       const byParameter = await runWidgetScript(scriptSource, origin, { family: "medium", parameter: "さぶろー", key: generateWidgetKey(), respond: respond(feeding.data) });
-      expect(widgetHtml(byParameter.widget, "medium", "light", feeding.now)).not.toContain("🍼 ミルク");
+      expect(widgetHtml(byParameter.widget, "medium", "light", due + 60_000)).not.toContain("🍼 ミルク");
     } finally {
       vi.useRealTimers();
     }
   });
 
+  it("さぶろーの画像は、出し始めにランダムに1枚選び、さぶろーを出さない表示に戻るまで同じ1枚を使う", async () => {
+    const origin = "https://sabu6.example.invalid";
+    const calm = sampleResponse("calm");
+    const files = new Map<string, string>();
+    const imageRequests: string[] = [];
+    const respond = (d: unknown) => (url: string) => {
+      if (url.includes("/api/widget/image/")) imageRequests.push(url);
+      return url.endsWith("/data") ? { status: 200, body: JSON.stringify(d) } : { status: 200, body: "jpeg" };
+    };
+    const random = vi.spyOn(Math, "random");
+    vi.useFakeTimers({ now: calm.now, toFake: ["Date"] });
+    try {
+      random.mockReturnValue(0);
+      await runWidgetScript(scriptSource, origin, { family: "medium", key: generateWidgetKey(), files, respond: respond(calm.data) });
+      expect(JSON.parse(files.get("/lib/sabu6-idle-choice.json")!)).toEqual({ id: 1 });
+      // 乱数が変わっても、同じ画像のまま(画像は保存したものを使う)
+      random.mockReturnValue(0.99);
+      await runWidgetScript(scriptSource, origin, { family: "large", key: generateWidgetKey(), files, respond: respond(calm.data) });
+      expect(JSON.parse(files.get("/lib/sabu6-idle-choice.json")!)).toEqual({ id: 1 });
+      expect(imageRequests).toEqual([`${origin}/api/widget/image/1`]);
+      // さぶろーを出さない表示(設定でオフ)に戻ったら忘れ、次に出すときは選び直す
+      await runWidgetScript(scriptSource, origin, { family: "medium", key: generateWidgetKey(), files, respond: respond({ ...calm.data, idleCharacter: false }) });
+      expect(files.has("/lib/sabu6-idle-choice.json")).toBe(false);
+      await runWidgetScript(scriptSource, origin, { family: "medium", key: generateWidgetKey(), files, respond: respond(calm.data) });
+      expect(JSON.parse(files.get("/lib/sabu6-idle-choice.json")!)).toEqual({ id: 2 });
+    } finally {
+      vi.useRealTimers();
+      random.mockRestore();
+    }
+  });
+
   it("さぶろーを出すかの判定、画像の選び方、グラフの今の値", () => {
     const now = Date.parse("2026-12-01T03:00:00Z");
-    const soon = { focusFrom: new Date(now - 1).toISOString() };
+    const soon = { level: "notice" as const, focusFrom: new Date(now - 1).toISOString(), warnFrom: new Date(now + 1).toISOString() };
+    const passed = { level: "normal" as const, warnFrom: new Date(now).toISOString() };
+    const warnNow = { level: "warn" as const };
+    // 目安の少し前(focusFrom を過ぎただけ)では隠さない。目安を過ぎた・今 注意の項目があれば隠す
     expect(script.showsCharacter({ items: [{}] }, now, null)).toBe(true);
-    expect(script.showsCharacter({ items: [soon] }, now, null)).toBe(false);
+    expect(script.showsCharacter({ items: [soon] }, now, null)).toBe(true);
+    expect(script.showsCharacter({ items: [soon, passed] }, now, null)).toBe(false);
+    expect(script.showsCharacter({ items: [warnNow] }, now, null)).toBe(false);
     expect(script.showsCharacter({ items: [{}], idleCharacter: false }, now, null)).toBe(false);
-    expect(script.showsCharacter({ items: [soon], idleCharacter: false }, now, "さぶろー")).toBe(true);
+    expect(script.showsCharacter({ items: [warnNow], idleCharacter: false }, now, "さぶろー")).toBe(true);
     expect(script.pickImage([], 0.5)).toBeNull();
+    // さぶろーを出している間は、前に選んだ画像を使い続ける。一覧から消えていたら選び直す
+    expect(script.chooseIdleImage([{ id: 1 }, { id: 2 }, { id: 3 }], 2, 0.99)).toEqual({ id: 2 });
+    expect(script.chooseIdleImage([{ id: 1 }, { id: 3 }], 2, 0.99)).toEqual({ id: 3 });
+    expect(script.chooseIdleImage([{ id: 1 }, { id: 3 }], null, 0)).toEqual({ id: 1 });
+    expect(script.chooseIdleImage([], 2, 0)).toBeNull();
     expect(script.pickImage([{ id: 1 }, { id: 2 }, { id: 3 }], 0.99)).toEqual({ id: 3 });
     expect(script.pickImage([{ id: 1 }, { id: 2 }, { id: 3 }], 0)).toEqual({ id: 1 });
     expect(script.valueAt([[0, 1000], [10, 1010]], 5)).toBe(1005);

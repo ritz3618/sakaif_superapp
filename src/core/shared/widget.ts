@@ -144,7 +144,7 @@ export interface WidgetOptions {
   shortcutName: string;
   /** 自分で決めた形({host} と {path} を入れる) */
   customTemplate: string;
-  /** 差し迫ったものが無いとき、ホーム画面のウィジェットをさぶろーの画像にする(2026-12-02 ユーザー決定。初期値はオン) */
+  /** 注意になっている項目が無いとき、ホーム画面のウィジェットをさぶろーの画像にする(2026-12-02 ユーザー決定。初期値はオン。条件は 2026-12-03 に変更) */
   idleCharacter: boolean;
 }
 
@@ -232,7 +232,7 @@ export interface WidgetResponse {
   open: { template: string; host: string; shortcutName: string };
   /** ウィジェット用のさぶろーの画像(最大10枚。iPhone 側でランダムに1枚選び、一度取った画像は保存して使い回す) */
   images: { id: number }[];
-  /** 差し迫ったものが無いとき、ホーム画面のウィジェットをさぶろーの画像にするか(人ごとの設定) */
+  /** 注意になっている項目が無いとき、ホーム画面のウィジェットをさぶろーの画像にするか(人ごとの設定) */
   idleCharacter: boolean;
   /** さぶろーの画像の上に重ねて出すもの(開発者向け設定。見た目を試すため) */
   overlay: WidgetOverlay;

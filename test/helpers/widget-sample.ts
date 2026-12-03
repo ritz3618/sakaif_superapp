@@ -65,7 +65,8 @@ export function sampleResponse(scene: SampleScene): { now: number; data: WidgetR
       unread: scene === "feeding" ? 2 : 0,
       open: { template: OPEN_TEMPLATES.webapp, host: "sabu6.example.invalid", shortcutName: "SABU6を開く" },
       images: scene === "calm" ? [{ id: 1 }, { id: 2 }] : [],
-      idleCharacter: true,
+      // 注意が無いときのさぶろーは、calm の場面だけで出す(ほかの場面は、項目の並びを確かめるため)
+      idleCharacter: scene === "calm",
       overlay: "headline",
       links: [{ id: "piyolog", label: "ぴよログ", url: "https://www.piyolog.com/app/piyolog/link/", icon: { version: 1 } }],
     },
