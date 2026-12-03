@@ -44,7 +44,7 @@ export function sampleResponse(scene: SampleScene): { now: number; data: WidgetR
     },
     now,
   );
-  const weather = weatherWidget(points, DEFAULT_THRESHOLDS, now)!;
+  const weather = weatherWidget(points, DEFAULT_THRESHOLDS, now, "自宅")!;
   const order: Record<string, number> = { feeding: 10, awake: 15, diaper: 20, pressure: 30 };
   const items = [
     ...piyolog.items!.map((i) => ({ ...i, id: `piyolog.${i.key}`, path: "/piyolog/", lock: i.key !== "awake" })),

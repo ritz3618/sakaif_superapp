@@ -109,11 +109,11 @@ export function weatherEmoji(kind: WeatherKind | null, isDay: boolean | null): s
 const temp = (v: number | null) => (v === null ? "—" : `${Math.round(v)}°`);
 
 /**
- * 予報の段(大サイズの気圧のグラフの下。2026-12-03 ユーザー決定)。
+ * 予報の段(大サイズの気圧のグラフの下。2026-12-03 ユーザー決定)。title に地点の名前(どこの天気か)を出す。
  * 今日の0・3・6…21時の8欄(その時刻からの3時間の天気と、その時刻の気温。過ぎた欄は薄く)と、右に小さく明日(天気と最高・最低)。
  * 予報の値が無い欄は出さない。
  */
-export function weatherForecast(points: readonly HourPoint[], now: number): WidgetForecast | null {
+export function weatherForecast(points: readonly HourPoint[], now: number, placeName = ""): WidgetForecast | null {
   const today = jstDayStart(now);
   const byTime = new Map(points.map((p) => [p.at, p]));
   const slots: WidgetForecast["slots"] = [];
@@ -133,19 +133,20 @@ export function weatherForecast(points: readonly HourPoint[], now: number): Widg
   if (slots.length === 0 && !tomorrow) return null;
   return {
     key: "weather",
+    title: placeName ? `📍${placeName}` : null,
     slots,
     aside: tomorrow ? { label: "明日", icon: weatherEmoji(tomorrow.weather?.main ?? null, true), text: `${temp(tomorrow.max)}/${temp(tomorrow.min)}` } : null,
   };
 }
 
 /** ウィジェットに載せる値(地点が無ければ null) */
-export function weatherWidget(points: readonly HourPoint[] | null, thresholds: Thresholds, now: number): FeatureWidgetData | null {
+export function weatherWidget(points: readonly HourPoint[] | null, thresholds: Thresholds, now: number, placeName = ""): FeatureWidgetData | null {
   if (points === null) return null;
   const item = pressureItem(points, thresholds, now);
   if (points.length === 0) return { items: [item] };
   const situation = todaySituation(points, thresholds, now);
   const rank = situation === "passed" || situation === "calm" ? 0 : LEVEL_RANK[situation];
-  const forecast = weatherForecast(points, now);
+  const forecast = weatherForecast(points, now, placeName);
   return {
     items: [item],
     charts: [pressureChart(points, thresholds, now, item)],

@@ -274,11 +274,12 @@ export async function buildLearning(db: D1Database, userId: number, symptoms: re
 /** iPhone のウィジェットに載せる値(本人が選んでいる地点。地点が無ければ null) */
 export async function buildWidget(ctx: FeatureRequestContext, now: Date): Promise<FeatureWidgetData | null> {
   const { db } = ctx;
-  const [user, places] = await Promise.all([ensureUser(db, ctx.user.id), listPlaces(db)]);
+  const [user, places, choice] = await Promise.all([ensureUser(db, ctx.user.id), listPlaces(db), ctx.settings.get("widgetPlace", ctx.user.id)]);
   if (places.length === 0) return null;
-  const place = places.find((p) => p.id === user.placeId) ?? places[0]!;
+  // 初期値は地点の一覧の1番目(2026-12-03 ユーザー決定)。設定で「さぶーるの画面で選んでいる地点」にもできる
+  const place = (choice === "selected" ? places.find((p) => p.id === user.placeId) : null) ?? places[0]!;
   const [stored, { thresholds }] = await Promise.all([readForecasts(db, [place.id]), userThresholds(ctx.settings, user)]);
-  return weatherWidget(stored.get(place.id)?.points ?? [], thresholds, now.getTime());
+  return weatherWidget(stored.get(place.id)?.points ?? [], thresholds, now.getTime(), place.name);
 }
 
 export async function buildHomeSummary(ctx: FeatureRequestContext, now: Date): Promise<string | null> {

@@ -93,6 +93,8 @@ export interface WidgetChartValue {
  */
 export interface WidgetForecast {
   key: string;
+  /** 段の見出し(例: 「📍自宅」。どこの予報かを出す) */
+  title?: string | null;
   slots: { label: string; icon: string; text: string; past?: boolean }[];
   aside?: { label: string; icon: string; text: string } | null;
 }

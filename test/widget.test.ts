@@ -612,6 +612,8 @@ describe("大サイズの予報の段", () => {
     expect(f.slots[3]!.past).toBeUndefined(); // 9〜12時は、10時にはまだ過ぎていない
     expect(f.slots[4]).toMatchObject({ icon: "☔", text: "11°" });
     expect(f.aside).toEqual({ label: "明日", icon: "☁️", text: "18°/10°" });
+    expect(f.title).toBeNull();
+    expect(weatherForecast(points, DAY0 + 10 * HOUR_MS, "自宅")!.title).toBe("📍自宅");
     expect(weatherEmoji(null, true)).toBe("・");
     expect(weatherForecast([], DAY0)).toBeNull();
   });
@@ -630,6 +632,7 @@ describe("大サイズの予報の段", () => {
       expect(html).toContain("<svg");
       expect(html).toContain("12時");
       expect(html).toContain("明日");
+      expect(html).toContain("📍自宅");
     } finally {
       vi.useRealTimers();
     }

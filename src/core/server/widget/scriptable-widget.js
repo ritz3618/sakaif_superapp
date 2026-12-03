@@ -181,6 +181,7 @@ function palette(accessory) {
     // 共通のグラフの色(--chart-series と同じ)
     warn: Color.dynamic(new Color("#b26b00"), new Color("#d28e05")),
     line: Color.dynamic(new Color("#3d5a80"), new Color("#98c1d9")),
+    chip: Color.dynamic(new Color("#000000", 0.06), new Color("#ffffff", 0.1)),
     background: Color.dynamic(new Color("#ffffff"), new Color("#1c1c1e")),
   };
 }
@@ -354,6 +355,23 @@ function addCentered(stack, text, font, color) {
   return t;
 }
 
+/** 集計の札(丸みのある四角で囲む。どの項目も同じ幅にそろえる。2026-12-03 ユーザー決定) */
+function addChip(stack, text, c) {
+  const line = stack.addStack();
+  line.layoutHorizontally();
+  line.addSpacer();
+  const chip = line.addStack();
+  chip.layoutHorizontally();
+  chip.size = new Size(78, 14);
+  chip.cornerRadius = 6;
+  chip.backgroundColor = c.chip;
+  chip.centerAlignContent();
+  chip.addSpacer();
+  addLabel(chip, text, Font.systemFont(10), c.text);
+  chip.addSpacer();
+  line.addSpacer();
+}
+
 /** 中の段: 横に並べた項目(絵文字つきの名前・経過・前回の量と次の目安・今日の集計)。3つを均等に、真ん中寄せで並べる */
 function renderColumns(w, data, items, now, c) {
   const row = w.addStack();
@@ -380,8 +398,11 @@ function renderColumns(w, data, items, now, c) {
     const detail = [isTimer(item) ? item.text : null, item.sub].filter(Boolean).join("・");
     if (detail) addCentered(col, detail, Font.systemFont(11), c.sub);
     if (item.stats && item.stats.length > 0) {
-      col.addSpacer(2);
-      for (const stat of item.stats) addCentered(col, `${stat.icon} ${stat.text}`, Font.systemFont(11), c.text);
+      col.addSpacer(3);
+      item.stats.forEach((stat, i) => {
+        if (i > 0) col.addSpacer(2);
+        addChip(col, `${stat.icon} ${stat.text}`, c);
+      });
     }
   });
   row.addSpacer();
@@ -427,6 +448,10 @@ function renderLarge(w, data, now) {
 
 /** 予報の段: 時間ごとの欄(時刻・天気・気温)を均等に並べ、右に小さく明日。過ぎた欄は薄く */
 function renderForecast(w, data, forecast, c) {
+  if (forecast.title) {
+    addLabel(w, forecast.title, Font.semiboldSystemFont(11), c.sub);
+    w.addSpacer(2);
+  }
   const row = w.addStack();
   row.layoutHorizontally();
   row.centerAlignContent();
@@ -545,6 +570,15 @@ function drawChart(chart, range, now, width, height, accessory, compact = false)
     ctx.drawTextInRect(chart.unit || "", new Rect(pad.left + plotW + 6, pad.top + 8, pad.right, 18));
     ctx.setFont(Font.systemFont(fontSize));
     ctx.drawTextInRect(String(min), new Rect(pad.left + plotW + 6, pad.top + plotH - 10, pad.right, 20));
+    // 点線の横線の値(上下の値より小さい文字で。2026-12-03 ユーザー決定)。上下の値・単位と重なるものは出さない
+    const small = fontSize - 4;
+    ctx.setFont(Font.systemFont(small));
+    for (let v = Math.ceil(min / 5) * 5; v <= max; v += 5) {
+      const ly = y(v);
+      if (ly < pad.top + 8 + small + 6 || ly > pad.top + plotH - small - 4) continue;
+      ctx.drawTextInRect(String(v), new Rect(pad.left + plotW + 6, ly - small / 2 - 2, pad.right, small + 4));
+    }
+    ctx.setFont(Font.systemFont(fontSize));
   }
 
   // 線

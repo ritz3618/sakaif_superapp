@@ -140,6 +140,20 @@ export default defineFeature({
       default: true,
     },
     {
+      key: "widgetPlace",
+      group: "地点(自分)",
+      label: "iPhone のウィジェットに出す地点",
+      description:
+        "ウィジェットの気圧と天気を、どの地点のものにするかです。初期値は、地点の一覧の1番目(一覧の並べ替えで変わります)。",
+      scope: "user",
+      type: "select",
+      default: "first",
+      options: [
+        { value: "first", label: "地点の一覧の1番目" },
+        { value: "selected", label: "さぶーるの画面で選んでいる地点" },
+      ],
+    },
+    {
       key: "displayName",
       group: "記録(自分)",
       label: "記録のタブに出す名前",
