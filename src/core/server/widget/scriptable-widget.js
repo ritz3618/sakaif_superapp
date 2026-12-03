@@ -187,6 +187,25 @@ function palette(accessory) {
   };
 }
 
+/**
+ * 絵(DrawContext)の中で使う色。Scriptable の公式の説明では、ダーク・ライトで変わる色(Color.dynamic)は DrawContext では使えず、
+ * ウィジェットからは今がダークかどうかも分からない(2026-12-03 実機で、ダークモードの気温などが背景に溶けて確認)。
+ * そこで絵の中は、明るい背景にも暗い背景にも読める中間の色だけを使う。
+ */
+function imagePalette() {
+  return {
+    ink: new Color("#76767c"),
+    sub: new Color("#8e8e93"),
+    rain: new Color("#3b8ee6"),
+    faint: new Color("#8e8e93", 0.3),
+    strong: new Color("#8e8e93", 0.9),
+    box: new Color("#8e8e93", 0.16),
+    backing: new Color("#8e8e93", 0.22),
+    highlight: new Color("#f5c518", 0.32),
+    line: new Color("#e8890c"),
+  };
+}
+
 function addLabel(stack, text, font, color, lines) {
   const t = stack.addText(text);
   t.font = font;
@@ -539,9 +558,7 @@ function drawForecast(forecast) {
   ctx.opaque = false;
   ctx.respectScreenScale = true;
   ctx.setTextAlignedCenter();
-  const ink = Color.dynamic(new Color("#1d1d1f"), new Color("#f5f5f7"));
-  const sub = Color.dynamic(new Color("#6e6e73"), new Color("#a1a1a6"));
-  const rain = Color.dynamic(new Color("#1971c2"), new Color("#74c0fc"));
+  const { ink, sub, rain, box: boxColor, highlight } = imagePalette();
   const toneColor = (tone, past) => (past ? sub : tone === "rain" ? rain : tone === "sub" ? sub : ink);
 
   const drawCell = (x, w, label, icon, cellLines, past, current = false) => {
@@ -567,7 +584,7 @@ function drawForecast(forecast) {
     if (slot.current) {
       // 今の時刻の欄は、薄い黄色の四角で囲んで目立たせる(2026-12-03 ユーザー要望)
       const left = Math.max(0, x + 2);
-      ctx.setFillColor(Color.dynamic(new Color("#ffe066", 0.45), new Color("#ffd43b", 0.25)));
+      ctx.setFillColor(highlight);
       const box = new Path();
       box.addRoundedRect(new Rect(left, 0, x + slotW - 2 - left, height), 14, 14);
       ctx.addPath(box);
@@ -577,7 +594,7 @@ function drawForecast(forecast) {
   });
   forecast.days.forEach((day, i) => {
     const x = width - daysW + i * (dayW + gap);
-    ctx.setFillColor(Color.dynamic(new Color("#000000", 0.05), new Color("#ffffff", 0.08)));
+    ctx.setFillColor(boxColor);
     const box = new Path();
     box.addRoundedRect(new Rect(x, 0, dayW, height), 14, 14);
     ctx.addPath(box);
@@ -630,7 +647,10 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
   const insideLabels = !!aligned;
   const points = chart.points.filter(([t]) => t >= range.from && t <= range.to);
   if (points.length < 2) return null;
-  const { min, max } = valueRange(points.map(([, v]) => v));
+  // 大サイズの日の欄も同じ縦軸で描くので、その日の値も含めて縦軸の範囲を決める
+  const dayRanges = aligned && chart.days ? chart.days.filter((d) => d.from && d.to).slice(0, aligned.dayBoxes.length) : [];
+  const scaleValues = points.map(([, v]) => v).concat(...dayRanges.map((d) => chart.points.filter(([t]) => t >= d.from && t <= d.to).map(([, v]) => v)));
+  const { min, max } = valueRange(scaleValues);
   const pad = compact
     ? { left: 0, right: 0, top: 4, bottom: 4 }
     : accessory
@@ -646,9 +666,10 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
   ctx.size = new Size(width, height);
   ctx.opaque = false;
   ctx.respectScreenScale = true;
-  const ink = accessory ? Color.white() : Color.dynamic(new Color("#1d1d1f"), new Color("#f5f5f7"));
-  const faint = accessory ? new Color("#ffffff", 0.35) : Color.dynamic(new Color("#000000", 0.12), new Color("#ffffff", 0.18));
-  const lineColor = accessory ? Color.white() : Color.dynamic(new Color("#b26b00"), new Color("#d28e05"));
+  const ip = imagePalette();
+  const ink = accessory ? Color.white() : ip.ink;
+  const faint = accessory ? new Color("#ffffff", 0.35) : ip.faint;
+  const lineColor = accessory ? Color.white() : ip.line;
 
   const fontSize = accessory ? 22 : 16;
   // 注意の帯(上に名前)
@@ -684,7 +705,7 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
   for (let t = firstTick; t <= range.to; t += 3 * HOUR) {
     const h = jstHour(t);
     // 日付の変わる0時の線は、少し太く濃くして区切りが分かるように
-    ctx.setFillColor(h === 0 ? ink : faint);
+    ctx.setFillColor(h === 0 ? (accessory ? ink : ip.strong) : faint);
     ctx.fillRect(new Rect(x(t) - (h === 0 ? 1 : 0), pad.top, h === 0 ? 2 : 1, plotH));
     ctx.setFillColor(faint);
     // 文字は3時間ごと(0時は日付。2026-12-03 ユーザー決定)。ロック画面は狭いので12時間ごと。小さなグラフは文字を出さない
@@ -698,26 +719,31 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
   // 文字は絵の右端にそろえる(右の余白を空けない。2026-12-03 ユーザー要望)。グラフの中に置くときは、薄い下地を敷いて読みやすく
   if (!accessory && !compact) {
     ctx.setTextAlignedRight();
-    const backing = insideLabels ? Color.dynamic(new Color("#ffffff", 0.75), new Color("#1c1c1e", 0.75)) : null;
-    const right = insideLabels ? pad.left + plotW : width;
+    const backing = insideLabels ? ip.backing : null;
+    const right = insideLabels ? pad.left + plotW - 4 : width;
+    // 文字の上下が絵の外に出て切れないよう、中心を絵の中に収める(2026-12-03 実機で一番下の値が切れていた)
     const label = (text, cy, size) => {
+      const c = Math.max(size * 0.7 + 1, Math.min(height - size * 0.7 - 1, cy));
       ctx.setFont(Font.systemFont(size));
       if (backing) {
-        const w2 = text.length * size * 0.62 + 8;
+        const w2 = text.length * size * 0.62 + 10;
         ctx.setFillColor(backing);
-        ctx.fillRect(new Rect(right - w2, cy - size / 2 - 1, w2, size + 4));
+        const b = new Path();
+        b.addRoundedRect(new Rect(right - w2 + 4, c - size * 0.65, w2, size * 1.3), 5, 5);
+        ctx.addPath(b);
+        ctx.fillPath();
       }
       ctx.setTextColor(ink);
-      ctx.drawTextInRect(text, new Rect(right - 120, cy - size / 2 - 2, 118, size + 6));
+      ctx.drawTextInRect(text, new Rect(right - 120, c - size * 0.62, 119, size * 1.4));
     };
-    label(String(max), pad.top, fontSize);
-    label(chart.unit || "", pad.top + fontSize, fontSize - 3);
-    label(String(min), pad.top + plotH, fontSize);
+    label(String(max), pad.top + fontSize * 0.2, fontSize);
+    label(chart.unit || "", pad.top + fontSize * 1.35, fontSize - 4);
+    label(String(min), pad.top + plotH - fontSize * 0.2, fontSize);
     // 点線の横線の値(上下の値より小さい文字で。2026-12-03 ユーザー決定)。上下の値・単位と重なるものは出さない
     const small = fontSize - 4;
     for (let v = Math.ceil(min / 5) * 5; v <= max; v += 5) {
       const ly = y(v);
-      if (ly < pad.top + fontSize + small + 6 || ly > pad.top + plotH - small - 4) continue;
+      if (ly < pad.top + fontSize * 2 + small || ly > pad.top + plotH - fontSize - small) continue;
       label(String(v), ly, small);
     }
     ctx.setFont(Font.systemFont(fontSize));
@@ -750,24 +776,43 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
     }
   }
 
-  // 大サイズ: 右の日の欄の真上に、その日の気圧のまとめ(2026-12-03 ユーザー決定)
+  // 大サイズ: 右の日の欄の真上に、その日の気圧(2026-12-03 ユーザー決定)。
+  // 1日を欄の幅に縮めた小さなグラフを、左のグラフと同じ縦軸・同じ帯の色で描き、上にその日の段階と始まりの時刻を重ねる
   if (aligned && chart.days) {
-    const sub = Color.dynamic(new Color("#6e6e73"), new Color("#a1a1a6"));
     chart.days.slice(0, aligned.dayBoxes.length).forEach((day, i) => {
       const box = aligned.dayBoxes[i];
-      ctx.setFillColor(Color.dynamic(new Color("#000000", 0.05), new Color("#ffffff", 0.08)));
+      ctx.setFillColor(ip.box);
       const p = new Path();
-      p.addRoundedRect(new Rect(box.x, pad.top, box.w, height - pad.top), 14, 14);
+      p.addRoundedRect(new Rect(box.x, pad.top, box.w, plotH), 14, 14);
       ctx.addPath(p);
       ctx.fillPath();
+      if (day.from && day.to) {
+        const bx = (t) => box.x + ((t - day.from) / (day.to - day.from)) * box.w;
+        for (const band of chart.bands) {
+          const f = Math.max(band.from, day.from);
+          const t2 = Math.min(band.to, day.to);
+          if (t2 <= f) continue;
+          ctx.setFillColor(new Color(band.up ? BAND_COLORS.up : BAND_COLORS[band.strength], 0.35));
+          ctx.fillRect(new Rect(bx(f), pad.top, bx(t2) - bx(f), plotH));
+        }
+        const dayPoints = chart.points.filter(([t]) => t >= day.from && t <= day.to);
+        if (dayPoints.length >= 2) {
+          const dp = new Path();
+          dp.addLines(dayPoints.map(([t, v]) => new Point(bx(t), y(v))));
+          ctx.addPath(dp);
+          ctx.setStrokeColor(lineColor);
+          ctx.setLineWidth(3);
+          ctx.strokePath();
+        }
+      }
       ctx.setTextAlignedCenter();
-      const lineH = 26;
-      let ly = pad.top + (height - pad.top - day.lines.length * lineH) / 2;
+      let ly = pad.top + 4;
       for (const line of day.lines) {
-        ctx.setFont(line.tone === "main" ? Font.semiboldSystemFont(19) : Font.systemFont(17));
-        ctx.setTextColor(line.tone === "main" ? ink : sub);
-        ctx.drawTextInRect(line.text || "", new Rect(box.x, ly, box.w, lineH));
-        ly += lineH;
+        const color = line.tone === "warn" ? new Color("#e8590c") : line.tone === "main" ? ink : ip.sub;
+        ctx.setFont(line.tone === "sub" ? Font.systemFont(16) : Font.boldSystemFont(18));
+        ctx.setTextColor(color);
+        ctx.drawTextInRect(line.text || "", new Rect(box.x, ly, box.w, 24));
+        ly += 22;
       }
     });
   }

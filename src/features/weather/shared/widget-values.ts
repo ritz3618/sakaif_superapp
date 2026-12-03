@@ -5,7 +5,7 @@
  * - グラフ「気圧」: 細かい予報(1時間ごと)の、6時間前から72時間先まで。帯は、やや注意と上昇注意も含めて画面と同じものを出す。
  * - 一言: 気圧の画面の吹き出しの、さぶろーのひとこと(comments.ts。ユーザー確認済み)をそのまま使う(2026-12-01 ユーザー決定)。
  */
-import type { FeatureWidgetData, WidgetBand, WidgetForecast, WidgetItemValue } from "../../../core/shared/widget";
+import type { FeatureWidgetData, WidgetBand, WidgetForecast, WidgetForecastLine, WidgetItemValue } from "../../../core/shared/widget";
 import { jstDayOf, jstHourOf, popBetween, roundPop, summarizeDay, summarizeDays } from "./weather-kind";
 
 /** 3時間ごとの欄の数 */
@@ -90,10 +90,15 @@ export function pressureChart(points: readonly HourPoint[], thresholds: Threshol
 
 /**
  * 明日・明後日の気圧のまとめ(2026-12-03 ユーザー決定。大サイズで、グラフの右の日の欄に出す)。
- * 1行目: その日いちばん強い段階(注意以上は ⚠️)、2行目: その始まりの時刻、3行目: その日の気圧の幅。段階が無ければ「穏やか」。
+ * iPhone 側は、その日の値を欄の幅に縮めた小さなグラフ(左のグラフと同じ縦軸)を描き、上に lines を重ねる。
+ * lines: その日いちばん強い段階(注意以上は ⚠️ で目立たせる)と、その始まりの時刻。段階が無ければ「穏やか」だけ。
  * 細かい予報が無い時間は、粗い予報(目安)も使う。
  */
-export function pressureDays(points: readonly HourPoint[], thresholds: Thresholds, now: number): { label: string; lines: { text: string; tone?: "main" | "rain" | "sub" }[] }[] {
+export function pressureDays(
+  points: readonly HourPoint[],
+  thresholds: Thresholds,
+  now: number,
+): { label: string; from: number; to: number; lines: WidgetForecastLine[] }[] {
   const today = jstDayStart(now);
   const known = points.filter((p) => p.pressure !== null);
   const bands = toBands(judgeHours(known, thresholds), known);
@@ -101,24 +106,21 @@ export function pressureDays(points: readonly HourPoint[], thresholds: Threshold
   for (const [offset, label] of [[1, "明日"], [2, "明後日"]] as const) {
     const from = today + offset * DAY_MS;
     const to = from + DAY_MS;
-    const values = known.filter((p) => p.at >= from && p.at < to).map((p) => p.pressure!);
-    if (values.length === 0) continue;
-    const inDay = bands.filter((b) => b.to > from && b.from < to);
-    const top = inDay.reduce<Band | null>((best, b) => (!best || LEVEL_RANK[b.level] > LEVEL_RANK[best.level] ? b : best), null);
-    const range = `${Math.round(Math.min(...values))}〜${Math.round(Math.max(...values))}`;
+    if (!known.some((p) => p.at >= from && p.at < to)) continue;
+    const top = bands
+      .filter((b) => b.to > from && b.from < to)
+      .reduce<Band | null>((best, b) => (!best || LEVEL_RANK[b.level] > LEVEL_RANK[best.level] ? b : best), null);
+    const strong = !!top && LEVEL_RANK[top.level] >= LEVEL_RANK.moderate;
     days.push({
       label,
+      from,
+      to,
       lines: top
         ? [
-            { text: `${LEVEL_RANK[top.level] >= LEVEL_RANK.moderate ? "⚠️" : ""}${LEVEL_LABEL[top.level]}`, tone: "main" as const },
+            { text: `${strong ? "⚠️" : ""}${LEVEL_LABEL[top.level]}`, tone: strong ? ("warn" as const) : ("main" as const) },
             { text: `${hourLabel(Math.max(top.from, from))}時〜`, tone: "sub" as const },
-            { text: range, tone: "sub" as const },
           ]
-        : [
-            { text: "穏やか", tone: "main" as const },
-            { text: "", tone: "sub" as const },
-            { text: range, tone: "sub" as const },
-          ],
+        : [{ text: "穏やか", tone: "main" as const }],
     });
   }
   return days;

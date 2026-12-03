@@ -627,12 +627,15 @@ describe("大サイズの予報の段", () => {
     expect(f.days).toEqual([{ label: "明日", icon: "☁️", lines: [{ text: "18°/10°", tone: "main" }, { text: "30%", tone: "rain" }, { text: "0mm", tone: "sub" }] }]);
     expect(f.title).toBeNull();
     expect(weatherForecast(points, DAY0 + 10 * HOUR_MS, "自宅")!.title).toBe("📍自宅");
-    // 気圧のまとめ(明日): 予報が平らなら「穏やか」と気圧の幅
+    // 気圧のまとめ(明日): 予報が平らなら「穏やか」だけ。その日の範囲(from・to)も返す(iPhone 側で小さなグラフを描く)
     expect(pressureDays(points, DEFAULT_THRESHOLDS, DAY0 + 10 * HOUR_MS)).toEqual([
-      { label: "明日", lines: [{ text: "穏やか", tone: "main" }, { text: "", tone: "sub" }, { text: "1015〜1015", tone: "sub" }] },
+      { label: "明日", from: DAY0 + 24 * HOUR_MS, to: DAY0 + 48 * HOUR_MS, lines: [{ text: "穏やか", tone: "main" }] },
     ]);
     const dropping = points.map((p) => ({ ...p, pressure: p.at >= DAY0 + 27 * HOUR_MS ? 1015 - Math.min(p.at - (DAY0 + 27 * HOUR_MS), 3 * HOUR_MS) / HOUR_MS : 1015 }));
-    expect(pressureDays(dropping, DEFAULT_THRESHOLDS, DAY0 + 10 * HOUR_MS)[0]!.lines.map((l) => l.text)).toEqual(["⚠️警戒", "3時〜", "1012〜1015"]);
+    expect(pressureDays(dropping, DEFAULT_THRESHOLDS, DAY0 + 10 * HOUR_MS)[0]!.lines).toEqual([
+      { text: "⚠️警戒", tone: "warn" },
+      { text: "3時〜", tone: "sub" },
+    ]);
     expect(mmText(0)).toBe("0mm");
     expect(mmText(0.44)).toBe("0.4mm");
     expect(mmText(12.6)).toBe("13mm");
