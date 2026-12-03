@@ -6,7 +6,10 @@
  * - 一言: 気圧の画面の吹き出しの、さぶろーのひとこと(comments.ts。ユーザー確認済み)をそのまま使う(2026-12-01 ユーザー決定)。
  */
 import type { FeatureWidgetData, WidgetBand, WidgetForecast, WidgetItemValue } from "../../../core/shared/widget";
-import { jstDayOf, popBetween, roundPop, summarizeDay, summarizeDays } from "./weather-kind";
+import { jstDayOf, jstHourOf, popBetween, roundPop, summarizeDay, summarizeDays } from "./weather-kind";
+
+/** 3時間ごとの欄の数 */
+const SLOT_COUNT = 8;
 import { commentLine } from "./comments";
 import { formatChange, HOUR_MS, LEVEL_LABEL, LEVEL_RANK, pressureAt } from "./judge";
 import { dayWord, fineBands, hourLabel, jstDayStart, todaySituation } from "./summary";
@@ -110,7 +113,8 @@ const temp = (v: number | null) => (v === null ? "—" : `${Math.round(v)}°`);
 
 /**
  * 予報の段(大サイズの気圧のグラフの下。2026-12-03 ユーザー決定)。title に地点の名前(どこの天気か)を出す。
- * 今日の0・3・6…21時の8欄(その時刻からの3時間の天気と、その時刻の気温。過ぎた欄は薄く)と、右に明日・明後日(天気と最高・最低)。
+ * 3時間ごとの8欄(気圧のグラフにそろえ、今の2時間前を含む区切りから。その時刻からの3時間の天気と、その時刻の気温。
+ * 過ぎた欄は薄く、今の欄は目立たせる)と、右に明日・明後日(天気と最高・最低)。
  * 降水確率と降水量も添える(2026-12-03 ユーザー決定): 降水確率は、欄はその3時間の中でいちばん高い値、日はその日の中でいちばん高い値。
  * 10% 単位で、さぶーるの画面と同じ Open-Meteo の通常の予報の値(気象庁のモデルには降水確率が無いため)。降水量は合計(mm)。
  * 予報の値が無い欄は出さない。
@@ -119,14 +123,18 @@ export function weatherForecast(points: readonly HourPoint[], now: number, place
   const today = jstDayStart(now);
   const byTime = new Map(points.map((p) => [p.at, p]));
   const slots: WidgetForecast["slots"] = [];
-  for (let h = 0; h < 24; h += 3) {
-    const at = today + h * HOUR_MS;
+  // 気圧のグラフ(今の2時間前から)にそろえ、その時刻を含む3時間の区切りから8欄(2026-12-03 ユーザー決定)
+  const first = today + Math.floor((now - 2 * HOUR_MS - today) / (3 * HOUR_MS)) * 3 * HOUR_MS;
+  for (let i = 0; i < SLOT_COUNT; i++) {
+    const at = first + i * 3 * HOUR_MS;
+    const h = jstHourOf(at);
     const block = [0, 1, 2].map((i) => byTime.get(at + i * HOUR_MS)).filter((p): p is HourPoint => !!p);
     if (block.length === 0) continue;
     const kind = summarizeDay(block.map((p) => p.weather))?.main ?? null;
     const rain = block.map((p) => p.precipitation).filter((v): v is number => v !== null);
     slots.push({
-      label: `${h}時`,
+      // 0時は日付(気圧のグラフと同じ)
+      label: h === 0 ? monthDay(at) : `${h}時`,
       icon: weatherEmoji(kind, block[0]!.isDay),
       lines: [
         { text: temp(block[0]!.temperature), tone: "main" },
@@ -134,6 +142,7 @@ export function weatherForecast(points: readonly HourPoint[], now: number, place
         { text: rain.length ? mmText(rain.reduce((a, b) => a + b, 0)) : "", tone: "sub" },
       ],
       ...(at + 3 * HOUR_MS <= now ? { past: true } : {}),
+      ...(at <= now && now < at + 3 * HOUR_MS ? { current: true } : {}),
     });
   }
   // 右に、明日と明後日(2026-12-03 ユーザー決定。試しに2日分)
@@ -154,6 +163,12 @@ export function weatherForecast(points: readonly HourPoint[], now: number, place
   }
   if (slots.length === 0 && days.length === 0) return null;
   return { key: "weather", title: placeName ? `📍${placeName}` : null, slots, days };
+}
+
+/** 日本時間の「12/4」 */
+function monthDay(at: number): string {
+  const [, m, d] = jstDayOf(at).split("-");
+  return `${Number(m)}/${Number(d)}`;
 }
 
 /** 降水確率の文字(値が無ければ空) */

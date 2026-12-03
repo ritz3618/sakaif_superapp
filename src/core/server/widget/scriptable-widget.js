@@ -488,10 +488,10 @@ function drawForecast(forecast) {
   const rain = Color.dynamic(new Color("#1971c2"), new Color("#74c0fc"));
   const toneColor = (tone, past) => (past ? sub : tone === "rain" ? rain : tone === "sub" ? sub : ink);
 
-  const drawCell = (x, w, label, icon, cellLines, past) => {
+  const drawCell = (x, w, label, icon, cellLines, past, current = false) => {
     let y = 2;
-    ctx.setFont(Font.systemFont(18));
-    ctx.setTextColor(sub);
+    ctx.setFont(current ? Font.boldSystemFont(18) : Font.systemFont(18));
+    ctx.setTextColor(current ? ink : sub);
     ctx.drawTextInRect(label, new Rect(x, y, w, rowH.label));
     y += rowH.label;
     ctx.setFont(Font.systemFont(26));
@@ -505,7 +505,22 @@ function drawForecast(forecast) {
     }
   };
 
-  forecast.slots.forEach((slot, i) => drawCell(i * slotW, slotW, slot.label, slot.icon, slot.lines, !!slot.past));
+  // 左右の余白をそろえる(2026-12-03 ユーザー要望): 欄の中の文字は真ん中寄せなので、そのままだと左端の文字が内側に寄って、
+  // 右端までの日の欄より左の余白が大きく見える。欄の並びを、文字の左端が絵の左端に来るくらいまで左へずらす
+  const shift = Math.max(0, (slotW - 44) / 2);
+  forecast.slots.forEach((slot, i) => {
+    const x = i * slotW - shift;
+    if (slot.current) {
+      // 今の時刻の欄は、薄い黄色の四角で囲んで目立たせる(2026-12-03 ユーザー要望)
+      const left = Math.max(0, x + 2);
+      ctx.setFillColor(Color.dynamic(new Color("#ffe066", 0.45), new Color("#ffd43b", 0.25)));
+      const box = new Path();
+      box.addRoundedRect(new Rect(left, 0, x + slotW - 2 - left, height), 14, 14);
+      ctx.addPath(box);
+      ctx.fillPath();
+    }
+    drawCell(x, slotW, slot.label, slot.icon, slot.lines, !!slot.past, !!slot.current);
+  });
   forecast.days.forEach((day, i) => {
     const x = width - daysW + i * (dayW + gap);
     ctx.setFillColor(Color.dynamic(new Color("#000000", 0.05), new Color("#ffffff", 0.08)));

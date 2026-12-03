@@ -102,7 +102,8 @@ export interface WidgetForecast {
   key: string;
   /** 段の見出し(例: 「📍自宅」。どこの予報かを出す) */
   title?: string | null;
-  slots: { label: string; icon: string; lines: WidgetForecastLine[]; past?: boolean }[];
+  /** current は今の時刻を含む欄(目立たせる) */
+  slots: { label: string; icon: string; lines: WidgetForecastLine[]; past?: boolean; current?: boolean }[];
   days: { label: string; icon: string; lines: WidgetForecastLine[] }[];
 }
 
