@@ -962,10 +962,26 @@
   font-weight: 700;
 }
 
-.weather-daycard__rain {
-  margin-left: 6px;
+.weather-daycard__pop {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 10px;
+  font-size: var(--font-lg);
   font-weight: 400;
-  color: var(--weather-rain);
+}
+
+.weather-drop {
+  width: 10px;
+  height: 14px;
+  fill: #9cc4ec;
+}
+
+.weather-pop small,
+.weather-temp small,
+.weather-hours__scroll small,
+.weather-week small {
+  font-size: 0.7em;
 }
 
 .weather-daycard__temps {
@@ -992,56 +1008,165 @@
   color: var(--muted);
 }
 
-.weather-hours {
+/* 1時間ごとの帯(Yahoo!天気と同じ見た目): 左の見出しは動かず、時刻の列だけが横に動く */
+.weather-card--hours {
+  padding: 8px 0 6px;
+}
+
+.weather-hours__table {
   display: flex;
-  gap: 6px;
 }
 
 .weather-hours__labels,
 .weather-hours__col {
   display: grid;
-  grid-template-rows: 22px 34px 24px 20px;
+  grid-template-rows: 36px 44px 34px 28px;
   align-items: center;
-  justify-items: center;
+}
+
+.weather-hours--open .weather-hours__labels,
+.weather-hours--open .weather-hours__col {
+  grid-template-rows: 36px 44px 34px 28px 28px 34px 72px;
 }
 
 .weather-hours__labels {
   flex: none;
-  justify-items: start;
-  font-size: var(--font-xs);
-  color: var(--muted);
+  width: 52px;
+  padding-left: 12px;
+  font-size: var(--font-sm);
+  color: var(--text);
+  box-shadow: 4px 0 6px -4px rgba(0, 0, 0, 0.15);
+  z-index: 1;
+}
+
+/* 見出しの文字は、値の行の大きさによらず同じ大きさにする */
+.weather-hours__labels > span {
+  font-size: var(--font-sm);
+}
+
+/* 「降水」は降水確率と降水量の2段、「風」は3段にまたがる見出し */
+.weather-hours__labels .weather-hours__cell--pop {
+  align-self: center;
+}
+
+.weather-hours--open .weather-hours__labels .weather-hours__cell--pop {
+  grid-row: 4 / span 2;
 }
 
 .weather-hours__scroll {
   display: flex;
   overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .weather-hours__col {
   flex: none;
   width: 46px;
+  justify-items: center;
+  font-variant-numeric: tabular-nums;
 }
 
-.weather-hours__col--day {
-  border-left: 1px solid var(--border);
-}
-
-.weather-hours__time {
-  font-size: var(--font-sm);
-}
-
-.weather-hours__time--now {
-  font-weight: 700;
-  border-bottom: 3px solid var(--feature-color);
-}
-
-.weather-hours__temp {
+.weather-hours__col .weather-hours__cell--time {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  border-bottom: 2px solid var(--border);
   font-size: var(--font-md);
 }
 
-.weather-hours__rain {
+.weather-hours__col--now .weather-hours__cell--time {
+  font-weight: 700;
+  border-bottom: 3px solid #2f6fd6;
+}
+
+.weather-hours__col--day .weather-hours__cell--time {
+  font-size: var(--font-sm);
+  font-weight: 700;
+}
+
+/* 過ぎた時間は薄く */
+.weather-hours__col--past {
+  opacity: 0.45;
+}
+
+.weather-hours__cell--temp {
+  font-size: 17px;
+}
+
+.weather-hours__cell--pop,
+.weather-hours__cell--hum {
+  font-size: var(--font-md);
+}
+
+.weather-hours__cell--mm {
+  font-size: var(--font-sm);
+}
+
+.weather-hours__col .weather-hours__cell--wind {
+  display: grid;
+  grid-template-rows: 26px 22px 24px;
+  justify-items: center;
+  align-items: center;
+}
+
+.weather-wind__arrow {
+  width: 20px;
+  height: 20px;
+}
+
+.weather-wind__shape {
+  fill: #4a90e2;
+}
+
+.weather-wind__calm {
+  stroke: var(--muted);
+  stroke-width: 3;
+}
+
+.weather-wind__name {
   font-size: var(--font-xs);
-  color: var(--weather-rain);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.weather-wind__speed {
+  font-size: var(--font-md);
+}
+
+.weather-hours__foot {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin-top: 6px;
+  min-height: 32px;
+}
+
+.weather-hours__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 110px;
+  min-height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 15px;
+  background: var(--border);
+}
+
+.weather-hours__toggle svg {
+  width: 14px;
+  height: 9px;
+  fill: #2f6fd6;
+}
+
+.weather-hours__issued {
+  position: absolute;
+  right: 12px;
+  font-size: var(--font-xs);
+  color: var(--muted);
 }
 
 .weather-current__values {
@@ -1058,6 +1183,24 @@
   font-weight: 500;
 }
 
+/* 週間: 日付・天気・最高・最低・降水確率・信頼度・降水量・湿度 */
+.weather-week__head,
+.weather-week__row {
+  display: grid;
+  grid-template-columns: 3.2em 46px 1fr 1fr 1.2fr 1fr 1.15fr 1fr;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+}
+
+.weather-week__head {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 .weather-week {
   margin: 0;
   padding: 0;
@@ -1065,17 +1208,23 @@
 }
 
 .weather-week__row {
-  display: grid;
-  grid-template-columns: 4.2em 52px 1fr 1fr 4.5em;
-  align-items: center;
-  gap: 6px;
-  min-height: 48px;
+  min-height: 46px;
   border-bottom: 1px solid var(--border);
-  font-size: var(--font-md);
+  font-size: var(--font-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .weather-week__row:last-child {
   border-bottom: none;
+}
+
+.weather-week__date {
+  text-align: left;
+  white-space: nowrap;
+}
+
+.weather-week__wd {
+  font-size: var(--font-sm);
 }
 
 .weather-week__wd--sat {
@@ -1086,10 +1235,23 @@
   color: var(--weather-sun-day);
 }
 
-.weather-week__rain {
-  text-align: right;
+.weather-week__mm,
+.weather-week__hum {
   font-size: var(--font-sm);
-  color: var(--weather-rain);
+}
+
+/* 信頼度(丸の中に A〜C) */
+.weather-rel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--muted);
+  color: var(--surface);
+  font-size: 11px;
+  font-weight: 700;
 }
 
 /* ---- 記録の画面 ---- */

@@ -10,8 +10,10 @@ import { learnCandidates, REQUIRED_RECORDS, type ExposureHour } from "../shared/
 import { dailyMessageValues, homeLine, jstDayStart } from "../shared/summary";
 import { weatherWidget } from "../shared/widget-values";
 import type { FeatureWidgetData } from "../../../core/shared/widget";
+import { fetchWeekly, resolveJmaArea } from "./jma";
 import type {
   HourPoint,
+  JmaWeek,
   LearningResult,
   Place,
   PlaceForecast,
@@ -30,7 +32,13 @@ import {
   listRecords,
   listSymptoms,
   listUsers,
+  listPlaceJma,
   markAttempt,
+  markJmaAttempt,
+  readJmaWeeks,
+  setPlaceJma,
+  writeJmaError,
+  writeJmaWeek,
   markDailySent,
   readForecasts,
   readHours,
@@ -175,6 +183,7 @@ export async function buildState(ctx: FeatureRequestContext, now: Date, options:
     }
     forecast = await placeForecast(db, place.id, stored, now.getTime());
   }
+  const jmaWeek = place ? await jmaWeekFor(db, place.id).catch(() => null) : null;
   return {
     me: names.find((n) => n.userId === ctx.user.id)!,
     users: names,
@@ -186,8 +195,67 @@ export async function buildState(ctx: FeatureRequestContext, now: Date, options:
     symptoms,
     active,
     forecast,
+    jmaWeek,
     now: now.toISOString(),
   };
+}
+
+// ---- 気象庁の週間予報(2026-12-03 ユーザー決定) ----
+
+/** 週間予報を読み直す間隔(気象庁の発表は1日2回だが、出るのを早く拾うため1時間ごと) */
+const JMA_REFRESH_MS = 60 * 60 * 1000;
+/** 地点と区域の結び付けに失敗したとき、もう一度試すまでの間隔 */
+const JMA_RETRY_MAP_MS = 24 * 60 * 60 * 1000;
+/** これより古い週間予報は出さない(Open-Meteo の値に切り替える) */
+const JMA_MAX_AGE_MS = 36 * 60 * 60 * 1000;
+
+/** 地点の、気象庁の週間予報(区域が分からない・古い・読めないときは null) */
+export async function jmaWeekFor(db: D1Database, placeId: number): Promise<JmaWeek | null> {
+  const place = (await listPlaceJma(db)).find((p) => p.placeId === placeId);
+  if (!place?.office || !place.weekArea) return null;
+  const stored = (await readJmaWeeks(db, [place.office])).get(place.office);
+  if (!stored?.data || !stored.fetchedAt || Date.now() - Date.parse(stored.fetchedAt) > JMA_MAX_AGE_MS) return null;
+  return stored.data[place.weekArea] ?? Object.values(stored.data)[0] ?? null;
+}
+
+/** 地点を、気象庁の府県と週間予報の区域に結び付ける(失敗しても投げない) */
+export async function mapPlaceToJma(db: D1Database, place: { placeId: number; latitude: number; longitude: number }, now: Date): Promise<void> {
+  let area: { office: string; weekArea: string } | null = null;
+  try {
+    area = await resolveJmaArea(place.latitude, place.longitude);
+  } catch (error) {
+    console.warn(`[weather] 地点 ${place.placeId} を気象庁の区域に結び付けられませんでした`, error);
+  }
+  await setPlaceJma(db, place.placeId, area, now.toISOString());
+}
+
+/**
+ * 定期実行の中で、気象庁の週間予報を少しずつ整える(1回に、結び付け1地点と、府県の週間予報1つまで)。
+ * 週間予報は補助の情報なので、失敗しても定期実行の失敗にはしない(画面は Open-Meteo の値に切り替える)。
+ */
+async function refreshJma(db: D1Database, now: Date): Promise<void> {
+  const places = await listPlaceJma(db);
+  const unmapped = places.find(
+    (p) => !p.office && (!p.checkedAt || now.getTime() - Date.parse(p.checkedAt) > JMA_RETRY_MAP_MS),
+  );
+  if (unmapped) await mapPlaceToJma(db, unmapped, now);
+  const offices = [...new Set(places.map((p) => p.office).filter((o): o is string => !!o))];
+  if (offices.length === 0) return;
+  const stored = await readJmaWeeks(db, offices);
+  const due = offices.find((office) => {
+    const s = stored.get(office);
+    if (s?.attemptedAt && now.getTime() - Date.parse(s.attemptedAt) < RETRY_INTERVAL_MS) return false;
+    return !s?.fetchedAt || now.getTime() - Date.parse(s.fetchedAt) >= JMA_REFRESH_MS;
+  });
+  if (!due) return;
+  const iso = now.toISOString();
+  await markJmaAttempt(db, due, iso);
+  try {
+    await writeJmaWeek(db, due, await fetchWeekly(due), iso);
+  } catch (error) {
+    console.warn(`[weather] 気象庁の週間予報(${due})を読めませんでした`, error);
+    await writeJmaError(db, due, error instanceof Error ? error.message : String(error));
+  }
 }
 
 /** 地点の、時刻 at の前後の値(症状の記録に保存する気圧と変化量を出すため) */
@@ -354,6 +422,7 @@ export async function runScheduledJob(ctx: FeatureJobContext): Promise<void> {
   const places = await listPlaces(ctx.db);
   if (places.length === 0) return;
   const stored = await refreshStale(ctx, places, now);
+  await refreshJma(ctx.db, now).catch((error) => console.warn("[weather] 気象庁の週間予報の更新に失敗しました", error));
   const users = await listUsers(ctx.db);
   await sendDaily(ctx, users, places, stored, now);
   // 予報が長く更新されていない地点があれば、失敗として数える(続けば、共通部分がエラー通知を送る)

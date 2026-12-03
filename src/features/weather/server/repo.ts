@@ -1,5 +1,5 @@
 /** 天気・気圧の機能のテーブルの読み書き(D1)。 */
-import type { HourPoint, LearnedThresholds, Place, Symptom, SymptomRecord, WeatherKind } from "../shared/types";
+import type { HourPoint, JmaWeek, LearnedThresholds, Place, Symptom, SymptomRecord, WeatherKind } from "../shared/types";
 
 /** 症状ボタンの初期値(10-5f) */
 export const DEFAULT_SYMPTOMS = ["頭痛", "眠気・怠さ", "関節痛", "落ち込み"];
@@ -70,8 +70,23 @@ export async function deletePlace(db: D1Database, id: number): Promise<void> {
 
 // ---- 予報と、1時間ごとの値の履歴 ----
 
-/** 予報の JSON は、1時間を [時刻(秒), 気圧, 気温, 天気, 降水量, 湿度, 昼か, 細かさ] の配列で持つ(量を減らすため) */
-type PackedPoint = [number, number | null, number | null, WeatherKind | null, number | null, number | null, 0 | 1 | null, "f" | "c"];
+/**
+ * 予報の JSON は、1時間を [時刻(秒), 気圧, 気温, 天気, 降水量, 湿度, 昼か, 細かさ, 風速, 風向, 降水確率] の配列で持つ(量を減らすため)。
+ * 風速・風向・降水確率は 2026-12-03 に足した(それより前に保存した予報には無いので、無ければ null として読む)。
+ */
+type PackedPoint = [
+  number,
+  number | null,
+  number | null,
+  WeatherKind | null,
+  number | null,
+  number | null,
+  0 | 1 | null,
+  "f" | "c",
+  (number | null)?,
+  (number | null)?,
+  (number | null)?,
+];
 
 export function packPoints(points: readonly HourPoint[]): string {
   return JSON.stringify(
@@ -84,13 +99,16 @@ export function packPoints(points: readonly HourPoint[]): string {
       p.humidity,
       p.isDay === null ? null : p.isDay ? 1 : 0,
       p.resolution === "fine" ? "f" : "c",
+      p.windSpeed ?? null,
+      p.windDirection ?? null,
+      p.precipProbability ?? null,
     ]),
   );
 }
 
 export function unpackPoints(json: string | null): HourPoint[] {
   if (!json) return [];
-  return (JSON.parse(json) as PackedPoint[]).map(([at, pressure, temperature, weather, precipitation, humidity, isDay, res]) => ({
+  return (JSON.parse(json) as PackedPoint[]).map(([at, pressure, temperature, weather, precipitation, humidity, isDay, res, windSpeed, windDirection, pop]) => ({
     at: at * 1000,
     pressure,
     temperature,
@@ -99,6 +117,9 @@ export function unpackPoints(json: string | null): HourPoint[] {
     humidity,
     isDay: isDay === null ? null : isDay === 1,
     resolution: res === "f" ? "fine" : "coarse",
+    windSpeed: windSpeed ?? null,
+    windDirection: windDirection ?? null,
+    precipProbability: pop ?? null,
   }));
 }
 
@@ -513,4 +534,74 @@ export async function updateRecord(db: D1Database, userId: number, id: number, p
 
 export async function deleteRecord(db: D1Database, userId: number, id: number): Promise<void> {
   await db.prepare("DELETE FROM weather_records WHERE id = ? AND user_id = ?").bind(id, userId).run();
+}
+
+// ---- 気象庁の週間予報 ----
+
+export interface PlaceJma {
+  placeId: number;
+  latitude: number;
+  longitude: number;
+  office: string | null;
+  weekArea: string | null;
+  checkedAt: string | null;
+}
+
+/** 地点(削除していないもの)の、気象庁の区域との結び付け */
+export async function listPlaceJma(db: D1Database): Promise<PlaceJma[]> {
+  const rows = await db
+    .prepare("SELECT id, latitude, longitude, jma_office, jma_week_area, jma_checked_at FROM weather_places WHERE deleted_at IS NULL ORDER BY sort, id")
+    .all<{ id: number; latitude: number; longitude: number; jma_office: string | null; jma_week_area: string | null; jma_checked_at: string | null }>();
+  return rows.results.map((r) => ({
+    placeId: r.id,
+    latitude: r.latitude,
+    longitude: r.longitude,
+    office: r.jma_office,
+    weekArea: r.jma_week_area,
+    checkedAt: r.jma_checked_at,
+  }));
+}
+
+export async function setPlaceJma(db: D1Database, placeId: number, area: { office: string; weekArea: string } | null, at: string): Promise<void> {
+  await db
+    .prepare("UPDATE weather_places SET jma_office = ?, jma_week_area = ?, jma_checked_at = ? WHERE id = ?")
+    .bind(area?.office ?? null, area?.weekArea ?? null, at, placeId)
+    .run();
+}
+
+export interface StoredJmaWeek {
+  fetchedAt: string | null;
+  attemptedAt: string | null;
+  data: Record<string, JmaWeek> | null;
+}
+
+export async function readJmaWeeks(db: D1Database, offices: readonly string[]): Promise<Map<string, StoredJmaWeek>> {
+  const result = new Map<string, StoredJmaWeek>();
+  if (offices.length === 0) return result;
+  const rows = await db
+    .prepare(`SELECT office, fetched_at, attempted_at, data FROM weather_jma_week WHERE office IN (${offices.map(() => "?").join(",")})`)
+    .bind(...offices)
+    .all<{ office: string; fetched_at: string | null; attempted_at: string | null; data: string | null }>();
+  for (const r of rows.results) {
+    result.set(r.office, { fetchedAt: r.fetched_at, attemptedAt: r.attempted_at, data: r.data ? (JSON.parse(r.data) as Record<string, JmaWeek>) : null });
+  }
+  return result;
+}
+
+export async function markJmaAttempt(db: D1Database, office: string, at: string): Promise<void> {
+  await db
+    .prepare("INSERT INTO weather_jma_week (office, attempted_at) VALUES (?, ?) ON CONFLICT(office) DO UPDATE SET attempted_at = excluded.attempted_at")
+    .bind(office, at)
+    .run();
+}
+
+export async function writeJmaWeek(db: D1Database, office: string, data: Record<string, JmaWeek>, at: string): Promise<void> {
+  await db
+    .prepare("UPDATE weather_jma_week SET fetched_at = ?, error = NULL, data = ? WHERE office = ?")
+    .bind(at, JSON.stringify(data), office)
+    .run();
+}
+
+export async function writeJmaError(db: D1Database, office: string, message: string): Promise<void> {
+  await db.prepare("UPDATE weather_jma_week SET error = ? WHERE office = ?").bind(message.slice(0, 300), office).run();
 }

@@ -73,6 +73,10 @@ export interface DaySummary {
   min: number | null;
   /** 1日の降水量の合計(mm) */
   precipitation: number | null;
+  /** 1日の中でいちばん高い降水確率(%)。Open-Meteo の通常の予報の値 */
+  popMax: number | null;
+  /** 1日の湿度の平均(%) */
+  humidityMean: number | null;
   /** 粗い予報だけの日 */
   rough: boolean;
 }
@@ -85,6 +89,36 @@ export function jstDayOf(at: number): string {
 
 export function jstHourOf(at: number): number {
   return new Date(at + JST).getUTCHours();
+}
+
+function maxOf(values: readonly (number | null)[]): number | null {
+  const known = values.filter((v): v is number => v !== null);
+  return known.length ? Math.max(...known) : null;
+}
+
+function meanOf(values: readonly (number | null)[]): number | null {
+  const known = values.filter((v): v is number => v !== null);
+  return known.length ? Math.round(known.reduce((a, b) => a + b, 0) / known.length) : null;
+}
+
+/** 降水確率を、Yahoo!天気などと同じ 10% 単位にする */
+export function roundPop(value: number | null | undefined): number | null {
+  return value === null || value === undefined ? null : Math.min(100, Math.round(value / 10) * 10);
+}
+
+/** その時間の中で、いちばん高い降水確率(10% 単位)。値が無ければ null */
+export function popBetween(points: readonly HourPoint[], from: number, to: number): number | null {
+  return roundPop(maxOf(points.filter((p) => p.at >= from && p.at < to).map((p) => p.precipProbability ?? null)));
+}
+
+const WIND_NAMES = ["北", "北北東", "北東", "東北東", "東", "東南東", "南東", "南南東", "南", "南南西", "南西", "西南西", "西", "西北西", "北西", "北北西"];
+
+/** 風の向き(吹いてくる方位、16方位)。風速が 0.5m/s 未満(四捨五入で 0m)なら「静穏」 */
+export function windName(direction: number | null | undefined, speed: number | null | undefined): string | null {
+  if (speed === null || speed === undefined) return null;
+  if (Math.round(speed) === 0) return "静穏";
+  if (direction === null || direction === undefined) return null;
+  return WIND_NAMES[Math.round((((direction % 360) + 360) % 360) / 22.5) % 16]!;
 }
 
 /** 1時間ごとの値を、日本時間の日ごとにまとめる(24時間そろっていない日の最高・最低も、ある分で出す) */
@@ -109,6 +143,8 @@ export function summarizeDays(points: readonly HourPoint[]): DaySummary[] {
       max: temps.length ? round1(Math.max(...temps)) : null,
       min: temps.length ? round1(Math.min(...temps)) : null,
       precipitation: rain.length ? round1(rain.reduce((a, b) => a + b, 0)) : null,
+      popMax: maxOf(list.map((p) => p.precipProbability ?? null)),
+      humidityMean: meanOf(list.map((p) => p.humidity)),
       rough: list.every((p) => p.resolution === "coarse"),
     };
   });
