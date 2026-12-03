@@ -1,6 +1,6 @@
 /**
  * iPhone のウィジェットに載せる値(引き継ぎメモ 12 節)。
- * - 上の段: 「{名前} (生後 Mカ月 d日)」。名前と誕生日は、育児ログの設定(子ども)から(2026-12-02 ユーザー決定)。
+ * - 上の段: 「{名前}・生後Mヶ月d日(生後N日)」。名前と誕生日は、育児ログの設定(子ども)から(2026-12-03 ユーザー決定)。
  * - ミルク: 前回の飲み始めからの経過、前回の量、次の目安(前回 + 授乳の通知の間隔)。
  *   目安の30分前から小サイズで大きく出し、目安を過ぎたら注意にする(2026-12-01 ユーザー了承)。
  * - 活動: 起きているなら起きてからの経過と、次の目安(起きた時刻 + 活動限界)。寝ているなら「睡眠」として寝てからの経過。
@@ -62,13 +62,17 @@ export function ageInMonthsDays(birthDate: string | null, now: number): { months
   return { months, days };
 }
 
-/** 上の段の文。例: 「りっちゃん (生後 1カ月 13日)」。名前が無ければ「生後 1カ月 13日」 */
+/**
+ * 上の段の文。例: 「りっちゃん・生後2ヶ月22日(生後84日)」(2026-12-03 ユーザー決定)。
+ * かっこの中は、生まれてからの日数の合計(生まれた日を0日)。名前が無ければ「生後2ヶ月22日(生後84日)」
+ */
 export function headlineText(name: string, birthDate: string | null, now: number): string | null {
   const age = ageInMonthsDays(birthDate, now);
+  const total = ageInDays(birthDate, now);
   const trimmed = name.trim();
-  if (!age) return trimmed || null;
-  const ageText = `生後 ${age.months}カ月 ${age.days}日`;
-  return trimmed ? `${trimmed} (${ageText})` : ageText;
+  if (!age || total === null) return trimmed || null;
+  const ageText = `生後${age.months}ヶ月${age.days}日(生後${total}日)`;
+  return trimmed ? `${trimmed}・${ageText}` : ageText;
 }
 
 /** 「9h 30m」(分は切り捨て) */
@@ -103,7 +107,8 @@ export function piyologWidget(input: WidgetInput, now: number): FeatureWidgetDat
   const t = input.today;
 
   const f = input.feeding;
-  const feedingStats = t ? [{ icon: "🔢", text: `${t.feedingCount}回` }, { icon: "🥛", text: formatMl(t.feedingMl) }] : null;
+  // 回数は 🍼、量は「計」(2026-12-03 ユーザー決定)
+  const feedingStats = t ? [{ icon: "🍼", text: `${t.feedingCount}回` }, { icon: "計", text: formatMl(t.feedingMl) }] : null;
   if (f) {
     const next = f.at + input.feedingIntervalMinutes * MINUTE;
     const amount = f.value !== null && f.unit === "ml" ? formatMl(f.value) : null;

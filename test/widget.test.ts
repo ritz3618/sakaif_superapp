@@ -258,7 +258,7 @@ describe("育児ログの値", () => {
   it("今日の集計を、絵文字つきで添える(ミルクの回数と量、睡眠と活動の時間、うんちとおしっこの回数)", () => {
     const today = { feedingCount: 6, feedingMl: 640, feedingMlCount: 6, sleepMinutes: 340, peeCount: 5, poopCount: 2, awakeMinutes: 65 };
     const items = piyologWidget(input({ today }), now).items!;
-    expect(items.find((i) => i.key === "feeding")!.stats).toEqual([{ icon: "🔢", text: "6回" }, { icon: "🥛", text: "640ml" }]);
+    expect(items.find((i) => i.key === "feeding")!.stats).toEqual([{ icon: "🍼", text: "6回" }, { icon: "計", text: "640ml" }]);
     expect(items.find((i) => i.key === "awake")!.stats).toEqual([{ icon: "😴", text: "5h 40m" }, { icon: "☀️", text: "1h 5m" }]);
     expect(items.find((i) => i.key === "diaper")!.stats).toEqual([{ icon: "💩", text: "2回" }, { icon: "💧", text: "5回" }]);
     expect(piyologWidget(input(), now).items![0]!.stats).toBeNull();
@@ -273,8 +273,8 @@ describe("育児ログの値", () => {
     expect(ageInDays("2026/10/18", now)).toBeNull();
     // 日本時間の 0:00 を過ぎたら1日進む(UTC では前日の 15:00)
     expect(ageInDays("2026-12-01", Date.parse("2026-12-01T15:00:00Z"))).toBe(1);
-    expect(piyologWidget(input({ birthDate: "2026-10-18", babyName: "テスト" }), now).headline).toEqual(["テスト (生後 1カ月 13日)"]);
-    expect(piyologWidget(input({ birthDate: "2026-10-18" }), now).headline).toEqual(["生後 1カ月 13日"]);
+    expect(piyologWidget(input({ birthDate: "2026-10-18", babyName: "テスト" }), now).headline).toEqual(["テスト・生後1ヶ月13日(生後44日)"]);
+    expect(piyologWidget(input({ birthDate: "2026-10-18" }), now).headline).toEqual(["生後1ヶ月13日(生後44日)"]);
     expect(piyologWidget(input(), now).headline).toEqual([]);
   });
 
@@ -508,7 +508,7 @@ describe("開発者向け設定", () => {
         const html = widgetHtml(r.widget, family, "light", calm.now);
         expect(html, family).toContain("さぶろーの画像");
         // 重ねるもの: 開発者向け設定の「名前と生後の日数」
-        expect(html, family).toContain("テスト (生後 1カ月 13日)");
+        expect(html, family).toContain("テスト・生後1ヶ月13日(生後44日)");
       }
       expect(requests.some((u) => /\/api\/widget\/image\/[12]$/.test(u))).toBe(true);
       const off = await runWidgetScript(scriptSource, origin, { family: "medium", key: generateWidgetKey(), respond: respond({ ...calm.data, idleCharacter: false }) });
@@ -608,17 +608,21 @@ describe("大サイズの予報の段", () => {
     }));
     const f = weatherForecast(points, DAY0 + 10 * HOUR_MS)!;
     const text = (lines: { text: string }[]) => lines.map((l) => l.text);
-    expect(f.slots.map((s) => s.label)).toEqual(["0時", "3時", "6時", "9時", "12時", "15時", "18時", "21時"]);
-    expect(f.slots[0]).toMatchObject({ icon: "🌙", past: true });
-    // 気温・降水確率(その3時間の最大、10% 単位)・降水量(その3時間の合計)。値の無い行は空
-    expect(text(f.slots[0]!.lines)).toEqual(["5°", "", "0mm"]);
-    expect(f.slots[2]).toMatchObject({ icon: "☀️", past: true });
-    expect(f.slots[3]).toMatchObject({ label: "9時" });
-    expect(text(f.slots[3]!.lines)[0]).toBe("10°");
-    expect(f.slots[3]!.past).toBeUndefined(); // 9〜12時は、10時にはまだ過ぎていない
-    expect(f.slots[4]).toMatchObject({ icon: "☔" });
-    expect(text(f.slots[4]!.lines)).toEqual(["11°", "60%", "0mm"]);
-    expect(f.slots[4]!.lines.map((l) => l.tone)).toEqual(["main", "rain", "sub"]);
+    // 気圧のグラフにそろえ、今(10時)の2時間前(8時)を含む区切り(6時)から8欄。0時は日付
+    expect(f.slots.map((s) => s.label)).toEqual(["6時", "9時", "12時", "15時", "18時", "21時", "12/2", "3時"]);
+    expect(f.slots[0]).toMatchObject({ icon: "☀️", past: true });
+    expect(f.slots[0]!.current).toBeUndefined();
+    // 今の欄(9〜12時)は目立たせる。過ぎていない
+    expect(f.slots[1]).toMatchObject({ label: "9時", current: true });
+    expect(f.slots[1]!.past).toBeUndefined();
+    expect(text(f.slots[1]!.lines)[0]).toBe("10°");
+    // 気温・降水確率(その3時間の最大、10% 単位)・降水量(その3時間の合計)
+    expect(f.slots[2]).toMatchObject({ icon: "☔" });
+    expect(text(f.slots[2]!.lines)).toEqual(["11°", "60%", "0mm"]);
+    expect(f.slots[2]!.lines.map((l) => l.tone)).toEqual(["main", "rain", "sub"]);
+    expect(f.slots[6]).toMatchObject({ icon: "☁️" });
+    // 夜中(0時台)なら、前の日の21時の区切りから始まる
+    expect(weatherForecast(points, DAY0 + 24 * HOUR_MS + 30 * 60 * 1000)!.slots[0]!.label).toBe("21時");
     // 右に明日(明後日は予報が無いので出さない)
     expect(f.days).toEqual([{ label: "明日", icon: "☁️", lines: [{ text: "18°/10°", tone: "main" }, { text: "30%", tone: "rain" }, { text: "0mm", tone: "sub" }] }]);
     expect(f.title).toBeNull();
