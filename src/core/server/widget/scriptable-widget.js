@@ -182,6 +182,7 @@ function palette(accessory) {
     warn: Color.dynamic(new Color("#b26b00"), new Color("#d28e05")),
     line: Color.dynamic(new Color("#3d5a80"), new Color("#98c1d9")),
     chip: Color.dynamic(new Color("#000000", 0.06), new Color("#ffffff", 0.1)),
+    rain: Color.dynamic(new Color("#1971c2"), new Color("#74c0fc")),
     background: Color.dynamic(new Color("#ffffff"), new Color("#1c1c1e")),
   };
 }
@@ -468,6 +469,8 @@ function renderForecast(w, data, forecast, c) {
     addCentered(col, slot.label, Font.systemFont(10), c.sub);
     addCentered(col, slot.icon, Font.systemFont(16), color);
     addCentered(col, slot.text, Font.semiboldSystemFont(11), color);
+    // 降水確率など(2026-12-03 ユーザー決定)。無い欄は空の行で高さをそろえる
+    addCentered(col, slot.sub || " ", Font.systemFont(9), c.rain);
   });
   row.addSpacer();
   if (forecast.aside) {
@@ -480,6 +483,7 @@ function renderForecast(w, data, forecast, c) {
     addCentered(aside, forecast.aside.label, Font.systemFont(9), c.sub);
     addCentered(aside, forecast.aside.icon, Font.systemFont(13), c.text);
     addCentered(aside, forecast.aside.text, Font.systemFont(9), c.sub);
+    if (forecast.aside.sub) addCentered(aside, forecast.aside.sub, Font.systemFont(9), c.rain);
   }
 }
 

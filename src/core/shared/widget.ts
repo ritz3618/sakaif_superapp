@@ -95,8 +95,9 @@ export interface WidgetForecast {
   key: string;
   /** 段の見出し(例: 「📍自宅」。どこの予報かを出す) */
   title?: string | null;
-  slots: { label: string; icon: string; text: string; past?: boolean }[];
-  aside?: { label: string; icon: string; text: string } | null;
+  /** sub は欄の下に小さく添える値(例: 降水確率「30%」) */
+  slots: { label: string; icon: string; text: string; sub?: string | null; past?: boolean }[];
+  aside?: { label: string; icon: string; text: string; sub?: string | null } | null;
 }
 
 /** 一言の候補。共通部分は priority がいちばん大きいものを選ぶ */
