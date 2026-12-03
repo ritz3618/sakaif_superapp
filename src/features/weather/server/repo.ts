@@ -572,6 +572,7 @@ export async function setPlaceJma(db: D1Database, placeId: number, area: { offic
 export interface StoredJmaWeek {
   fetchedAt: string | null;
   attemptedAt: string | null;
+  error: string | null;
   data: Record<string, JmaWeek> | null;
 }
 
@@ -579,11 +580,16 @@ export async function readJmaWeeks(db: D1Database, offices: readonly string[]): 
   const result = new Map<string, StoredJmaWeek>();
   if (offices.length === 0) return result;
   const rows = await db
-    .prepare(`SELECT office, fetched_at, attempted_at, data FROM weather_jma_week WHERE office IN (${offices.map(() => "?").join(",")})`)
+    .prepare(`SELECT office, fetched_at, attempted_at, error, data FROM weather_jma_week WHERE office IN (${offices.map(() => "?").join(",")})`)
     .bind(...offices)
-    .all<{ office: string; fetched_at: string | null; attempted_at: string | null; data: string | null }>();
+    .all<{ office: string; fetched_at: string | null; attempted_at: string | null; error: string | null; data: string | null }>();
   for (const r of rows.results) {
-    result.set(r.office, { fetchedAt: r.fetched_at, attemptedAt: r.attempted_at, data: r.data ? (JSON.parse(r.data) as Record<string, JmaWeek>) : null });
+    result.set(r.office, {
+      fetchedAt: r.fetched_at,
+      attemptedAt: r.attempted_at,
+      error: r.error,
+      data: r.data ? (JSON.parse(r.data) as Record<string, JmaWeek>) : null,
+    });
   }
   return result;
 }

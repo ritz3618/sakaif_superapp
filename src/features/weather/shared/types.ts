@@ -204,6 +204,8 @@ export interface WeatherState {
   forecast: PlaceForecast | null;
   /** 選んでいる地点の、気象庁の週間予報(まだ取得していない・取得できないときは null) */
   jmaWeek: JmaWeek | null;
+  /** 気象庁の週間予報を出せないときの理由(画面に出す) */
+  jmaNote: string | null;
   /** サーバーの現在時刻(ISO) */
   now: string;
 }
