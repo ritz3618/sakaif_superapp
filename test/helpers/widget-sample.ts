@@ -58,7 +58,7 @@ export function sampleResponse(scene: SampleScene): { now: number; data: WidgetR
       headline: piyolog.headline ?? [],
       items,
       charts: weather.charts!.map((c) => ({ ...c, id: `weather.${c.key}`, label: "気圧", path: "/weather/" })),
-      forecasts: (weather.forecasts ?? []).map((f) => ({ ...f, id: `weather.${f.key}`, path: "/weather/" })),
+      forecasts: (weather.forecasts ?? []).map((f) => ({ ...f, id: `weather.${f.key}`, path: `/weather/${f.subPath ?? ""}` })),
       alerts: piyolog.alerts!.map((text) => ({ text, path: "/piyolog/" })),
       line: weather.lines![0]!.text,
       character: { version: 1 },

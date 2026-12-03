@@ -85,6 +85,8 @@ export interface WidgetChartValue {
   /** [UTC ミリ秒, 値] の組(時刻の順) */
   points: [number, number][];
   bands: WidgetBand[];
+  /** 日ごとのまとめ(大サイズで、グラフの右の、予報の段の日の欄の真上に出す。例: 明日・明後日) */
+  days?: { label: string; lines: WidgetForecastLine[] }[];
 }
 
 /** 予報の欄の値の1行。tone で色を変える(main: ふつう、rain: 降水の青、sub: 薄い) */
@@ -102,8 +104,11 @@ export interface WidgetForecast {
   key: string;
   /** 段の見出し(例: 「📍自宅」。どこの予報かを出す) */
   title?: string | null;
+  /** 押したときに開く、機能の中の画面(例: "forecast/" → /<機能ID>/forecast/)。無ければ機能のホーム */
+  subPath?: string | null;
   /** current は今の時刻を含む欄(目立たせる) */
-  slots: { label: string; icon: string; lines: WidgetForecastLine[]; past?: boolean; current?: boolean }[];
+  /** at は欄の始まりの時刻(UTC ミリ秒。大サイズで気圧のグラフの時刻を欄にそろえるため) */
+  slots: { at: number; label: string; icon: string; lines: WidgetForecastLine[]; past?: boolean; current?: boolean }[];
   days: { label: string; icon: string; lines: WidgetForecastLine[] }[];
 }
 

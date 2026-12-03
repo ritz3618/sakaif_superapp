@@ -592,7 +592,7 @@ describe("ウィジェット用のさぶろーの画像", () => {
 
 describe("大サイズの予報の段", () => {
   it("今日の3時間ごとの天気と気温、過ぎた欄の印、明日の天気と最高・最低", async () => {
-    const { weatherForecast, weatherEmoji, mmText } = await import("../src/features/weather/shared/widget-values");
+    const { weatherForecast, weatherEmoji, mmText, pressureDays } = await import("../src/features/weather/shared/widget-values");
     const DAY0 = Date.parse("2026-11-30T15:00:00Z"); // 日本時間 12/1 0:00
     const points: HourPoint[] = Array.from({ length: 48 }, (_, h) => ({
       at: DAY0 + h * HOUR_MS,
@@ -627,6 +627,12 @@ describe("大サイズの予報の段", () => {
     expect(f.days).toEqual([{ label: "明日", icon: "☁️", lines: [{ text: "18°/10°", tone: "main" }, { text: "30%", tone: "rain" }, { text: "0mm", tone: "sub" }] }]);
     expect(f.title).toBeNull();
     expect(weatherForecast(points, DAY0 + 10 * HOUR_MS, "自宅")!.title).toBe("📍自宅");
+    // 気圧のまとめ(明日): 予報が平らなら「穏やか」と気圧の幅
+    expect(pressureDays(points, DEFAULT_THRESHOLDS, DAY0 + 10 * HOUR_MS)).toEqual([
+      { label: "明日", lines: [{ text: "穏やか", tone: "main" }, { text: "", tone: "sub" }, { text: "1015〜1015", tone: "sub" }] },
+    ]);
+    const dropping = points.map((p) => ({ ...p, pressure: p.at >= DAY0 + 27 * HOUR_MS ? 1015 - Math.min(p.at - (DAY0 + 27 * HOUR_MS), 3 * HOUR_MS) / HOUR_MS : 1015 }));
+    expect(pressureDays(dropping, DEFAULT_THRESHOLDS, DAY0 + 10 * HOUR_MS)[0]!.lines.map((l) => l.text)).toEqual(["⚠️警戒", "3時〜", "1012〜1015"]);
     expect(mmText(0)).toBe("0mm");
     expect(mmText(0.44)).toBe("0.4mm");
     expect(mmText(12.6)).toBe("13mm");
@@ -653,5 +659,37 @@ describe("大サイズの予報の段", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("大サイズの気圧のグラフと天気の欄の時刻をそろえる", () => {
+  it("天気の欄の真ん中が、グラフの上でその欄の時刻になる。グラフは8欄の範囲だけで、右は日の欄", () => {
+    const s = script as unknown as {
+      forecastLayout(f: unknown, w: number): { slotW: number; shift: number; daysW: number };
+      alignedLayout(f: unknown, w: number): { from: number; to: number; plotW: number; dayBoxes: { x: number; w: number }[] };
+    };
+    const first = Date.parse("2026-12-03T03:00:00Z"); // 日本時間 12時
+    const forecast = {
+      slots: Array.from({ length: 8 }, (_, i) => ({ at: first + i * 3 * HOUR_MS, label: "", icon: "", lines: [] })),
+      days: [{}, {}],
+    };
+    const { slotW, shift, daysW } = s.forecastLayout(forecast, 660);
+    const { from, to, plotW, dayBoxes } = s.alignedLayout(forecast, 660);
+    const xOf = (t: number) => ((t - from) / (to - from)) * plotW;
+    for (let i = 0; i < 8; i++) {
+      expect(xOf(first + i * 3 * HOUR_MS)).toBeCloseTo(i * slotW - shift + slotW / 2, 6);
+    }
+    // グラフの右端は8欄目の終わり。日の欄は、天気の段の日の欄と同じ位置
+    expect(plotW).toBeCloseTo(8 * slotW - shift, 6);
+    expect(dayBoxes).toEqual([
+      { x: 660 - daysW, w: 86 },
+      { x: 660 - daysW + 94, w: 86 },
+    ]);
+  });
+
+  it("天気の段は、押すとさぶーるの「天気」の画面(/weather/forecast/)を開く", () => {
+    const { data } = sampleResponse("feeding");
+    // 共通部分は、機能のホームの後ろに subPath を付ける(サンプルは共通部分を通らないので、機能が返す値で確かめる)
+    expect(data.forecasts[0]!.subPath).toBe("forecast/");
   });
 });
