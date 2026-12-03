@@ -200,10 +200,41 @@ function imagePalette() {
     faint: new Color("#8e8e93", 0.3),
     strong: new Color("#8e8e93", 0.9),
     box: new Color("#8e8e93", 0.16),
-    backing: new Color("#8e8e93", 0.22),
     highlight: new Color("#f5c518", 0.32),
     line: new Color("#e8890c"),
+    // 色の帯やグラフの上に重ねる文字の下地(塗りつぶし)と文字。明るい背景でも暗い背景でも、下地と文字の差で読める
+    chip: new Color("#3a3a3c", 0.9),
+    chipText: Color.white(),
+    chipWarn: new Color("#d9480f", 0.95),
   };
+}
+
+/** 塗りつぶした角丸の下地に文字を書く(グラフや色の帯の上で読めるように。2026-12-03 実機で灰色の文字が帯に溶けていた) */
+function drawChip(ctx, text, x, cy, size, opts = {}) {
+  const ip = imagePalette();
+  const w = Math.max(size * 1.2, measure(text, size) + 10);
+  const left = opts.align === "right" ? x - w : opts.align === "left" ? x : x - w / 2;
+  const h = size * 1.32;
+  ctx.setFillColor(opts.fill || ip.chip);
+  const b = new Path();
+  b.addRoundedRect(new Rect(left, cy - h / 2, w, h), 6, 6);
+  ctx.addPath(b);
+  ctx.fillPath();
+  ctx.setFont(opts.bold ? Font.boldSystemFont(size) : Font.systemFont(size));
+  ctx.setTextColor(opts.color || ip.chipText);
+  ctx.setTextAlignedCenter();
+  ctx.drawTextInRect(text, new Rect(left - 4, cy - size * 0.62, w + 8, size * 1.4));
+  return { left, width: w, height: h };
+}
+
+/** 文字の幅のおおよそ(全角は1文字、半角は0.6文字。絵文字は1.2文字) */
+function measure(text, size) {
+  let w = 0;
+  for (const ch of Array.from(text)) {
+    const code = ch.codePointAt(0);
+    w += code > 0x2000 ? (code > 0x1f000 || (code >= 0x2600 && code < 0x2800) ? 1.2 : 1) : code === 0xfe0f ? 0 : 0.6;
+  }
+  return w * size;
 }
 
 function addLabel(stack, text, font, color, lines) {
@@ -697,9 +728,15 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
     ctx.setFillColor(accessory ? new Color("#ffffff", 0.15 + 0.12 * band.strength) : new Color(color, 0.35));
     ctx.fillRect(new Rect(x(from), pad.top, x(to) - x(from), plotH));
     if (!compact && x(to) - x(from) >= 34) {
-      ctx.setTextColor(accessory ? Color.white() : new Color(color));
-      ctx.setTextAlignedCenter();
-      ctx.drawTextInRect(band.label, new Rect(x(from) - 20, 0, x(to) - x(from) + 40, 20));
+      if (accessory) {
+        ctx.setTextColor(Color.white());
+        ctx.setTextAlignedCenter();
+        ctx.drawTextInRect(band.label, new Rect(x(from) - 20, 0, x(to) - x(from) + 40, 20));
+      } else {
+        // 帯の色で塗った下地に書く(黄色の文字は明るい背景で読めないため。2026-12-03)。濃い色だけ白い文字
+        const cx = Math.max(x(from), Math.min(x(to), (x(from) + x(to)) / 2));
+        drawChip(ctx, band.label, cx, pad.top / 2, fontSize - 2, { bold: true, fill: new Color(color), color: band.strength === 3 && !band.up ? Color.white() : new Color("#1c1c1e") });
+      }
     }
   }
 
@@ -731,34 +768,30 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
   }
 
   // 縦軸(上と下の値。上の値のすぐ下に単位。ロック画面と小さなグラフは狭いので出さない)。
-  // 文字は絵の右端にそろえる(右の余白を空けない。2026-12-03 ユーザー要望)。グラフの中に置くときは、薄い下地を敷いて読みやすく
+  // 文字は絵の右端にそろえる(右の余白を空けない。2026-12-03 ユーザー要望)。グラフの中に置くときは、塗りつぶした下地に白い文字で
+  // (2026-12-03 実機で、灰色の文字が色の帯に溶けて読めなかった)
   if (!accessory && !compact) {
-    ctx.setTextAlignedRight();
-    const backing = insideLabels ? ip.backing : null;
-    const right = insideLabels ? pad.left + plotW - 4 : width;
+    const right = insideLabels ? pad.left + plotW - 3 : width;
     // 文字の上下が絵の外に出て切れないよう、中心を絵の中に収める(2026-12-03 実機で一番下の値が切れていた)
     const label = (text, cy, size) => {
       const c = Math.max(size * 0.7 + 1, Math.min(height - size * 0.7 - 1, cy));
-      ctx.setFont(Font.systemFont(size));
-      if (backing) {
-        const w2 = text.length * size * 0.62 + 10;
-        ctx.setFillColor(backing);
-        const b = new Path();
-        b.addRoundedRect(new Rect(right - w2 + 4, c - size * 0.65, w2, size * 1.3), 5, 5);
-        ctx.addPath(b);
-        ctx.fillPath();
+      if (insideLabels) {
+        drawChip(ctx, text, right, c, size, { align: "right" });
+        return;
       }
+      ctx.setFont(Font.systemFont(size));
+      ctx.setTextAlignedRight();
       ctx.setTextColor(ink);
       ctx.drawTextInRect(text, new Rect(right - 120, c - size * 0.62, 119, size * 1.4));
     };
     label(String(max), pad.top + fontSize * 0.2, fontSize);
-    label(chart.unit || "", pad.top + fontSize * 1.35, fontSize - 4);
+    label(chart.unit || "", pad.top + fontSize * 1.6, fontSize - 3);
     label(String(min), pad.top + plotH - fontSize * 0.2, fontSize);
     // 点線の横線の値(上下の値より小さい文字で。2026-12-03 ユーザー決定)。上下の値・単位と重なるものは出さない
-    const small = fontSize - 4;
+    const small = fontSize - 2;
     for (let v = Math.ceil(min / 5) * 5; v <= max; v += 5) {
       const ly = y(v);
-      if (ly < pad.top + fontSize * 2 + small || ly > pad.top + plotH - fontSize - small) continue;
+      if (ly < pad.top + fontSize * 2.3 + small || ly > pad.top + plotH - fontSize - small) continue;
       label(String(v), ly, small);
     }
     ctx.setFont(Font.systemFont(fontSize));
@@ -820,14 +853,19 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
           ctx.strokePath();
         }
       }
-      ctx.setTextAlignedCenter();
-      let ly = pad.top + 4;
-      for (const line of day.lines) {
-        const color = line.tone === "warn" ? new Color("#e8590c") : line.tone === "main" ? ink : ip.sub;
-        ctx.setFont(line.tone === "sub" ? Font.systemFont(16) : Font.boldSystemFont(18));
-        ctx.setTextColor(color);
-        ctx.drawTextInRect(line.text || "", new Rect(box.x, ly, box.w, 24));
-        ly += 22;
+      // その日の段階と時刻は、塗りつぶした下地に書く(色の帯の上でも読めるように)。
+      // 線にかぶらないよう、その日の線が上半分にあれば下に、下半分にあれば上に置く
+      const values = chart.points.filter(([t]) => day.from && t >= day.from && t <= day.to).map(([, v]) => y(v));
+      const mean = values.length ? values.reduce((a, b) => a + b, 0) / values.length : pad.top + plotH;
+      const atBottom = mean < pad.top + plotH / 2;
+      const rowH = 26;
+      const lines = day.lines.filter((l) => l.text);
+      let cy = atBottom ? pad.top + plotH - 6 - rowH * (lines.length - 0.5) : pad.top + 6 + rowH / 2;
+      for (const line of lines) {
+        const warn = line.tone === "warn";
+        const size = line.tone === "sub" ? 15 : 17;
+        drawChip(ctx, line.text, box.x + box.w / 2, cy, size, { bold: line.tone !== "sub", fill: warn ? ip.chipWarn : ip.chip });
+        cy += rowH;
       }
     });
   }
