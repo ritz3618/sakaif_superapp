@@ -126,6 +126,7 @@ export async function buildWidgetResponse(
   const items: WidgetResponse["items"] = [];
   const orders = new Map<string, number>();
   const charts: WidgetResponse["charts"] = [];
+  const forecasts: WidgetResponse["forecasts"] = [];
   const alerts: WidgetResponse["alerts"] = [];
   const headline: string[] = [];
   let line: { text: string; priority: number } | null = null;
@@ -146,6 +147,7 @@ export async function buildWidgetResponse(
       if (!def) continue;
       charts.push({ ...value, id: `${meta.id}.${value.key}`, label: def.label, path });
     }
+    for (const f of data.forecasts ?? []) forecasts.push({ ...f, id: `${meta.id}.${f.key}`, path });
     for (const text of data.alerts ?? []) alerts.push({ text, path });
     headline.push(...(data.headline ?? []));
     for (const candidate of data.lines ?? []) {
@@ -167,6 +169,7 @@ export async function buildWidgetResponse(
     headline,
     items,
     charts,
+    forecasts,
     alerts,
     line: line?.text ?? null,
     character: version !== null ? { version } : null,
