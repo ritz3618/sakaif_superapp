@@ -13,6 +13,7 @@ const KEYCHAIN_KEY = "sabu6-widget-key";
 const DATA_FILE = "sabu6-widget-data.json";
 const CHARACTER_PREFIX = "sabu6-character-";
 const IMAGE_PREFIX = "sabu6-widget-image-";
+const LINK_PREFIX = "sabu6-link-";
 const SUPPORTED_VERSION = 1;
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -200,10 +201,41 @@ function imagePalette() {
     faint: new Color("#8e8e93", 0.3),
     strong: new Color("#8e8e93", 0.9),
     box: new Color("#8e8e93", 0.16),
-    backing: new Color("#8e8e93", 0.22),
     highlight: new Color("#f5c518", 0.32),
     line: new Color("#e8890c"),
+    // 色の帯やグラフの上に重ねる文字の下地(塗りつぶし)と文字。明るい背景でも暗い背景でも、下地と文字の差で読める
+    chip: new Color("#3a3a3c", 0.9),
+    chipText: Color.white(),
+    chipWarn: new Color("#d9480f", 0.95),
   };
+}
+
+/** 塗りつぶした角丸の下地に文字を書く(グラフや色の帯の上で読めるように。2026-12-03 実機で灰色の文字が帯に溶けていた) */
+function drawChip(ctx, text, x, cy, size, opts = {}) {
+  const ip = imagePalette();
+  const w = Math.max(size * 1.2, measure(text, size) + 10);
+  const left = opts.align === "right" ? x - w : opts.align === "left" ? x : x - w / 2;
+  const h = size * 1.32;
+  ctx.setFillColor(opts.fill || ip.chip);
+  const b = new Path();
+  b.addRoundedRect(new Rect(left, cy - h / 2, w, h), 6, 6);
+  ctx.addPath(b);
+  ctx.fillPath();
+  ctx.setFont(opts.bold ? Font.boldSystemFont(size) : Font.systemFont(size));
+  ctx.setTextColor(opts.color || ip.chipText);
+  ctx.setTextAlignedCenter();
+  ctx.drawTextInRect(text, new Rect(left - 4, cy - size * 0.62, w + 8, size * 1.4));
+  return { left, width: w, height: h };
+}
+
+/** 文字の幅のおおよそ(全角は1文字、半角は0.6文字。絵文字は1.2文字) */
+function measure(text, size) {
+  let w = 0;
+  for (const ch of Array.from(text)) {
+    const code = ch.codePointAt(0);
+    w += code > 0x2000 ? (code > 0x1f000 || (code >= 0x2600 && code < 0x2800) ? 1.2 : 1) : code === 0xfe0f ? 0 : 0.6;
+  }
+  return w * size;
 }
 
 function addLabel(stack, text, font, color, lines) {
@@ -359,7 +391,8 @@ function isTimer(item) {
 function renderMedium(w, data, now, withMiniChart = true, fill = true) {
   const c = palette(false);
   w.url = itemUrl(data, "/");
-  renderHeader(w, data, c);
+  // 外部のアプリのアイコンは、中サイズは高さに余裕が無いので小さめ、大サイズは右上の空きに大きめ
+  renderHeader(w, data, c, { font: 13, alert: 11, icon: fill ? 18 : 26 });
   w.addSpacer(4);
   renderColumns(w, data, data.items.filter(isTimer).slice(0, 3), now, c);
   // 中サイズは下の段を一番下へ。大サイズは詰めて並べる(2026-12-03 ユーザー決定)
@@ -370,14 +403,41 @@ function renderMedium(w, data, now, withMiniChart = true, fill = true) {
   if (info && (fill || withMiniChart)) renderInfoRow(w, data, info, now, c, withMiniChart);
 }
 
-/** 上の段 */
-function renderHeader(w, data, c) {
+/**
+ * 上の段。右の端に、外部のアプリを開くボタン(機能の headerLink のアイコン。押すとそのアプリ。2026-12-03 ユーザー要望)。
+ * size は文字とアイコンの大きさ(中・大・特大で変える)。
+ */
+function renderHeader(w, data, c, size = { font: 13, alert: 11, icon: 0 }) {
   const head = w.addStack();
   head.layoutHorizontally();
   head.centerAlignContent();
-  addLabel(head, (data.headline || []).join("・") || "SABU6", Font.semiboldSystemFont(13), c.text);
+  addLabel(head, (data.headline || []).join("・") || "SABU6", Font.semiboldSystemFont(size.font), c.text);
   head.addSpacer();
-  if (data.alerts.length > 0) addLabel(head, `${WARN} ${data.alerts[0].text}`, Font.semiboldSystemFont(11), c.warn);
+  if (data.alerts.length > 0) addLabel(head, `${WARN} ${data.alerts[0].text}`, Font.semiboldSystemFont(size.alert), c.warn);
+  if (size.icon > 0) {
+    for (const { link, image } of data.linkImages || []) {
+      head.addSpacer(Math.round(size.icon / 3));
+      addLinkButton(head, link, image, size.icon, c);
+    }
+  }
+}
+
+/** 外部のアプリを開くボタン(アイコンの画像。読めなければ名前の文字)。押すと、そのアプリのリンクを開く */
+function addLinkButton(stack, link, image, iconSize, c) {
+  if (image) {
+    const img = stack.addImage(image);
+    img.imageSize = new Size(iconSize, iconSize);
+    img.cornerRadius = Math.round(iconSize * 0.225);
+    img.url = link.url;
+    return img;
+  }
+  const chip = stack.addStack();
+  chip.setPadding(3, 8, 3, 8);
+  chip.cornerRadius = 8;
+  chip.backgroundColor = c.chip;
+  chip.url = link.url;
+  addLabel(chip, link.label, Font.semiboldSystemFont(Math.max(11, Math.round(iconSize * 0.45))), c.text);
+  return chip;
 }
 
 /** 横に1行を真ん中に置く(Scriptable のスタックの中では、文字の寄せは効かないので、両側に余白を置く) */
@@ -470,19 +530,99 @@ function renderInfoRow(w, data, item, now, c, withMiniChart) {
 /** 大サイズ: 中サイズの内容(小さなグラフの代わりに、下に大きなグラフ) */
 function renderLarge(w, data, now) {
   renderMedium(w, data, now, !data.charts[0], false);
+  if (data.charts[0]) w.addSpacer(6);
+  renderChartAndForecast(w, data, now, widgetInnerWidth("large"));
+  w.addSpacer();
+}
+
+/**
+ * 大サイズの下半分と、特大サイズの右半分: 気圧などのグラフと、予報の段。
+ * 天気の段があれば、グラフを天気の欄にそろえ、時刻の行は天気の段と共有する。地点の名前はグラフの見出しの右に。
+ * width は絵を置く幅(pt。分からなければ null)。
+ */
+function renderChartAndForecast(stack, data, now, width, titleSize = 12, chartHeight = 250) {
   const chart = data.charts[0];
   const forecast = data.forecasts && data.forecasts[0];
   const aligned = chart && forecast && forecast.slots.length > 0 ? alignedLayout(forecast, LARGE_CANVAS_W) : null;
-  if (chart) {
-    w.addSpacer(6);
-    // 天気の段があれば、グラフを天気の欄にそろえ、時刻の行は天気の段と共有する。地点の名前は見出しの右に
-    renderChart(w, chart, data, now, "large", false, aligned, aligned ? forecast.title : null);
-  }
+  if (chart) renderChart(stack, chart, data, now, "large", false, aligned, aligned ? forecast.title : null, width, titleSize, chartHeight);
   if (forecast) {
-    w.addSpacer(aligned ? 2 : 6);
-    renderForecast(w, data, forecast, palette(false), !aligned);
+    stack.addSpacer(aligned ? 2 : 6);
+    renderForecast(stack, data, forecast, palette(false), !aligned, width);
+  }
+}
+
+/**
+ * 特大サイズ(iPad。2026-12-03 ユーザー要望): 大サイズと同じ内容を、横長の広さに合わせて左右に分けて大きく出す。
+ * - 上の段: 名前と生後の日数、右に外部のアプリのアイコン(大きめ)。
+ * - 左: 経過時間の項目(ミルク・活動・おむつ)を縦に3段。名前と経過を大きく、右に前回・次の目安と今日の集計。
+ * - 右: 気圧のグラフと天気の段(大サイズと同じ絵を、右の幅に合わせて置く)。
+ * iPad の特大は高さが大サイズの iPhone より低いので、上下に並べず左右に分ける。文字は高さに合わせて大きくする。
+ */
+function renderExtraLarge(w, data, now) {
+  const c = palette(false);
+  w.url = itemUrl(data, "/");
+  const inner = widgetSize("extraLarge") || { width: 600, height: 276 };
+  const s = Math.max(1, Math.min(1.35, inner.height / 276));
+  renderHeader(w, data, c, { font: Math.round(17 * s), alert: Math.round(13 * s), icon: Math.round(34 * s) });
+  w.addSpacer(Math.round(8 * s));
+  const body = w.addStack();
+  body.layoutHorizontally();
+  body.topAlignContent();
+  const gap = Math.round(16 * s);
+  const leftW = Math.round(inner.width * 0.46);
+  const rightW = inner.width - leftW - gap;
+  const left = body.addStack();
+  left.layoutVertically();
+  left.size = new Size(leftW, 0);
+  renderItemRows(left, data, data.items.filter(isTimer).slice(0, 3), now, c, s, leftW);
+  body.addSpacer(gap);
+  const right = body.addStack();
+  right.layoutVertically();
+  right.size = new Size(rightW, 0);
+  if (data.charts[0] || (data.forecasts && data.forecasts[0])) {
+    // 特大は高さに余裕があるので、グラフを縦に伸ばす(絵の高さ。幅は 660)
+    renderChartAndForecast(right, data, now, rightW, Math.round(13 * s), 310);
+  } else {
+    const info = data.items.find((i) => !isTimer(i));
+    if (info) renderInfoRow(right, data, info, now, c, true);
   }
   w.addSpacer();
+}
+
+/** 特大サイズの左: 経過時間の項目を縦に並べる(1段に、名前と経過・前回と次の目安・今日の集計) */
+function renderItemRows(stack, data, items, now, c, s, width) {
+  if (items.length === 0) return addLabel(stack, "表示できる項目がありません", Font.systemFont(Math.round(13 * s)), c.sub);
+  items.forEach((item, index) => {
+    if (index > 0) stack.addSpacer(Math.round(10 * s));
+    const warn = effectiveLevel(item, now) === "warn";
+    const row = stack.addStack();
+    row.layoutHorizontally();
+    row.centerAlignContent();
+    row.url = itemUrl(data, item.path);
+    const head = row.addStack();
+    head.layoutVertically();
+    head.size = new Size(Math.round(width * 0.42), 0);
+    addLabel(head, `${warn ? `${WARN} ` : ""}${item.icon ? `${item.icon} ` : ""}${item.label}`, Font.semiboldSystemFont(Math.round(14 * s)), warn ? c.warn : c.sub);
+    addMain(head, item, Font.semiboldRoundedSystemFont(Math.round(24 * s)), warn ? c.warn : c.text, now, false);
+    row.addSpacer(Math.round(6 * s));
+    const detail = row.addStack();
+    detail.layoutVertically();
+    const lines = [sinceLine(item), [item.text, item.sub].filter(Boolean).join("・")].filter(Boolean);
+    for (const line of lines) addLabel(detail, line, Font.systemFont(Math.round(13 * s)), c.sub);
+    if (item.stats && item.stats.length > 0) {
+      detail.addSpacer(Math.round(3 * s));
+      const chips = detail.addStack();
+      chips.layoutHorizontally();
+      item.stats.forEach((stat, i) => {
+        if (i > 0) chips.addSpacer(Math.round(4 * s));
+        const chip = chips.addStack();
+        chip.setPadding(2, 6, 2, 6);
+        chip.cornerRadius = 6;
+        chip.backgroundColor = c.chip;
+        addLabel(chip, `${stat.icon} ${stat.text}`, Font.systemFont(Math.round(12 * s)), c.text);
+      });
+    }
+  });
 }
 
 /**
@@ -490,14 +630,14 @@ function renderLarge(w, data, now) {
  * 文字を Scriptable の段で並べると、狭い欄で iOS が文字を縮めて大きさがばらつく(2026-12-03 実機で確認)ので、
  * 気圧のグラフと同じく絵として描き、どの欄も同じ大きさの文字にそろえる。
  */
-function renderForecast(w, data, forecast, c, withTitle = true) {
+function renderForecast(w, data, forecast, c, withTitle = true, width = widgetInnerWidth("large")) {
   if (withTitle && forecast.title) {
     addLabel(w, forecast.title, Font.semiboldSystemFont(11), c.sub);
     w.addSpacer(2);
   }
   const image = drawForecast(forecast);
   if (!image) return;
-  const img = addFullWidthImage(w, image, image.size.width, image.size.height);
+  const img = addFullWidthImage(w, image, image.size.width, image.size.height, width);
   img.url = itemUrl(data, forecast.path);
 }
 
@@ -539,24 +679,59 @@ function alignedRange(forecast, width) {
 }
 
 /**
- * ウィジェットの中の幅(pt)。Apple の HIG の大きさの表から、画面の幅で決める(中・大は同じ幅)。分からなければ null。
- * 絵の幅をこれに合わせ、左右の余白をそろえる(2026-12-03 ユーザー要望)。
+ * iPad のウィジェットの大きさ(pt。Apple の HIG の表の「Device」の値。2026-12-03 確認)。
+ * [画面の短い辺, 長い辺, 中の幅, 中の高さ(=小), 大の幅(=高さ), 特大の幅, 特大の高さ]。
+ * 表には、アプリのアイコンを大きくしたとき(Canvas)の、もう少し大きな値もある。小さいほうに合わせ、はみ出さないようにする。
  */
-function widgetInnerWidth() {
+const IPAD_WIDGETS = [
+  [744, 1133, 260, 120, 260, 540, 260],
+  [768, 1024, 260, 120, 260, 540, 260],
+  [810, 1080, 272, 124, 272, 568, 272],
+  [820, 1180, 300, 136, 300, 628, 300],
+  [834, 1112, 288, 132, 288, 600, 288],
+  [834, 1194, 300, 136, 300, 628, 300],
+  [954, 1373, 350, 162, 350, 726, 350],
+  [970, 1389, 350, 162, 350, 726, 350],
+  [1024, 1366, 356, 160, 356, 748, 356],
+  [1192, 1590, 412, 188, 412, 860, 412],
+];
+
+/** ウィジェットの外側の余白(buildWidget の setPadding と同じ) */
+const WIDGET_PADDING = { x: 14, y: 12 };
+
+/**
+ * ウィジェットの中の大きさ(pt。外側の余白を除く)。Apple の HIG の大きさの表から、端末と画面の大きさで決める。分からなければ null。
+ * 絵の幅をこれに合わせ、左右の余白をそろえる(2026-12-03 ユーザー要望)。iPhone は幅だけ(中・大は同じ幅)。
+ */
+function widgetSize(family) {
   if (typeof Device === "undefined") return null;
   const { width, height } = Device.screenSize();
   const w = Math.min(width, height);
   const h = Math.max(width, height);
+  const pad = (ow, oh) => ({ width: ow - WIDGET_PADDING.x * 2, height: oh === null ? null : oh - WIDGET_PADDING.y * 2 });
+  if (Device.isPad && Device.isPad()) {
+    // 表に無い画面は、短い辺の近いものを使う
+    const row = IPAD_WIDGETS.reduce((best, r) => (Math.abs(r[0] - w) + Math.abs(r[1] - h) < Math.abs(best[0] - w) + Math.abs(best[1] - h) ? r : best));
+    if (family === "extraLarge") return pad(row[5], row[6]);
+    if (family === "medium") return pad(row[2], row[3]);
+    return pad(row[4], row[4]);
+  }
+  if (family === "extraLarge") return null;
   const outer = w >= 428 ? 364 : w >= 414 ? (h >= 896 ? 360 : 348) : w >= 390 ? 338 : w >= 375 ? (h >= 812 ? 329 : 321) : w >= 360 ? 329 : 292;
-  return outer - 28;
+  return pad(outer, null);
 }
 
-/** 絵を、ウィジェットの中の幅いっぱいに置く */
-function addFullWidthImage(w, image, canvasW, canvasH) {
+/** ウィジェットの中の幅(pt)。分からなければ null */
+function widgetInnerWidth(family = "large") {
+  const size = widgetSize(family);
+  return size ? size.width : null;
+}
+
+/** 絵を、ウィジェットの中の幅(または width)いっぱいに置く */
+function addFullWidthImage(w, image, canvasW, canvasH, width = widgetInnerWidth("large")) {
   const img = w.addImage(image);
   img.resizable = true;
-  const inner = widgetInnerWidth();
-  if (inner) img.imageSize = new Size(inner, (inner * canvasH) / canvasW);
+  if (width) img.imageSize = new Size(width, (width * canvasH) / canvasW);
   else img.applyFittingContentMode();
   return img;
 }
@@ -620,7 +795,7 @@ function drawForecast(forecast) {
 }
 
 /** グラフのウィジェット(Parameter にグラフの名前を書いたもの) */
-function renderChart(w, chart, data, now, family, standalone, aligned = null, place = null) {
+function renderChart(w, chart, data, now, family, standalone, aligned = null, place = null, width = widgetInnerWidth("large"), titleSize = 12, alignedHeight = 250) {
   const accessory = family === "accessoryRectangular";
   const c = palette(accessory);
   const url = itemUrl(data, chart.path);
@@ -629,16 +804,16 @@ function renderChart(w, chart, data, now, family, standalone, aligned = null, pl
   head.layoutHorizontally();
   head.centerAlignContent();
   if (!standalone) head.url = url;
-  addLabel(head, chart.title, accessory ? Font.boldSystemFont(12) : Font.semiboldSystemFont(12), c.text);
+  addLabel(head, chart.title, accessory ? Font.boldSystemFont(12) : Font.semiboldSystemFont(titleSize), c.text);
   if (place) {
     head.addSpacer(6);
     head.addSpacer();
-    addLabel(head, place, Font.systemFont(10), c.sub);
+    addLabel(head, place, Font.systemFont(titleSize - 2), c.sub);
   }
   w.addSpacer(accessory ? 2 : 4);
   // 大サイズで天気の欄にそろえるときは、天気の段と同じ幅の絵にし、時刻の行は出さない(天気の段の時刻と共有する)
   const size = aligned
-    ? [LARGE_CANVAS_W, 250]
+    ? [LARGE_CANVAS_W, alignedHeight]
     : { small: [300, 220], accessoryRectangular: [320, 104], medium: [640, 230], large: [640, 227] }[family] || [640, 230];
   const image = drawChart(chart, aligned || chartWindow(family, now), now, size[0], size[1], accessory, false, aligned);
   if (!image) return addLabel(w, "グラフの値がありません", Font.systemFont(11), c.sub);
@@ -649,7 +824,7 @@ function renderChart(w, chart, data, now, family, standalone, aligned = null, pl
     return;
   }
   // 押すと、そのグラフの機能の画面(2026-12-03 ユーザー決定)
-  addFullWidthImage(w, image, size[0], size[1]).url = url;
+  addFullWidthImage(w, image, size[0], size[1], width).url = url;
 }
 
 const BAND_COLORS = { 3: "#e8590c", 2: "#f59f00", 1: "#ffd43b", up: "#4dabf7" };
@@ -697,9 +872,15 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
     ctx.setFillColor(accessory ? new Color("#ffffff", 0.15 + 0.12 * band.strength) : new Color(color, 0.35));
     ctx.fillRect(new Rect(x(from), pad.top, x(to) - x(from), plotH));
     if (!compact && x(to) - x(from) >= 34) {
-      ctx.setTextColor(accessory ? Color.white() : new Color(color));
-      ctx.setTextAlignedCenter();
-      ctx.drawTextInRect(band.label, new Rect(x(from) - 20, 0, x(to) - x(from) + 40, 20));
+      if (accessory) {
+        ctx.setTextColor(Color.white());
+        ctx.setTextAlignedCenter();
+        ctx.drawTextInRect(band.label, new Rect(x(from) - 20, 0, x(to) - x(from) + 40, 20));
+      } else {
+        // 帯の色で塗った下地に書く(黄色の文字は明るい背景で読めないため。2026-12-03)。濃い色だけ白い文字
+        const cx = Math.max(x(from), Math.min(x(to), (x(from) + x(to)) / 2));
+        drawChip(ctx, band.label, cx, pad.top / 2, fontSize - 2, { bold: true, fill: new Color(color), color: band.strength === 3 && !band.up ? Color.white() : new Color("#1c1c1e") });
+      }
     }
   }
 
@@ -731,34 +912,30 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
   }
 
   // 縦軸(上と下の値。上の値のすぐ下に単位。ロック画面と小さなグラフは狭いので出さない)。
-  // 文字は絵の右端にそろえる(右の余白を空けない。2026-12-03 ユーザー要望)。グラフの中に置くときは、薄い下地を敷いて読みやすく
+  // 文字は絵の右端にそろえる(右の余白を空けない。2026-12-03 ユーザー要望)。グラフの中に置くときは、塗りつぶした下地に白い文字で
+  // (2026-12-03 実機で、灰色の文字が色の帯に溶けて読めなかった)
   if (!accessory && !compact) {
-    ctx.setTextAlignedRight();
-    const backing = insideLabels ? ip.backing : null;
-    const right = insideLabels ? pad.left + plotW - 4 : width;
+    const right = insideLabels ? pad.left + plotW - 3 : width;
     // 文字の上下が絵の外に出て切れないよう、中心を絵の中に収める(2026-12-03 実機で一番下の値が切れていた)
     const label = (text, cy, size) => {
       const c = Math.max(size * 0.7 + 1, Math.min(height - size * 0.7 - 1, cy));
-      ctx.setFont(Font.systemFont(size));
-      if (backing) {
-        const w2 = text.length * size * 0.62 + 10;
-        ctx.setFillColor(backing);
-        const b = new Path();
-        b.addRoundedRect(new Rect(right - w2 + 4, c - size * 0.65, w2, size * 1.3), 5, 5);
-        ctx.addPath(b);
-        ctx.fillPath();
+      if (insideLabels) {
+        drawChip(ctx, text, right, c, size, { align: "right" });
+        return;
       }
+      ctx.setFont(Font.systemFont(size));
+      ctx.setTextAlignedRight();
       ctx.setTextColor(ink);
       ctx.drawTextInRect(text, new Rect(right - 120, c - size * 0.62, 119, size * 1.4));
     };
     label(String(max), pad.top + fontSize * 0.2, fontSize);
-    label(chart.unit || "", pad.top + fontSize * 1.35, fontSize - 4);
+    label(chart.unit || "", pad.top + fontSize * 1.6, fontSize - 3);
     label(String(min), pad.top + plotH - fontSize * 0.2, fontSize);
     // 点線の横線の値(上下の値より小さい文字で。2026-12-03 ユーザー決定)。上下の値・単位と重なるものは出さない
-    const small = fontSize - 4;
+    const small = fontSize - 2;
     for (let v = Math.ceil(min / 5) * 5; v <= max; v += 5) {
       const ly = y(v);
-      if (ly < pad.top + fontSize * 2 + small || ly > pad.top + plotH - fontSize - small) continue;
+      if (ly < pad.top + fontSize * 2.3 + small || ly > pad.top + plotH - fontSize - small) continue;
       label(String(v), ly, small);
     }
     ctx.setFont(Font.systemFont(fontSize));
@@ -820,14 +997,19 @@ function drawChart(chart, range, now, width, height, accessory, compact = false,
           ctx.strokePath();
         }
       }
-      ctx.setTextAlignedCenter();
-      let ly = pad.top + 4;
-      for (const line of day.lines) {
-        const color = line.tone === "warn" ? new Color("#e8590c") : line.tone === "main" ? ink : ip.sub;
-        ctx.setFont(line.tone === "sub" ? Font.systemFont(16) : Font.boldSystemFont(18));
-        ctx.setTextColor(color);
-        ctx.drawTextInRect(line.text || "", new Rect(box.x, ly, box.w, 24));
-        ly += 22;
+      // その日の段階と時刻は、塗りつぶした下地に書く(色の帯の上でも読めるように)。
+      // 線にかぶらないよう、その日の線が上半分にあれば下に、下半分にあれば上に置く
+      const values = chart.points.filter(([t]) => day.from && t >= day.from && t <= day.to).map(([, v]) => y(v));
+      const mean = values.length ? values.reduce((a, b) => a + b, 0) / values.length : pad.top + plotH;
+      const atBottom = mean < pad.top + plotH / 2;
+      const rowH = 26;
+      const lines = day.lines.filter((l) => l.text);
+      let cy = atBottom ? pad.top + plotH - 6 - rowH * (lines.length - 0.5) : pad.top + 6 + rowH / 2;
+      for (const line of lines) {
+        const warn = line.tone === "warn";
+        const size = line.tone === "sub" ? 15 : 17;
+        drawChip(ctx, line.text, box.x + box.w / 2, cy, size, { bold: line.tone !== "sub", fill: warn ? ip.chipWarn : ip.chip });
+        cy += rowH;
       }
     });
   }
@@ -923,6 +1105,40 @@ async function loadWidgetImage(origin, key, data) {
   }
 }
 
+/** 短い文字の目印(URL ごとにファイルを分けるため) */
+function hashText(text) {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+/**
+ * 外部のアプリを開くボタンのアイコン(版ごと・URL ごとに保存して使い回す。古いものは消す)。
+ * 設定で登録した画像は SABU6 から(合言葉が必要)、無ければ機能が宣言した https の画像を直接読む。
+ */
+async function loadLinkIcon(origin, key, link) {
+  if (!link.icon) return null;
+  const stored = link.icon.version !== undefined;
+  const { fm, dir } = files();
+  const prefix = `${LINK_PREFIX}${link.id}-`;
+  const file = fm.joinPath(dir, `${prefix}${stored ? `v${link.icon.version}` : `u${hashText(link.icon.url)}`}`);
+  if (fm.fileExists(file)) return Image.fromFile(file);
+  try {
+    const r = new Request(stored ? `${origin}/api/widget/link-icon/${encodeURIComponent(link.id)}` : link.icon.url);
+    if (stored) r.headers = { Authorization: `Bearer ${key}`, "User-Agent": "SABU6-Widget" };
+    r.timeoutInterval = 15;
+    const bytes = await r.load();
+    if (r.response.statusCode !== 200) return null;
+    for (const name of fm.listContents(dir)) {
+      if (name.startsWith(prefix)) fm.remove(fm.joinPath(dir, name));
+    }
+    fm.write(file, bytes);
+    return Image.fromData(bytes);
+  } catch (e) {
+    return null;
+  }
+}
+
 /** ウィジェットを作る。family は大きさ(アプリの中でのプレビューでは、選んだ大きさ) */
 async function buildWidget(origin, family, parameter) {
   const w = new ListWidget();
@@ -966,10 +1182,12 @@ async function buildWidget(origin, family, parameter) {
     renderCharacterFull(w, data, image, image ? null : await loadCharacter(origin, key, data), family || "medium");
   } else if (family === "small") {
     renderSmall(w, data, now);
-  } else if (family === "large") {
-    renderLarge(w, data, now);
   } else {
-    renderMedium(w, data, now);
+    // 中・大・特大は、上の段の右に外部のアプリのアイコンを出す(先に読んでおく)
+    data.linkImages = await Promise.all((data.links || []).slice(0, 2).map(async (link) => ({ link, image: await loadLinkIcon(origin, key, link) })));
+    if (family === "extraLarge") renderExtraLarge(w, data, now);
+    else if (family === "large") renderLarge(w, data, now);
+    else renderMedium(w, data, now);
   }
   // 通信できずに前回の値を出しているときは、その時刻を添える
   if (now - result.savedAt > STALE_MS && !accessory) {
@@ -1016,6 +1234,7 @@ async function runInApp(origin) {
     ["ホーム画面(中・さぶろーが出るとき)", "medium", "さぶろー"],
     ["ホーム画面(中)", "medium", ""],
     ["ホーム画面(大)", "large", ""],
+    ...(typeof Device !== "undefined" && Device.isPad && Device.isPad() ? [["ホーム画面(特大・iPad)", "extraLarge", ""]] : []),
     ["気圧などのグラフ(中)", "medium", "グラフ"],
     ["グラフ(ロック画面)", "accessoryRectangular", "グラフ"],
   ];
@@ -1052,6 +1271,7 @@ async function runInApp(origin) {
     if (family === "accessoryRectangular") await w.presentAccessoryRectangular();
     else if (family === "small") await w.presentSmall();
     else if (family === "large") await w.presentLarge();
+    else if (family === "extraLarge") await w.presentExtraLarge();
     else await w.presentMedium();
   }
 }
@@ -1104,5 +1324,5 @@ async function main(options) {
 module.exports = {
   main,
   // テスト用(Node から純粋な計算だけを呼ぶ)
-  _test: { runUrl, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
+  _test: { runUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
 };

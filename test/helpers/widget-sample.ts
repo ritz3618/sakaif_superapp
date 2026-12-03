@@ -67,6 +67,7 @@ export function sampleResponse(scene: SampleScene): { now: number; data: WidgetR
       images: scene === "calm" ? [{ id: 1 }, { id: 2 }] : [],
       idleCharacter: true,
       overlay: "headline",
+      links: [{ id: "piyolog", label: "ぴよログ", url: "https://www.piyolog.com/app/piyolog/link/", icon: { version: 1 } }],
     },
   };
 }

@@ -296,6 +296,9 @@ class ListWidget extends WidgetStack {
   async presentLarge() {
     this.presented = "large";
   }
+  async presentExtraLarge() {
+    this.presented = "extraLarge";
+  }
   async presentAccessoryRectangular() {
     this.presented = "accessoryRectangular";
   }
@@ -306,6 +309,8 @@ export const FAMILY_SIZE: Record<string, [number, number]> = {
   small: [158, 158],
   medium: [338, 158],
   large: [338, 354],
+  // iPad(11インチ級、834×1194)の特大。Apple の HIG の Device の値
+  extraLarge: [628, 300],
   accessoryRectangular: [160, 72],
   accessoryInline: [234, 26],
   accessoryCircular: [72, 72],
@@ -381,6 +386,8 @@ export interface MockOptions {
   /** URL ごとの応答 */
   respond: (url: string, headers: Record<string, string>) => { status: number; body: string };
   files?: Map<string, string>;
+  /** 端末の画面(pt)。指定すると Device を用意する */
+  device?: { width: number; height: number; isPad: boolean };
   /** URL で開かれたときの値(scriptable:///run/…?sabu6open=…) */
   queryParameters?: Record<string, string>;
 }
@@ -452,6 +459,9 @@ export async function runWidgetScript(
     },
     args: { widgetParameter: options.parameter ?? null, queryParameters: options.queryParameters ?? {} },
     Safari: { open: (url: string) => void opened.push(url) },
+    ...(options.device
+      ? { Device: { screenSize: () => ({ width: options.device!.width, height: options.device!.height }), isPad: () => options.device!.isPad } }
+      : {}),
     Script: {
       name: () => "SABU6",
       setWidget: (w: unknown) => {

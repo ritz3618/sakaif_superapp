@@ -236,6 +236,20 @@ export interface WidgetResponse {
   idleCharacter: boolean;
   /** さぶろーの画像の上に重ねて出すもの(開発者向け設定。見た目を試すため) */
   overlay: WidgetOverlay;
+  /**
+   * 外部のアプリを開くボタン(機能の headerLink。中・大・特大の上の段の右に、アイコンで出す。2026-12-03 ユーザー要望)。
+   * icon: 設定の「アイコン」で登録した画像があれば { version }(/api/widget/link-icon/<id> から取る)、
+   * 無ければ機能が宣言した https の画像 { url }、どちらも無ければ null(名前の文字を出す)。
+   */
+  links: WidgetLink[];
+}
+
+export interface WidgetLink {
+  /** 機能の ID */
+  id: string;
+  label: string;
+  url: string;
+  icon: { version: number } | { url: string } | null;
 }
 
 /** さぶろーの画像の上に重ねるもの。none: 画像だけ / headline: 名前と生後日数 / headline_line: それに一言も */
