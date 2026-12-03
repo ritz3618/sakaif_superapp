@@ -164,6 +164,20 @@ export function PressureView({
         <p className="weather-empty">{state.forecast ? "予報を読み込めていません。" : "地点を登録すると、気圧のグラフが出ます。"}</p>
       )}
 
+      {/* グラフで今以外の時刻を選んでいるときは、どの時刻で記録するかを出す(2026-12-04 ユーザー決定) */}
+      {selected !== null && selected !== currentHour && (
+        <div className="weather-recordat">
+          <span className="weather-recordat__text">
+            {selected < currentHour
+              ? `グラフで選んだ ${Number(dayOf(selected).slice(5, 7))}/${Number(dayOf(selected).slice(8, 10))}(${weekday(dayOf(selected))}) ${hourOf(selected)}時 で記録します`
+              : "先の時刻を選んでいるため、今の時刻で記録します"}
+          </span>
+          <button type="button" className="button--secondary button--small" onClick={() => setSelected(null)}>
+            今に戻す
+          </button>
+        </div>
+      )}
+
       <SymptomButtons
         symptoms={state.symptoms}
         active={state.active}
@@ -171,6 +185,7 @@ export function PressureView({
         now={now}
         onActive={onActive}
         hasPlace={state.placeId !== null}
+        recordAt={selected !== null && selected < currentHour ? selected : null}
       />
 
       <div className="weather-talk">
