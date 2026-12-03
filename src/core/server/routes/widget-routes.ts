@@ -147,7 +147,7 @@ export async function buildWidgetResponse(
       if (!def) continue;
       charts.push({ ...value, id: `${meta.id}.${value.key}`, label: def.label, path });
     }
-    for (const f of data.forecasts ?? []) forecasts.push({ ...f, id: `${meta.id}.${f.key}`, path });
+    for (const f of data.forecasts ?? []) forecasts.push({ ...f, id: `${meta.id}.${f.key}`, path: `${path}${f.subPath ?? ""}` });
     for (const text of data.alerts ?? []) alerts.push({ text, path });
     headline.push(...(data.headline ?? []));
     for (const candidate of data.lines ?? []) {

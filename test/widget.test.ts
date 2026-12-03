@@ -655,3 +655,31 @@ describe("大サイズの予報の段", () => {
     }
   });
 });
+
+describe("大サイズの気圧のグラフと天気の欄の時刻をそろえる", () => {
+  it("天気の欄の真ん中が、グラフの上でその欄の時刻になる", () => {
+    const s = script as unknown as {
+      forecastLayout(f: unknown, w: number): { slotW: number; shift: number };
+      alignedRange(f: unknown, w: number): { from: number; to: number };
+    };
+    const first = Date.parse("2026-12-03T03:00:00Z"); // 日本時間 12時
+    const forecast = {
+      slots: Array.from({ length: 8 }, (_, i) => ({ at: first + i * 3 * HOUR_MS, label: "", icon: "", lines: [] })),
+      days: [{}, {}],
+    };
+    const { slotW, shift } = s.forecastLayout(forecast, 660);
+    const { from, to } = s.alignedRange(forecast, 660);
+    const xOf = (t: number) => ((t - from) / (to - from)) * 660;
+    for (let i = 0; i < 8; i++) {
+      expect(xOf(first + i * 3 * HOUR_MS)).toBeCloseTo(i * slotW - shift + slotW / 2, 6);
+    }
+    // 右端の日の欄の上も、同じ縮尺で先の時刻まで続く
+    expect(to - from).toBeGreaterThan(24 * HOUR_MS);
+  });
+
+  it("天気の段は、押すとさぶーるの「天気」の画面(/weather/forecast/)を開く", () => {
+    const { data } = sampleResponse("feeding");
+    // 共通部分は、機能のホームの後ろに subPath を付ける(サンプルは共通部分を通らないので、機能が返す値で確かめる)
+    expect(data.forecasts[0]!.subPath).toBe("forecast/");
+  });
+});

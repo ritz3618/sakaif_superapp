@@ -133,6 +133,7 @@ export function weatherForecast(points: readonly HourPoint[], now: number, place
     const kind = summarizeDay(block.map((p) => p.weather))?.main ?? null;
     const rain = block.map((p) => p.precipitation).filter((v): v is number => v !== null);
     slots.push({
+      at,
       // 0時は日付(気圧のグラフと同じ)
       label: h === 0 ? monthDay(at) : `${h}時`,
       icon: weatherEmoji(kind, block[0]!.isDay),
@@ -162,7 +163,8 @@ export function weatherForecast(points: readonly HourPoint[], now: number, place
     });
   }
   if (slots.length === 0 && days.length === 0) return null;
-  return { key: "weather", title: placeName ? `📍${placeName}` : null, slots, days };
+  // 押すと、さぶーるの「天気」の画面を開く(2026-12-03 ユーザー決定)
+  return { key: "weather", title: placeName ? `📍${placeName}` : null, subPath: "forecast/", slots, days };
 }
 
 /** 日本時間の「12/4」 */

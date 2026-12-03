@@ -437,11 +437,13 @@ function renderInfoRow(w, data, item, now, c, withMiniChart) {
 function renderLarge(w, data, now) {
   renderMedium(w, data, now, !data.charts[0], false);
   const chart = data.charts[0];
+  const forecast = data.forecasts && data.forecasts[0];
   if (chart) {
     w.addSpacer(6);
-    renderChart(w, chart, data, now, "large", false);
+    // 天気の段があれば、グラフの時刻を天気の欄にそろえる
+    const range = forecast && forecast.slots.length > 0 ? alignedRange(forecast, LARGE_CANVAS_W) : null;
+    renderChart(w, chart, data, now, "large", false, range);
   }
-  const forecast = data.forecasts && data.forecasts[0];
   if (forecast) {
     w.addSpacer(6);
     renderForecast(w, data, forecast, palette(false));
@@ -461,23 +463,68 @@ function renderForecast(w, data, forecast, c) {
   }
   const image = drawForecast(forecast);
   if (!image) return;
-  const img = w.addImage(image);
-  img.resizable = true;
-  img.applyFittingContentMode();
+  const img = addFullWidthImage(w, image, image.size.width, image.size.height);
   img.url = itemUrl(data, forecast.path);
 }
 
-/** 予報の段の絵(幅 660、2倍の大きさで描く。大サイズの幅 約330pt に合う) */
-function drawForecast(forecast) {
-  const lines = Math.max(0, ...forecast.slots.map((s) => s.lines.length), ...forecast.days.map((d) => d.lines.length));
-  const width = 660;
-  const rowH = { label: 22, icon: 34, line: 24 };
-  const height = rowH.label + rowH.icon + lines * rowH.line + 8;
+/** 大サイズの絵の幅(2倍の大きさで描き、ウィジェットの中の幅に合わせて縮める) */
+const LARGE_CANVAS_W = 660;
+
+/**
+ * 予報の段の並び(天気の段と、大サイズの気圧のグラフで共通に使う)。
+ * slotW は3時間の欄の幅、shift は欄の並びを左へずらす量(左端の文字を絵の左端に寄せ、左右の余白をそろえる)。
+ */
+function forecastLayout(forecast, width) {
   const dayW = 86;
   const gap = 8;
   const daysW = forecast.days.length * dayW + Math.max(0, forecast.days.length - 1) * gap;
   const slotsW = width - (daysW > 0 ? daysW + 12 : 0);
   const slotW = forecast.slots.length > 0 ? Math.min(66, slotsW / forecast.slots.length) : 0;
+  const shift = Math.max(0, (slotW - 44) / 2);
+  return { dayW, gap, daysW, slotW, shift };
+}
+
+/**
+ * 大サイズの気圧のグラフの時刻の幅を、天気の欄にそろえる(2026-12-03 ユーザー要望)。
+ * 欄の真ん中が、その欄の時刻(例: 15時)になるように、絵の左端と右端の時刻を決める。
+ */
+function alignedRange(forecast, width) {
+  const { slotW, shift } = forecastLayout(forecast, width);
+  const first = forecast.slots[0].at;
+  const at = (x) => first + ((x + shift) / slotW - 0.5) * 3 * HOUR;
+  return { from: at(0), to: at(width) };
+}
+
+/**
+ * ウィジェットの中の幅(pt)。Apple の HIG の大きさの表から、画面の幅で決める(中・大は同じ幅)。分からなければ null。
+ * 絵の幅をこれに合わせ、左右の余白をそろえる(2026-12-03 ユーザー要望)。
+ */
+function widgetInnerWidth() {
+  if (typeof Device === "undefined") return null;
+  const { width, height } = Device.screenSize();
+  const w = Math.min(width, height);
+  const h = Math.max(width, height);
+  const outer = w >= 428 ? 364 : w >= 414 ? (h >= 896 ? 360 : 348) : w >= 390 ? 338 : w >= 375 ? (h >= 812 ? 329 : 321) : w >= 360 ? 329 : 292;
+  return outer - 28;
+}
+
+/** 絵を、ウィジェットの中の幅いっぱいに置く */
+function addFullWidthImage(w, image, canvasW, canvasH) {
+  const img = w.addImage(image);
+  img.resizable = true;
+  const inner = widgetInnerWidth();
+  if (inner) img.imageSize = new Size(inner, (inner * canvasH) / canvasW);
+  else img.applyFittingContentMode();
+  return img;
+}
+
+/** 予報の段の絵(幅 660、2倍の大きさで描く) */
+function drawForecast(forecast) {
+  const lines = Math.max(0, ...forecast.slots.map((s) => s.lines.length), ...forecast.days.map((d) => d.lines.length));
+  const width = LARGE_CANVAS_W;
+  const rowH = { label: 22, icon: 34, line: 24 };
+  const height = rowH.label + rowH.icon + lines * rowH.line + 8;
+  const { dayW, gap, daysW, slotW, shift } = forecastLayout(forecast, width);
   const ctx = new DrawContext();
   ctx.size = new Size(width, height);
   ctx.opaque = false;
@@ -505,9 +552,7 @@ function drawForecast(forecast) {
     }
   };
 
-  // 左右の余白をそろえる(2026-12-03 ユーザー要望): 欄の中の文字は真ん中寄せなので、そのままだと左端の文字が内側に寄って、
-  // 右端までの日の欄より左の余白が大きく見える。欄の並びを、文字の左端が絵の左端に来るくらいまで左へずらす
-  const shift = Math.max(0, (slotW - 44) / 2);
+  // 欄の中の文字は真ん中寄せなので、欄の並びを左へずらし、左端の文字を絵の左端に寄せる(forecastLayout の shift)
   forecast.slots.forEach((slot, i) => {
     const x = i * slotW - shift;
     if (slot.current) {
@@ -534,18 +579,28 @@ function drawForecast(forecast) {
 }
 
 /** グラフのウィジェット(Parameter にグラフの名前を書いたもの) */
-function renderChart(w, chart, data, now, family, standalone) {
+function renderChart(w, chart, data, now, family, standalone, alignRange = null) {
   const accessory = family === "accessoryRectangular";
   const c = palette(accessory);
-  if (standalone) w.url = itemUrl(data, chart.path);
-  addLabel(w, chart.title, accessory ? Font.boldSystemFont(12) : Font.semiboldSystemFont(12), c.text);
+  const url = itemUrl(data, chart.path);
+  if (standalone) w.url = url;
+  const title = addLabel(w, chart.title, accessory ? Font.boldSystemFont(12) : Font.semiboldSystemFont(12), c.text);
+  if (!standalone) title.url = url;
   w.addSpacer(accessory ? 2 : 4);
-  const size = { small: [300, 220], accessoryRectangular: [320, 104], medium: [640, 230], large: [640, 227] }[family] || [640, 230];
-  const image = drawChart(chart, chartWindow(family, now), now, size[0], size[1], accessory);
+  // 大サイズで天気の欄にそろえるときは、天気の段と同じ幅の絵にし、縦軸の値はグラフの中の右端に置く
+  const size = alignRange
+    ? [LARGE_CANVAS_W, 230]
+    : { small: [300, 220], accessoryRectangular: [320, 104], medium: [640, 230], large: [640, 227] }[family] || [640, 230];
+  const image = drawChart(chart, alignRange || chartWindow(family, now), now, size[0], size[1], accessory, false, !!alignRange);
   if (!image) return addLabel(w, "グラフの値がありません", Font.systemFont(11), c.sub);
-  const img = w.addImage(image);
-  img.resizable = true;
-  img.applyFittingContentMode();
+  if (accessory || family === "small") {
+    const img = w.addImage(image);
+    img.resizable = true;
+    img.applyFittingContentMode();
+    return;
+  }
+  // 押すと、そのグラフの機能の画面(2026-12-03 ユーザー決定)
+  addFullWidthImage(w, image, size[0], size[1]).url = url;
 }
 
 const BAND_COLORS = { 3: "#e8590c", 2: "#f59f00", 1: "#ffd43b", up: "#4dabf7" };
@@ -554,7 +609,7 @@ const BAND_COLORS = { 3: "#e8590c", 2: "#f59f00", 1: "#ffd43b", up: "#4dabf7" };
  * グラフを描いた画像(1本の線、注意の帯、今の時刻の縦線、3時間ごとの薄い縦線と6時間ごとの目盛り、5hPa ごとの薄い点線)。
  * compact は中サイズの下の段に置く小さなグラフ(文字を出さない)。
  */
-function drawChart(chart, range, now, width, height, accessory, compact = false) {
+function drawChart(chart, range, now, width, height, accessory, compact = false, insideLabels = false) {
   const points = chart.points.filter(([t]) => t >= range.from && t <= range.to);
   if (points.length < 2) return null;
   const { min, max } = valueRange(points.map(([, v]) => v));
@@ -562,7 +617,9 @@ function drawChart(chart, range, now, width, height, accessory, compact = false)
     ? { left: 0, right: 0, top: 4, bottom: 4 }
     : accessory
       ? { left: 2, right: 0, top: 26, bottom: 30 }
-      : { left: 2, right: 50, top: 22, bottom: 28 };
+      : insideLabels
+        ? { left: 0, right: 0, top: 22, bottom: 28 }
+        : { left: 2, right: 44, top: 22, bottom: 28 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
   const x = (t) => pad.left + ((t - range.from) / (range.to - range.from)) * plotW;
@@ -617,23 +674,33 @@ function drawChart(chart, range, now, width, height, accessory, compact = false)
     }
   }
 
-  // 縦軸(上と下の値。上の値のすぐ下に単位。ロック画面と小さなグラフは狭いので出さない)
-  ctx.setTextAlignedLeft();
+  // 縦軸(上と下の値。上の値のすぐ下に単位。ロック画面と小さなグラフは狭いので出さない)。
+  // 文字は絵の右端にそろえる(右の余白を空けない。2026-12-03 ユーザー要望)。グラフの中に置くときは、薄い下地を敷いて読みやすく
   if (!accessory && !compact) {
-    ctx.drawTextInRect(String(max), new Rect(pad.left + plotW + 6, pad.top - 10, pad.right, 20));
-    ctx.setFont(Font.systemFont(fontSize - 3));
-    ctx.drawTextInRect(chart.unit || "", new Rect(pad.left + plotW + 6, pad.top + 8, pad.right, 18));
-    ctx.setFont(Font.systemFont(fontSize));
-    ctx.drawTextInRect(String(min), new Rect(pad.left + plotW + 6, pad.top + plotH - 10, pad.right, 20));
+    ctx.setTextAlignedRight();
+    const backing = insideLabels ? Color.dynamic(new Color("#ffffff", 0.75), new Color("#1c1c1e", 0.75)) : null;
+    const label = (text, cy, size) => {
+      ctx.setFont(Font.systemFont(size));
+      if (backing) {
+        const w2 = text.length * size * 0.62 + 8;
+        ctx.setFillColor(backing);
+        ctx.fillRect(new Rect(width - w2, cy - size / 2 - 1, w2, size + 4));
+      }
+      ctx.setTextColor(ink);
+      ctx.drawTextInRect(text, new Rect(width - 120, cy - size / 2 - 2, 118, size + 6));
+    };
+    label(String(max), pad.top, fontSize);
+    label(chart.unit || "", pad.top + fontSize, fontSize - 3);
+    label(String(min), pad.top + plotH, fontSize);
     // 点線の横線の値(上下の値より小さい文字で。2026-12-03 ユーザー決定)。上下の値・単位と重なるものは出さない
     const small = fontSize - 4;
-    ctx.setFont(Font.systemFont(small));
     for (let v = Math.ceil(min / 5) * 5; v <= max; v += 5) {
       const ly = y(v);
-      if (ly < pad.top + 8 + small + 6 || ly > pad.top + plotH - small - 4) continue;
-      ctx.drawTextInRect(String(v), new Rect(pad.left + plotW + 6, ly - small / 2 - 2, pad.right, small + 4));
+      if (ly < pad.top + fontSize + small + 6 || ly > pad.top + plotH - small - 4) continue;
+      label(String(v), ly, small);
     }
     ctx.setFont(Font.systemFont(fontSize));
+    ctx.setTextAlignedCenter();
   }
 
   // 線
@@ -898,5 +965,5 @@ async function main(options) {
 module.exports = {
   main,
   // テスト用(Node から純粋な計算だけを呼ぶ)
-  _test: { sinceLine, openLabel, showsCharacter, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
+  _test: { forecastLayout, alignedRange, sinceLine, openLabel, showsCharacter, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
 };
