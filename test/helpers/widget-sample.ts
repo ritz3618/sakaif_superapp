@@ -34,7 +34,7 @@ export function sampleResponse(scene: SampleScene): { now: number; data: WidgetR
       birthDate: "2026-10-18",
       feeding: { at: now - (scene === "feeding" ? 170 : 70) * MINUTE, value: 120, unit: "ml" },
       diaper: { at: now - 45 * MINUTE },
-      sleep: { at: now - 50 * MINUTE, type: "WakeUp" },
+      sleep: { at: now - 50 * MINUTE, type: scene === "feeding" ? "Sleep" : "WakeUp" },
       feedingIntervalMinutes: 180,
       diaperIntervalMinutes: 180,
       activityLimitMinutes: 90,
