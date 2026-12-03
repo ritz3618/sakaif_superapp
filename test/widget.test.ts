@@ -603,6 +603,8 @@ describe("大サイズの予報の段", () => {
       humidity: 50,
       isDay: h % 24 >= 6 && h % 24 < 17,
       resolution: "fine",
+      // 降水確率: 今日の12〜15時は 43〜63%、明日は最大 34%、今日の0〜3時は値なし
+      precipProbability: h < 3 ? null : h < 24 ? (h >= 12 && h < 15 ? 43 + (h - 12) * 10 : 4) : 34,
     }));
     const f = weatherForecast(points, DAY0 + 10 * HOUR_MS)!;
     expect(f.slots.map((s) => s.label)).toEqual(["0時", "3時", "6時", "9時", "12時", "15時", "18時", "21時"]);
@@ -611,7 +613,9 @@ describe("大サイズの予報の段", () => {
     expect(f.slots[3]).toMatchObject({ label: "9時", text: "10°" });
     expect(f.slots[3]!.past).toBeUndefined(); // 9〜12時は、10時にはまだ過ぎていない
     expect(f.slots[4]).toMatchObject({ icon: "☔", text: "11°" });
-    expect(f.aside).toEqual({ label: "明日", icon: "☁️", text: "18°/10°" });
+    expect(f.aside).toEqual({ label: "明日", icon: "☁️", text: "18°/10°", sub: "30%" });
+    // 欄ごとの降水確率は、その3時間の中でいちばん高い値を 10% 単位で
+    expect(f.slots.map((s) => s.sub)).toEqual([null, "0%", "0%", "0%", "60%", "0%", "0%", "0%"]);
     expect(f.title).toBeNull();
     expect(weatherForecast(points, DAY0 + 10 * HOUR_MS, "自宅")!.title).toBe("📍自宅");
     expect(weatherEmoji(null, true)).toBe("・");

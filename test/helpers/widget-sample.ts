@@ -26,7 +26,7 @@ export function sampleResponse(scene: SampleScene): { now: number; data: WidgetR
     const at = hour0 + h * HOUR_MS;
     const jstHour = new Date(at + 9 * HOUR_MS).getUTCHours();
     const kinds = ["clear", "partly", "cloudy", "rain"] as const;
-    return { at, pressure: base - drop, temperature: 8 + Math.round(6 * Math.sin(((jstHour - 8) / 24) * 2 * Math.PI)), weather: kinds[Math.floor((h + 30) / 7) % 4]!, precipitation: 0, humidity: 50, isDay: jstHour >= 6 && jstHour < 17, resolution: "fine" };
+    return { at, pressure: base - drop, temperature: 8 + Math.round(6 * Math.sin(((jstHour - 8) / 24) * 2 * Math.PI)), weather: kinds[Math.floor((h + 30) / 7) % 4]!, precipitation: 0, humidity: 50, isDay: jstHour >= 6 && jstHour < 17, resolution: "fine", precipProbability: Math.abs(h * 17) % 70 };
   });
   const piyolog = piyologWidget(
     {

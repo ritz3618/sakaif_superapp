@@ -6,7 +6,7 @@
  * - 一言: 気圧の画面の吹き出しの、さぶろーのひとこと(comments.ts。ユーザー確認済み)をそのまま使う(2026-12-01 ユーザー決定)。
  */
 import type { FeatureWidgetData, WidgetBand, WidgetForecast, WidgetItemValue } from "../../../core/shared/widget";
-import { jstDayOf, summarizeDay, summarizeDays } from "./weather-kind";
+import { jstDayOf, popBetween, roundPop, summarizeDay, summarizeDays } from "./weather-kind";
 import { commentLine } from "./comments";
 import { formatChange, HOUR_MS, LEVEL_LABEL, LEVEL_RANK, pressureAt } from "./judge";
 import { dayWord, fineBands, hourLabel, jstDayStart, todaySituation } from "./summary";
@@ -111,6 +111,8 @@ const temp = (v: number | null) => (v === null ? "—" : `${Math.round(v)}°`);
 /**
  * 予報の段(大サイズの気圧のグラフの下。2026-12-03 ユーザー決定)。title に地点の名前(どこの天気か)を出す。
  * 今日の0・3・6…21時の8欄(その時刻からの3時間の天気と、その時刻の気温。過ぎた欄は薄く)と、右に小さく明日(天気と最高・最低)。
+ * 降水確率も添える(2026-12-03 ユーザー決定): 欄はその3時間の中でいちばん高い値、明日は1日の中でいちばん高い値。
+ * どちらも 10% 単位で、さぶーるの画面と同じ Open-Meteo の通常の予報の値(気象庁のモデルには降水確率が無いため)。
  * 予報の値が無い欄は出さない。
  */
 export function weatherForecast(points: readonly HourPoint[], now: number, placeName = ""): WidgetForecast | null {
@@ -122,10 +124,12 @@ export function weatherForecast(points: readonly HourPoint[], now: number, place
     const block = [0, 1, 2].map((i) => byTime.get(at + i * HOUR_MS)).filter((p): p is HourPoint => !!p);
     if (block.length === 0) continue;
     const kind = summarizeDay(block.map((p) => p.weather))?.main ?? null;
+    const pop = popBetween(points, at, at + 3 * HOUR_MS);
     slots.push({
       label: `${h}時`,
       icon: weatherEmoji(kind, block[0]!.isDay),
       text: temp(block[0]!.temperature),
+      sub: pop === null ? null : `${pop}%`,
       ...(at + 3 * HOUR_MS <= now ? { past: true } : {}),
     });
   }
@@ -135,7 +139,14 @@ export function weatherForecast(points: readonly HourPoint[], now: number, place
     key: "weather",
     title: placeName ? `📍${placeName}` : null,
     slots,
-    aside: tomorrow ? { label: "明日", icon: weatherEmoji(tomorrow.weather?.main ?? null, true), text: `${temp(tomorrow.max)}/${temp(tomorrow.min)}` } : null,
+    aside: tomorrow
+      ? {
+          label: "明日",
+          icon: weatherEmoji(tomorrow.weather?.main ?? null, true),
+          text: `${temp(tomorrow.max)}/${temp(tomorrow.min)}`,
+          sub: roundPop(tomorrow.popMax) === null ? null : `${roundPop(tomorrow.popMax)}%`,
+        }
+      : null,
   };
 }
 
