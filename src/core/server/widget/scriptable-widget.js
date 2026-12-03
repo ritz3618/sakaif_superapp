@@ -220,8 +220,23 @@ function addMain(stack, item, font, color, now, withText = true) {
   return addLabel(stack, staticMain(item, now, withText), font, color);
 }
 
+/**
+ * 押したときの URL。Safari で開く設定ならその画面の URL。それ以外(webapp:// やショートカット経由)は、
+ * iPhone が webapp:// の後ろのパスを使わず、どこを押しても同じ画面になるので(2026-12-03 実機で確認)、
+ * いったんこのスクリプトを開き(scriptable:///run/…)、SABU6 に「次に開く画面」を伝えてから SABU6 を開く(openFromWidget)。
+ */
 function itemUrl(data, path) {
-  return buildOpenUrl(data.open.template, data.open.host, path, data.open.shortcutName);
+  if (data.open.template.startsWith("https:")) return buildOpenUrl(data.open.template, data.open.host, path, data.open.shortcutName);
+  return runUrl(scriptName(), path);
+}
+
+/** このスクリプトを、開く画面のパスを付けて動かす URL */
+function runUrl(name, path) {
+  return `scriptable:///run/${encodeURIComponent(name)}?sabu6open=${encodeURIComponent(path)}`;
+}
+
+function scriptName() {
+  return typeof Script !== "undefined" && Script.name ? Script.name() : "SABU6";
 }
 
 // ---- 大きさごとの描き方 ----
@@ -1016,14 +1031,16 @@ async function runInApp(origin) {
       "見たい大きさを選ぶか、押したときの動きを試してください。",
     ].join("\n");
     for (const [label] of previews) a.addAction(label);
-    a.addAction("押したときの動きを試す(ホームを開く)");
+    a.addAction("押したときの動きを試す(機能の中の画面を開く)");
     a.addDestructiveAction("合言葉を入れ直す");
     a.addCancelAction("閉じる");
     const choice = await a.present();
     if (choice === -1) return;
     if (choice === previews.length) {
-      // ウィジェットを押したときと同じ URL を、Scriptable から開く(ウィジェットの更新を待たずに試せる)
-      if (data) Safari.open(itemUrl(data, "/"));
+      // ウィジェットを押したときと同じ流れで開く(ウィジェットの更新を待たずに試せる)。
+      // 画面が移ることを確かめられるよう、機能の中の画面(予報の段やグラフの画面)を開く
+      const path = (data && ((data.forecasts && data.forecasts[0] && data.forecasts[0].path) || (data.charts[0] && data.charts[0].path))) || "/";
+      await openFromWidget(origin, path);
       return;
     }
     if (choice === previews.length + 1) {
@@ -1039,9 +1056,43 @@ async function runInApp(origin) {
   }
 }
 
+/**
+ * ウィジェットを押して、このスクリプトが開かれたとき: SABU6 に「次に開く画面」を伝えてから、設定の開き方で SABU6 を開く。
+ * 伝えられなくても(通信できないなど)、SABU6 は開く(ホームが開くだけ)。
+ */
+async function openFromWidget(origin, path) {
+  const key = readKey();
+  if (key) {
+    try {
+      const r = new Request(`${origin}/api/widget/navigate`);
+      r.method = "POST";
+      r.headers = { Authorization: `Bearer ${key}`, "User-Agent": "SABU6-Widget", "Content-Type": "application/json" };
+      r.body = JSON.stringify({ path });
+      r.timeoutInterval = 8;
+      await r.loadJSON();
+    } catch (e) {
+      // 伝えられなくても開く
+    }
+  }
+  const { fm, dir } = files();
+  const cache = fm.joinPath(dir, DATA_FILE);
+  let open = null;
+  if (fm.fileExists(cache)) open = JSON.parse(fm.readString(cache)).data.open;
+  if (!open && key) {
+    const result = await loadData(origin, key);
+    if (result.data) open = result.data.open;
+  }
+  const host = origin.replace(/^https?:\/\//, "");
+  const template = open ? open.template : "https://{host}{path}";
+  Safari.open(buildOpenUrl(template, open ? open.host : host, path, open ? open.shortcutName : ""));
+}
+
 async function main(options) {
   const origin = String(options.origin).replace(/\/+$/, "");
-  if (config.runsInWidget || config.runsInAccessoryWidget) {
+  const target = args.queryParameters && args.queryParameters.sabu6open;
+  if (config.runsInApp && target) {
+    await openFromWidget(origin, String(target));
+  } else if (config.runsInWidget || config.runsInAccessoryWidget) {
     const w = await buildWidget(origin, config.widgetFamily, args.widgetParameter);
     Script.setWidget(w);
   } else {
@@ -1053,5 +1104,5 @@ async function main(options) {
 module.exports = {
   main,
   // テスト用(Node から純粋な計算だけを呼ぶ)
-  _test: { forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
+  _test: { runUrl, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
 };

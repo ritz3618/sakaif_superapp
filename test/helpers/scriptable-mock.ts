@@ -381,10 +381,18 @@ export interface MockOptions {
   /** URL ごとの応答 */
   respond: (url: string, headers: Record<string, string>) => { status: number; body: string };
   files?: Map<string, string>;
+  /** URL で開かれたときの値(scriptable:///run/…?sabu6open=…) */
+  queryParameters?: Record<string, string>;
 }
 
 /** 本体を、Scriptable の代わりの上で動かす。ウィジェットの大きさのときは、出来たウィジェットを返す */
-export async function runWidgetScript(source: string, origin: string, options: MockOptions): Promise<{ widget: unknown; requests: string[] }> {
+export async function runWidgetScript(
+  source: string,
+  origin: string,
+  options: MockOptions,
+): Promise<{ widget: unknown; requests: string[]; opened: string[]; posted: { url: string; body: string }[] }> {
+  const opened: string[] = [];
+  const posted: { url: string; body: string }[] = [];
   const files = options.files ?? new Map<string, string>();
   const keychain = new Map<string, string>(options.key ? [["sabu6-widget-key", options.key]] : []);
   const requests: string[] = [];
@@ -392,10 +400,13 @@ export async function runWidgetScript(source: string, origin: string, options: M
   class Request {
     headers: Record<string, string> = {};
     timeoutInterval = 60;
+    method = "GET";
+    body = "";
     response: { statusCode?: number } = {};
     constructor(readonly url: string) {}
     private fetch() {
       requests.push(this.url);
+      if (this.method === "POST") posted.push({ url: this.url, body: this.body });
       const r = options.respond(this.url, this.headers);
       this.response = { statusCode: r.status };
       return r.body;
@@ -433,9 +444,16 @@ export async function runWidgetScript(source: string, origin: string, options: M
     Request,
     FileManager: { local: () => fm },
     Keychain: { contains: (k: string) => keychain.has(k), get: (k: string) => keychain.get(k), set: (k: string, v: string) => keychain.set(k, v) },
-    config: { runsInWidget: options.family !== null, runsInAccessoryWidget: !!options.family?.startsWith("accessory"), widgetFamily: options.family },
-    args: { widgetParameter: options.parameter ?? null },
+    config: {
+      runsInApp: options.family === null,
+      runsInWidget: options.family !== null,
+      runsInAccessoryWidget: !!options.family?.startsWith("accessory"),
+      widgetFamily: options.family,
+    },
+    args: { widgetParameter: options.parameter ?? null, queryParameters: options.queryParameters ?? {} },
+    Safari: { open: (url: string) => void opened.push(url) },
     Script: {
+      name: () => "SABU6",
       setWidget: (w: unknown) => {
         widget = w;
       },
@@ -451,5 +469,5 @@ export async function runWidgetScript(source: string, origin: string, options: M
   const names = Object.keys(globals);
   new Function("module", "exports", ...names, source)(module, module.exports, ...names.map((n) => globals[n]));
   await module.exports.main({ origin });
-  return { widget, requests };
+  return { widget, requests, opened, posted };
 }

@@ -40,6 +40,7 @@ import { unreadNotificationCount } from "./notification-routes";
 import { base64UrlToBytes } from "../encoding";
 import { parsePngSize } from "../png";
 import { readDeveloperState } from "./developer-routes";
+import { kvGet, kvSet } from "../kv";
 import widgetScript from "../widget/scriptable-widget.js?raw";
 
 const OPTIONS_KEY = "widgetOptions";
@@ -206,6 +207,29 @@ export function parseJpegSize(bytes: Uint8Array): { width: number; height: numbe
   return null;
 }
 
+/** 預かった「次に開く画面」を使える時間(押してから SABU6 が開くまで) */
+export const WIDGET_NAV_TTL_MS = 60 * 1000;
+
+const navKey = (userId: number) => `widget-nav:${userId}`;
+
+/** 開く画面のパス(「/」か「/英小文字…/」の形だけ。外のサイトへは移らない) */
+export function isWidgetNavPath(path: string): boolean {
+  return path === "/" || (/^\/[a-z0-9][a-z0-9/_-]*\/$/.test(path) && path.length <= 100 && !path.includes("//"));
+}
+
+/** 預かった画面を受け取る(1回だけ。古いものは捨てる) */
+export async function takeWidgetNav(db: D1Database, userId: number, now: number = Date.now()): Promise<string | null> {
+  const raw = await kvGet(db, navKey(userId));
+  if (!raw) return null;
+  await kvSet(db, navKey(userId), "");
+  try {
+    const { path, at } = JSON.parse(raw) as { path: string; at: number };
+    return now - at <= WIDGET_NAV_TTL_MS && isWidgetNavPath(path) ? path : null;
+  } catch {
+    return null;
+  }
+}
+
 function bearer(header: string | undefined): string {
   const m = /^Bearer\s+(\S+)$/i.exec(header?.trim() ?? "");
   return m?.[1] ?? "";
@@ -239,6 +263,19 @@ export function registerWidgetPublicRoutes(app: Hono<AppBindings>, deps: WidgetD
     if (!row) return c.json({ error: "画像が登録されていません" }, 404);
     const png = row.png instanceof ArrayBuffer ? new Uint8Array(row.png) : Uint8Array.from(row.png);
     return new Response(png, { headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } });
+  });
+
+  // ウィジェットを押したときに開く画面を預かる(合言葉が必要。2026-12-03 ユーザー決定)。
+  // iPhone は webapp:// の後ろのパスを使わず、どこを押しても同じ画面が開くため、Scriptable がここに「次に開く画面」を伝えてから
+  // SABU6 を開き、SABU6 は前に出たときに /api/core/widget/navigate で受け取って、その画面へ移る
+  app.post("/api/widget/navigate", async (c) => {
+    const user = await userForWidgetKey(c.env.DB, bearer(c.req.header("Authorization")));
+    if (!user) return c.json({ error: "合言葉が違います", reason: "bad_key" }, 401);
+    const body = (await c.req.json().catch(() => null)) as { path?: unknown } | null;
+    const path = typeof body?.path === "string" ? body.path : "";
+    if (!isWidgetNavPath(path)) return c.json({ error: "開く画面の形が正しくありません" }, 400);
+    await kvSet(c.env.DB, navKey(user.id), JSON.stringify({ path, at: Date.now() }));
+    return c.json({ ok: true });
   });
 
   // ウィジェット用のさぶろーの画像(合言葉が必要。画像は変わらないので、iPhone 側は ID ごとに保存して使い回す)
@@ -333,6 +370,12 @@ export function registerWidgetSettingsRoutes(app: Hono<AppBindings>, features: r
   app.delete("/api/core/widget/images/:id", async (c) => {
     await c.env.DB.prepare("DELETE FROM core_widget_images WHERE id = ?").bind(Number(c.req.param("id"))).run();
     return c.json({ ok: true });
+  });
+
+  // ウィジェットから預かった「次に開く画面」を受け取る(SABU6 が前に出たときに呼ぶ)
+  app.get("/api/core/widget/navigate", async (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({ path: await takeWidgetNav(c.env.DB, c.get("user").id) });
   });
 
   app.put("/api/core/widget/options", async (c) => {
