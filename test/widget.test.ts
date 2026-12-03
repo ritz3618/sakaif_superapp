@@ -706,7 +706,9 @@ describe("上の段のアプリのアイコンと、iPad の特大サイズ", ()
           files,
           respond: (url) => (url.endsWith("/data") ? { status: 200, body: JSON.stringify(data) } : { status: 200, body: "png" }),
         });
-        expect(JSON.stringify(r.widget)).toContain(`"url":"${data.links[0]!.url}"`);
+        // アイコンの押し先は、このスクリプトを動かす URL(そこからアプリのリンクを開く。https を直接付けると SABU6 が開いた)
+        expect(JSON.stringify(r.widget)).toContain('"url":"scriptable:///run/SABU6?sabu6link=piyolog"');
+        expect(JSON.stringify(r.widget)).not.toContain(data.links[0]!.url);
         // 2回目(大)は、保存したアイコンを使う
         const iconRequests = r.requests.filter((u) => u.includes("/api/widget/link-icon/piyolog"));
         expect(iconRequests.length, family).toBe(family === "medium" ? 1 : 0);
@@ -733,6 +735,18 @@ describe("上の段のアプリのアイコンと、iPad の特大サイズ", ()
     }
   });
 
+  it("アイコンを押してスクリプトが開かれたら、SABU6 が返した一覧のリンクだけを開く", async () => {
+    const { data } = sampleResponse("feeding");
+    const files = new Map([["/lib/sabu6-widget-data.json", JSON.stringify({ savedAt: Date.now(), data })]]);
+    const respond = (url: string) => (url.endsWith("/data") ? { status: 200, body: JSON.stringify(data) } : { status: 404, body: "{}" });
+    const ok = await runWidgetScript(scriptSource, origin, { family: null, key: generateWidgetKey(), files, queryParameters: { sabu6link: "piyolog" }, respond });
+    expect(ok.opened).toEqual([data.links[0]!.url]);
+    expect(ok.requests).toEqual([]);
+    // 一覧に無い ID は開かない(取り直しても無ければ何もしない)
+    const ng = await runWidgetScript(scriptSource, origin, { family: null, key: generateWidgetKey(), files, queryParameters: { sabu6link: "https://evil.example/" }, respond });
+    expect(ng.opened).toEqual([]);
+  });
+
   it("特大(iPad)は、左に3項目を縦に、右に気圧のグラフと天気を並べ、文字を大きくする", async () => {
     const { now, data } = sampleResponse("pressure");
     vi.useFakeTimers({ now, toFake: ["Date"] });
@@ -747,7 +761,7 @@ describe("上の段のアプリのアイコンと、iPad の特大サイズ", ()
       expect(html).toMatch(/ミルク[\s\S]*活動[\s\S]*おむつ[\s\S]*<svg[\s\S]*明日/);
       expect(html).toContain("font-size:24px");
       const json = JSON.stringify(r.widget);
-      expect(json).toContain(data.links[0]!.url);
+      expect(json).toContain("sabu6link=piyolog");
       expect(json).toContain("scriptable:///run/SABU6?sabu6open=%2Fpiyolog%2F");
       // 左右の幅は、HIG の大きさ(628×300)から外側の余白を除いた 600 を分ける
       expect(json).toContain('"width":276');

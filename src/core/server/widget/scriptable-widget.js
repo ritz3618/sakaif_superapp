@@ -267,6 +267,15 @@ function runUrl(name, path) {
   return `scriptable:///run/${encodeURIComponent(name)}?sabu6open=${encodeURIComponent(path)}`;
 }
 
+/**
+ * 外部のアプリのアイコンを押したときの URL。このスクリプトを動かし、そこからアプリのリンクを開く(openLinkFromWidget)。
+ * アイコンにアプリのリンク(https)を直接付けると、押しても SABU6 のホームが開いた(2026-12-03 実機)。
+ * 段ごとの scriptable:///run は実機で効いているので、同じ形にそろえる。
+ */
+function linkRunUrl(name, id) {
+  return `scriptable:///run/${encodeURIComponent(name)}?sabu6link=${encodeURIComponent(id)}`;
+}
+
 function scriptName() {
   return typeof Script !== "undefined" && Script.name ? Script.name() : "SABU6";
 }
@@ -424,20 +433,20 @@ function renderHeader(w, data, c, size = { font: 13, alert: 11, icon: 0 }) {
 
 /** 外部のアプリを開くボタン(アイコンの画像。読めなければ名前の文字)。押すと、そのアプリのリンクを開く */
 function addLinkButton(stack, link, image, iconSize, c) {
+  // 押し先は、ほかの段と同じく段(スタック)に付ける
+  const button = stack.addStack();
+  button.url = linkRunUrl(scriptName(), link.id);
   if (image) {
-    const img = stack.addImage(image);
+    const img = button.addImage(image);
     img.imageSize = new Size(iconSize, iconSize);
     img.cornerRadius = Math.round(iconSize * 0.225);
-    img.url = link.url;
-    return img;
+    return button;
   }
-  const chip = stack.addStack();
-  chip.setPadding(3, 8, 3, 8);
-  chip.cornerRadius = 8;
-  chip.backgroundColor = c.chip;
-  chip.url = link.url;
-  addLabel(chip, link.label, Font.semiboldSystemFont(Math.max(11, Math.round(iconSize * 0.45))), c.text);
-  return chip;
+  button.setPadding(3, 8, 3, 8);
+  button.cornerRadius = 8;
+  button.backgroundColor = c.chip;
+  addLabel(button, link.label, Font.semiboldSystemFont(Math.max(11, Math.round(iconSize * 0.45))), c.text);
+  return button;
 }
 
 /** 横に1行を真ん中に置く(Scriptable のスタックの中では、文字の寄せは効かないので、両側に余白を置く) */
@@ -1251,6 +1260,8 @@ async function runInApp(origin) {
     ].join("\n");
     for (const [label] of previews) a.addAction(label);
     a.addAction("押したときの動きを試す(機能の中の画面を開く)");
+    const firstLink = data && data.links && data.links[0];
+    if (firstLink) a.addAction(`上の段のアイコンを押したときの動きを試す(${firstLink.label}を開く)`);
     a.addDestructiveAction("合言葉を入れ直す");
     a.addCancelAction("閉じる");
     const choice = await a.present();
@@ -1262,7 +1273,11 @@ async function runInApp(origin) {
       await openFromWidget(origin, path);
       return;
     }
-    if (choice === previews.length + 1) {
+    if (firstLink && choice === previews.length + 1) {
+      await openLinkFromWidget(origin, firstLink.id);
+      return;
+    }
+    if (choice === previews.length + (firstLink ? 2 : 1)) {
       await askKey(origin);
       continue;
     }
@@ -1307,10 +1322,40 @@ async function openFromWidget(origin, path) {
   Safari.open(buildOpenUrl(template, open ? open.host : host, path, open ? open.shortcutName : ""));
 }
 
+/** 前回保存した値(無ければ取り直す)。押したときの処理で使う */
+async function savedData(origin) {
+  const { fm, dir } = files();
+  const cache = fm.joinPath(dir, DATA_FILE);
+  if (fm.fileExists(cache)) return JSON.parse(fm.readString(cache)).data;
+  const key = readKey();
+  if (!key) return null;
+  const result = await loadData(origin, key);
+  return result.data || null;
+}
+
+/**
+ * 外部のアプリのアイコンを押して、このスクリプトが開かれたとき: そのアプリのリンクを開く。
+ * 開くのは、SABU6 が返した一覧(links)にある URL だけ(押し先の URL に書かれた URL は開かない)。
+ */
+async function openLinkFromWidget(origin, id) {
+  let data = await savedData(origin);
+  let link = data && (data.links || []).find((l) => l.id === id);
+  if (!link && readKey()) {
+    // 保存した値が古く、一覧に無いときは取り直す
+    const result = await loadData(origin, readKey());
+    data = result.data || null;
+    link = data && (data.links || []).find((l) => l.id === id);
+  }
+  if (link) Safari.open(link.url);
+}
+
 async function main(options) {
   const origin = String(options.origin).replace(/\/+$/, "");
   const target = args.queryParameters && args.queryParameters.sabu6open;
-  if (config.runsInApp && target) {
+  const linkId = args.queryParameters && args.queryParameters.sabu6link;
+  if (config.runsInApp && linkId) {
+    await openLinkFromWidget(origin, String(linkId));
+  } else if (config.runsInApp && target) {
     await openFromWidget(origin, String(target));
   } else if (config.runsInWidget || config.runsInAccessoryWidget) {
     const w = await buildWidget(origin, config.widgetFamily, args.widgetParameter);
@@ -1324,5 +1369,5 @@ async function main(options) {
 module.exports = {
   main,
   // テスト用(Node から純粋な計算だけを呼ぶ)
-  _test: { runUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
+  _test: { runUrl, linkRunUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
 };
