@@ -261,6 +261,9 @@ class WidgetStack {
   topAlignContent() {
     this.align = "flex-start";
   }
+  bottomAlignContent() {
+    this.align = "flex-end";
+  }
   private push<T extends Element>(e: T): T {
     this.children.push(e);
     return e;
@@ -312,7 +315,7 @@ function elementHtml(e: Element, mode: Mode, now: number, accessory: boolean, pa
     const style = [
       "display:flex",
       `flex-direction:${e.layout}`,
-      `align-items:${e.align === "center" ? "center" : "flex-start"}`,
+      `align-items:${e.align === "center" ? "center" : e.align === "flex-end" ? "flex-end" : "flex-start"}`,
       `gap:${e.spacing}px`,
       `padding:${t}px ${r}px ${b}px ${l}px`,
       e.size.width > 0 ? `width:${e.size.width}px;flex:none` : "",

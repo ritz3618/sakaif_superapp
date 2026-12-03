@@ -376,6 +376,10 @@ function addChip(stack, text, c) {
 function renderColumns(w, data, items, now, c) {
   const row = w.addStack();
   row.layoutHorizontally();
+  // 3項目の下端をそろえる(2026-12-03 ユーザー決定)。行の少ない項目には空の行を足し、札の位置もそろえる
+  row.bottomAlignContent();
+  const linesOf = (item) => [sinceLine(item), [isTimer(item) ? item.text : null, item.sub].filter(Boolean).join("・")].filter(Boolean);
+  const maxLines = Math.max(0, ...items.map((item) => linesOf(item).length));
   row.addSpacer();
   items.forEach((item, index) => {
     if (index > 0) row.addSpacer();
@@ -392,11 +396,9 @@ function renderColumns(w, data, items, now, c) {
     main.addSpacer();
     addMain(main, item, Font.semiboldRoundedSystemFont(17), color, now, false);
     main.addSpacer();
-    // 前回の時刻(hh:mm)と、値(前回の量など)・次の目安(2026-12-03 ユーザー決定)
-    const last = sinceLine(item);
-    if (last) addCentered(col, last, Font.systemFont(11), c.sub);
-    const detail = [isTimer(item) ? item.text : null, item.sub].filter(Boolean).join("・");
-    if (detail) addCentered(col, detail, Font.systemFont(11), c.sub);
+    // 前回の時刻(hh:mm)と、値(前回の量など)・次の目安(2026-12-03 ユーザー決定)。足りない行は空の行で埋める
+    const lines = linesOf(item);
+    for (let i = 0; i < maxLines; i++) addCentered(col, lines[i] || " ", Font.systemFont(11), c.sub);
     if (item.stats && item.stats.length > 0) {
       col.addSpacer(3);
       item.stats.forEach((stat, i) => {
@@ -456,19 +458,22 @@ function renderForecast(w, data, forecast, c) {
   row.layoutHorizontally();
   row.centerAlignContent();
   row.url = itemUrl(data, forecast.path);
+  // 欄は幅を決めて詰めて並べ、右に明日の欄の場所を残す(2026-12-03 ユーザー決定)
   forecast.slots.forEach((slot, index) => {
-    if (index > 0) row.addSpacer();
+    if (index > 0) row.addSpacer(2);
     const col = row.addStack();
     col.layoutVertically();
+    col.size = new Size(30, 0);
     const color = slot.past ? c.sub : c.text;
     addCentered(col, slot.label, Font.systemFont(10), c.sub);
     addCentered(col, slot.icon, Font.systemFont(16), color);
     addCentered(col, slot.text, Font.semiboldSystemFont(11), color);
   });
+  row.addSpacer();
   if (forecast.aside) {
-    row.addSpacer(8);
     const aside = row.addStack();
     aside.layoutVertically();
+    aside.size = new Size(50, 0);
     aside.backgroundColor = Color.dynamic(new Color("#000000", 0.05), new Color("#ffffff", 0.08));
     aside.cornerRadius = 8;
     aside.setPadding(3, 6, 3, 6);
