@@ -39,8 +39,10 @@ export interface WidgetItemValue {
   key: string;
   /** 行の見出し(例: 「授乳」)。状態で変わるときは、ここで変える(例: 「睡眠」) */
   label: string;
-  /** 経過を数える基準の時刻(ISO)。iPhone 側で「2時間10分」のように進める */
+  /** 経過を数える基準の時刻(ISO)。iPhone 側で「2h 15m前」と、その時刻(hh:mm)を出す */
   since?: string | null;
+  /** 中・大サイズで since の時刻に付ける言葉(既定は「前回」。例: 「起きた」「寝た」) */
+  sinceLabel?: string | null;
   /** 残りを数える目標の時刻(ISO)。過ぎたら「過ぎて〇分」と数える */
   until?: string | null;
   /** 値の文字(経過時間が無いときの本文、または経過時間の後ろ) */

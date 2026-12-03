@@ -156,10 +156,16 @@ function jstDay(t) {
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
 }
 
-/** 日本時間の「9:40」 */
+/** 日本時間の「09:40」(hh:mm。2026-12-03 ユーザー決定) */
 function jstClock(t) {
   const d = new Date(t + JST);
-  return `${d.getUTCHours()}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+  return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+}
+
+/** 横並びの項目の、前回の時刻の行(例: 「前回 09:10」「起きた 11:10」)。経過を数えない項目は null */
+function sinceLine(item) {
+  const since = ms(item.since);
+  return since === null ? null : `${item.sinceLabel || "前回"} ${jstClock(since)}`;
 }
 
 // ---- 色と文字(Scriptable の中だけで使う) ----
@@ -365,6 +371,9 @@ function renderColumns(w, data, items, now, c) {
     main.addSpacer();
     addMain(main, item, Font.semiboldRoundedSystemFont(17), color, now, false);
     main.addSpacer();
+    // 前回の時刻(hh:mm)と、値(前回の量など)・次の目安(2026-12-03 ユーザー決定)
+    const last = sinceLine(item);
+    if (last) addCentered(col, last, Font.systemFont(11), c.sub);
     const detail = [isTimer(item) ? item.text : null, item.sub].filter(Boolean).join("・");
     if (detail) addCentered(col, detail, Font.systemFont(11), c.sub);
     if (item.stats && item.stats.length > 0) {
@@ -753,5 +762,5 @@ async function main(options) {
 module.exports = {
   main,
   // テスト用(Node から純粋な計算だけを呼ぶ)
-  _test: { openLabel, showsCharacter, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
+  _test: { sinceLine, openLabel, showsCharacter, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
 };

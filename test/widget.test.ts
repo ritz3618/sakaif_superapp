@@ -62,6 +62,7 @@ const script = loadScript() as unknown as {
   jstHour(t: number): number;
   jstDay(t: number): string;
   jstClock(t: number): string;
+  sinceLine(item: Partial<WidgetItemValue>): string | null;
 };
 
 describe("合言葉", () => {
@@ -203,7 +204,11 @@ describe("Scriptable の本体の計算", () => {
     expect(script.valueRange([1000, 1020])).toEqual({ min: 999, max: 1021 });
     expect(script.jstHour(now)).toBe(12);
     expect(script.jstDay(Date.parse("2026-12-02T15:00:00Z"))).toBe("12/3");
-    expect(script.jstClock(Date.parse("2026-12-01T00:40:00Z"))).toBe("9:40");
+    expect(script.jstClock(Date.parse("2026-12-01T00:40:00Z"))).toBe("09:40");
+    // 横並びの前回の時刻(hh:mm)。言葉は項目が決める(既定は「前回」)
+    expect(script.sinceLine({ since: "2026-12-01T00:10:00Z" })).toBe("前回 09:10");
+    expect(script.sinceLine({ since: "2026-12-01T02:05:00Z", sinceLabel: "起きた" })).toBe("起きた 11:05");
+    expect(script.sinceLine({ text: "穏やか" })).toBeNull();
   });
 });
 
@@ -243,9 +248,9 @@ describe("育児ログの値", () => {
 
   it("活動限界: 起きていれば残り、寝ていれば睡眠の経過", () => {
     const awake = piyologWidget(input(), now).items!.find((i) => i.key === "awake")!;
-    expect(awake).toMatchObject({ label: "活動", icon: "🧸", since: "2026-12-01T02:00:00.000Z", sub: "次 12:30", level: "normal", warnFrom: "2026-12-01T03:30:00.000Z" });
+    expect(awake).toMatchObject({ label: "活動", icon: "🧸", sinceLabel: "起きた", since: "2026-12-01T02:00:00.000Z", sub: "次 12:30", level: "normal", warnFrom: "2026-12-01T03:30:00.000Z" });
     const asleep = piyologWidget(input({ sleep: { at: now - 20 * MINUTE, type: "Sleep" } }), now).items!.find((i) => i.key === "awake")!;
-    expect(asleep).toMatchObject({ label: "睡眠", since: "2026-12-01T02:40:00.000Z" });
+    expect(asleep).toMatchObject({ label: "睡眠", sinceLabel: "寝た", since: "2026-12-01T02:40:00.000Z" });
     expect(piyologWidget(input({ sleep: null }), now).items!.map((i) => i.key)).toEqual(["feeding", "diaper"]);
     expect(piyologWidget(input(), now).items!.find((i) => i.key === "diaper")).toMatchObject({ icon: "🧷", sub: "次 14:15" });
   });
