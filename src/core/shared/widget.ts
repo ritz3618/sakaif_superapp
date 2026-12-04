@@ -212,6 +212,64 @@ export function validateWidgetOptions(value: unknown): { ok: true; value: Widget
   return { ok: true, value: normalizeWidgetOptions(v) };
 }
 
+/**
+ * ボタンのウィジェット(2026-12-04 ユーザー要望): 押すと iPhone のショートカットを動かすボタンを並べる。
+ * 例: 育児の記録のアプリが用意した Siri ショートカット(押した時刻で記録する)を、ボタン1つで呼ぶ。人ごとの設定。
+ * Scriptable のウィジェットの Parameter に WIDGET_BUTTONS_PARAMETER を書くと、この表示になる。
+ */
+export interface WidgetButton {
+  /** ボタンに大きく出す絵文字(空でもよい) */
+  icon: string;
+  /** ボタンの名前(短く) */
+  label: string;
+  /** 動かすショートカットの名前(ショートカットのアプリでの名前と同じ) */
+  shortcut: string;
+}
+
+/** ボタンの数の上限(中サイズで 4×3 まで並ぶ) */
+export const WIDGET_BUTTON_MAX = 12;
+export const WIDGET_BUTTONS_PARAMETER = "ボタン";
+const BUTTON_ICON_MAX = 16;
+const BUTTON_LABEL_MAX = 12;
+const BUTTON_SHORTCUT_MAX = 60;
+
+/** ショートカットを動かす URL(Apple の公式の URL スキーム) */
+export function shortcutRunUrl(name: string): string {
+  return `shortcuts://run-shortcut?name=${encodeURIComponent(name)}`;
+}
+
+/** 保存した値を、決まった形にそろえる(壊れた値は捨てる) */
+export function normalizeWidgetButtons(value: unknown): WidgetButton[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((b): b is Record<string, unknown> => !!b && typeof b === "object")
+    .map((b) => ({
+      icon: typeof b.icon === "string" ? b.icon.trim() : "",
+      label: typeof b.label === "string" ? b.label.trim() : "",
+      shortcut: typeof b.shortcut === "string" ? b.shortcut.trim() : "",
+    }))
+    .filter((b) => b.label && b.shortcut)
+    .slice(0, WIDGET_BUTTON_MAX);
+}
+
+/** 画面から送られたボタンの検査(誤りがあればメッセージ) */
+export function validateWidgetButtons(value: unknown): { ok: true; value: WidgetButton[] } | { ok: false; error: string } {
+  if (!Array.isArray(value)) return { ok: false, error: "ボタンの形式が正しくありません" };
+  if (value.length > WIDGET_BUTTON_MAX) return { ok: false, error: `ボタンは${WIDGET_BUTTON_MAX}個までです` };
+  for (const [i, raw] of value.entries()) {
+    const b = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const n = i + 1;
+    if (typeof b.icon !== "string" || b.icon.trim().length > BUTTON_ICON_MAX) return { ok: false, error: `${n}つ目の絵文字は${BUTTON_ICON_MAX}文字までにしてください` };
+    if (typeof b.label !== "string" || !b.label.trim() || b.label.trim().length > BUTTON_LABEL_MAX) {
+      return { ok: false, error: `${n}つ目の名前は1〜${BUTTON_LABEL_MAX}文字にしてください` };
+    }
+    if (typeof b.shortcut !== "string" || !b.shortcut.trim() || b.shortcut.trim().length > BUTTON_SHORTCUT_MAX) {
+      return { ok: false, error: `${n}つ目のショートカットの名前は1〜${BUTTON_SHORTCUT_MAX}文字にしてください` };
+    }
+  }
+  return { ok: true, value: normalizeWidgetButtons(value) };
+}
+
 /** ウィジェット専用の読み取り口が返すもの(/api/widget/data) */
 export interface WidgetResponse {
   /** 形の版(Scriptable の本体が、知らない版なら更新を促す) */
@@ -242,6 +300,8 @@ export interface WidgetResponse {
    * 無ければ機能が宣言した https の画像 { url }、どちらも無ければ null(名前の文字を出す)。
    */
   links: WidgetLink[];
+  /** ボタンのウィジェットのボタン(人ごとの設定。Parameter「ボタン」のときに並べる) */
+  buttons: WidgetButton[];
 }
 
 export interface WidgetLink {
@@ -275,6 +335,8 @@ export interface WidgetSettingsResponse {
   /** ウィジェットに出る項目とグラフ(宣言の一覧) */
   items: { featureName: string; label: string }[];
   charts: { featureName: string; label: string }[];
+  /** ボタンのウィジェットのボタン(人ごと) */
+  buttons: WidgetButton[];
 }
 
 const DEF_KEY_PATTERN = /^[a-z][a-z0-9]{1,30}$/;

@@ -68,6 +68,10 @@ export function sampleResponse(scene: SampleScene): { now: number; data: WidgetR
       // 注意が無いときのさぶろーは、calm の場面だけで出す(ほかの場面は、項目の並びを確かめるため)
       idleCharacter: scene === "calm",
       overlay: "headline",
+      buttons: [
+        { icon: "💧", label: "おしっこ", shortcut: "おしっこを記録" },
+        { icon: "💩", label: "うんち", shortcut: "うんちを記録" },
+      ],
       links: [{ id: "piyolog", label: "ぴよログ", url: "https://www.piyolog.com/app/piyolog/link/", icon: { version: 1 } }],
     },
   };

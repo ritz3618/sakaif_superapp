@@ -13,14 +13,18 @@ import {
   DEFAULT_WIDGET_OPTIONS,
   generateWidgetKey,
   looksLikeWidgetKey,
+  normalizeWidgetButtons,
   normalizeWidgetOptions,
   OPEN_TEMPLATES,
+  shortcutRunUrl,
+  validateWidgetButtons,
   validateWidgetOptions,
   WIDGET_KEY_LENGTH,
   WIDGET_SCRIPT_MARKER,
   widgetLoaderCode,
   type WidgetItemValue,
   type WidgetResponse,
+  type WidgetSettingsResponse,
 } from "../src/core/shared/widget";
 import { features } from "../src/features/registry";
 import { featureMigrations } from "../src/features/registry.migrations";
@@ -53,6 +57,7 @@ const script = loadScript() as unknown as {
   staticMain(item: Partial<WidgetItemValue>, now: number, withText?: boolean): string;
   showsCharacter(data: { items: Partial<WidgetItemValue>[]; idleCharacter?: boolean }, now: number, parameter: string | null): boolean;
   pickImage(images: { id: number }[], random: number): { id: number } | null;
+  shortcutRunUrl(name: string): string;
   chooseIdleImage(images: { id: number }[], saved: number | null, random: number): { id: number } | null;
   valueAt(points: [number, number][], t: number): number | null;
   buildOpenUrl(template: string, host: string, path: string, name: string): string;
@@ -406,6 +411,24 @@ describe("Access の外の口(/api/widget)", () => {
     const icon = await call(`/api/widget/link-icon/${id}`, auth);
     expect(icon.status).toBe(200);
     expect(icon.headers.get("Content-Type")).toBe("image/png");
+  });
+
+  it("ボタンは人ごとに保存し、ウィジェットの値に入る(設定の口はログインが要る)", async () => {
+    const { db, call } = await setup();
+    // ログインの記録はメールアドレスごとに覚えられるので、ほかのテストと違うメールアドレスにする
+    const env = { DB: db, ASSETS: { fetch: async () => new Response("") } as unknown as Fetcher, AUTH_MODE: "dev", DEV_USER_EMAIL: "buttons@example.invalid" } as Env;
+    const core = createCore({ features, servers: featureServers, featureMigrations });
+    const dev = (path: string, init?: RequestInit) =>
+      core.fetch!(new Request(`http://localhost${path}`, { ...init, headers: { "Content-Type": "application/json" } }) as never, env, {} as ExecutionContext) as Promise<Response>;
+    const buttons = [{ icon: "💧", label: "おしっこ", shortcut: "おしっこを記録" }];
+    expect((await dev("/api/core/widget/buttons", { method: "PUT", body: JSON.stringify([{ label: "" }]) })).status).toBe(400);
+    expect((await dev("/api/core/widget/buttons", { method: "PUT", body: JSON.stringify(buttons) })).status).toBe(200);
+    expect(((await (await dev("/api/core/widget")).json()) as WidgetSettingsResponse).buttons).toEqual(buttons);
+    const user = await db.prepare("SELECT id FROM core_users WHERE email = 'buttons@example.invalid'").first<{ id: number }>();
+    const key = generateWidgetKey();
+    await db.prepare("INSERT INTO core_widget_keys (user_id, key_hash, created_at) VALUES (?, ?, '2026-12-04T00:00:00Z')").bind(user!.id, await hashWidgetKey(key)).run();
+    const data = (await (await call("/api/widget/data", { headers: { Authorization: `Bearer ${key}` } })).json()) as WidgetResponse;
+    expect(data.buttons).toEqual(buttons);
   });
 
   it("ほかの API と設定の口は、今までどおりログインが要る(合言葉では入れない)", async () => {
@@ -828,7 +851,7 @@ describe("上の段のアプリのアイコンと、iPad の特大サイズ", ()
     }
   });
 
-  it("ウィジェットの中の大きさ: iPad は HIG の表(Canvas)、iPhone は幅だけ。分からなければ null", () => {
+  it("ウィジェットの中の大きさ: iPad・iPhone とも HIG の表から。分からなければ null", () => {
     const load = (device: { width: number; height: number; isPad: boolean } | null) => {
       const g = device ? { Device: { screenSize: () => device, isPad: () => device.isPad } } : {};
       const src = readFileSync(join(__dirname, "../src/core/server/widget/scriptable-widget.js"), "utf8");
@@ -838,9 +861,73 @@ describe("上の段のアプリのアイコンと、iPad の特大サイズ", ()
     };
     expect(load({ width: 834, height: 1194, isPad: true })("extraLarge")).toEqual({ width: 687, height: 318 });
     expect(load({ width: 1366, height: 1024, isPad: true })("large")).toEqual({ width: 350, height: 354 });
-    expect(load({ width: 393, height: 852, isPad: false })("large")).toEqual({ width: 310, height: null });
+    expect(load({ width: 393, height: 852, isPad: false })("large")).toEqual({ width: 310, height: 330 });
+    expect(load({ width: 393, height: 852, isPad: false })("medium")).toEqual({ width: 310, height: 134 });
+    expect(load({ width: 430, height: 932, isPad: false })("small")).toEqual({ width: 142, height: 146 });
     expect(load({ width: 393, height: 852, isPad: false })("extraLarge")).toBeNull();
     expect(load(null)("large")).toBeNull();
+  });
+});
+
+describe("ボタンのウィジェット(ショートカットを呼ぶ)", () => {
+  const origin = "https://sabu6.example.invalid";
+  const run = async (family: string, data: unknown) =>
+    runWidgetScript(scriptSource, origin, {
+      family,
+      parameter: "ボタン",
+      key: generateWidgetKey(),
+      device: { width: 393, height: 852, isPad: false },
+      respond: (url) => (url.endsWith("/data") ? { status: 200, body: JSON.stringify(data) } : { status: 404, body: "{}" }),
+    });
+
+  it("登録したボタンを並べ、押すとそのショートカットを動かす。さぶろーやグラフより優先する", async () => {
+    const { now, data } = sampleResponse("calm");
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    try {
+      const r = await run("medium", data);
+      const json = JSON.stringify(r.widget);
+      expect(json).toContain(`"url":"${shortcutRunUrl("おしっこを記録")}"`);
+      expect(json).toContain(`"url":"${shortcutRunUrl("うんちを記録")}"`);
+      const html = widgetHtml(r.widget, "medium", "light", now);
+      expect(html).toContain("おしっこ");
+      expect(html).not.toContain("さぶろーの画像");
+      // 中サイズは 4 列。2 個なら 1 行で、1 つのボタンは (310 - 6×3) / 4 = 73pt 幅
+      expect(json).toContain('"size":{"width":73,');
+      // 本体の URL の組み立ては、サーバーの関数と同じ
+      expect(script.shortcutRunUrl("あ&い")).toBe(shortcutRunUrl("あ&い"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("中サイズは 4×3 の 12 個まで。小サイズとロック画面は押し先が1つなので案内だけ。登録が無ければ案内を出す", async () => {
+    const { now, data } = sampleResponse("feeding");
+    const many = Array.from({ length: 12 }, (_, i) => ({ icon: "🍼", label: `b${i + 1}`, shortcut: `s${i + 1}` }));
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    try {
+      const medium = JSON.stringify((await run("medium", { ...data, buttons: many })).widget);
+      expect(medium).toContain(shortcutRunUrl("s12"));
+      const small = await run("small", { ...data, buttons: many });
+      expect(JSON.stringify(small.widget)).not.toContain("shortcuts://");
+      expect(widgetHtml(small.widget, "small", "light", now)).toContain("ホーム画面の中・大");
+      const empty = widgetHtml((await run("medium", { ...data, buttons: [] })).widget, "medium", "light", now);
+      expect(empty).toContain("6. ボタン");
+      const lock = widgetHtml((await run("accessoryRectangular", data)).widget, "accessoryRectangular", "light", now);
+      expect(lock).toContain("ホーム画面の中・大");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("設定の検査: 12 個まで、名前とショートカットの名前は必須。保存した値は壊れたものを捨てる", () => {
+    const ok = validateWidgetButtons([{ icon: " 💧 ", label: " おしっこ ", shortcut: " おしっこを記録 " }]);
+    expect(ok).toEqual({ ok: true, value: [{ icon: "💧", label: "おしっこ", shortcut: "おしっこを記録" }] });
+    expect(validateWidgetButtons({}).ok).toBe(false);
+    expect(validateWidgetButtons(Array.from({ length: 13 }, () => ({ icon: "", label: "a", shortcut: "b" }))).ok).toBe(false);
+    expect(validateWidgetButtons([{ icon: "", label: "", shortcut: "b" }])).toEqual({ ok: false, error: "1つ目の名前は1〜12文字にしてください" });
+    expect(validateWidgetButtons([{ icon: "", label: "a", shortcut: " " }]).ok).toBe(false);
+    expect(normalizeWidgetButtons([null, { label: "a" }, { label: "a", shortcut: "b" }])).toEqual([{ icon: "", label: "a", shortcut: "b" }]);
+    expect(normalizeWidgetButtons("x")).toEqual([]);
   });
 });
 

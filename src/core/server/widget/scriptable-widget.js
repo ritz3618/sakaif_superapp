@@ -772,8 +772,26 @@ function widgetSize(family) {
     return pad(row[4], row[4]);
   }
   if (family === "extraLarge") return null;
-  const outer = w >= 428 ? 364 : w >= 414 ? (h >= 896 ? 360 : 348) : w >= 390 ? 338 : w >= 375 ? (h >= 812 ? 329 : 321) : w >= 360 ? 329 : 292;
-  return pad(outer, null);
+  // iPhone: [中・大の幅, 小の幅(=高さ), 中の高さ, 大の高さ](Apple の HIG の表)
+  const row =
+    w >= 428
+      ? [364, 170, 170, 382]
+      : w >= 414
+        ? h >= 896
+          ? [360, 169, 169, 379]
+          : [348, 159, 157, 357]
+        : w >= 390
+          ? [338, 158, 158, 354]
+          : w >= 375
+            ? h >= 812
+              ? [329, 155, 155, 345]
+              : [321, 148, 148, 324]
+            : w >= 360
+              ? [329, 155, 155, 345]
+              : [292, 141, 141, 311];
+  if (family === "small") return pad(row[1], row[1]);
+  if (family === "medium") return pad(row[0], row[2]);
+  return pad(row[0], row[3]);
 }
 
 /** ウィジェットの中の幅(pt)。分からなければ null */
@@ -1254,6 +1272,14 @@ async function buildWidget(origin, family, parameter) {
     renderMessage(w, "ウィジェットの更新が必要です。設定の「ウィジェット」を見てね", family);
     return w;
   }
+  if (isButtonsParameter(parameter)) {
+    // 小サイズとロック画面は、押し先を1つしか持てないので、ボタンを置けない
+    if (accessory || family === "small") renderMessage(w, "ボタンは、ホーム画面の中・大で使えます", family);
+    else renderButtons(w, data, family || "medium");
+    // ボタンは押したときにしか値を使わないので、更新は控えめに
+    w.refreshAfterDate = new Date(now + HOUR);
+    return w;
+  }
   const chart = pickChart(data.charts, parameter);
   if (chart) {
     renderChart(w, chart, data, now, family || "medium", true);
@@ -1325,6 +1351,7 @@ async function runInApp(origin) {
     ...(typeof Device !== "undefined" && Device.isPad && Device.isPad() ? [["ホーム画面(特大・iPad)", "extraLarge", ""]] : []),
     ["気圧などのグラフ(中)", "medium", "グラフ"],
     ["グラフ(ロック画面)", "accessoryRectangular", "グラフ"],
+    ["ボタン(中)", "medium", "ボタン"],
   ];
   for (;;) {
     // 押したときの開き方は SABU6 の設定画面で変えるので、毎回読み直して今の設定を出す
@@ -1401,6 +1428,69 @@ async function openFromWidget(origin, path) {
   Safari.open(buildOpenUrl(template, open ? open.host : host, path, open ? open.shortcutName : ""));
 }
 
+/**
+ * ボタンのウィジェット(Parameter「ボタン」。2026-12-04 ユーザー要望)。
+ * 押すと、そのボタンのショートカットを動かす(shortcuts://run-shortcut)。iPhone はまず Scriptable を開き、
+ * Scriptable がショートカットのアプリを開いて動かす(Scriptable のウィジェットには、その場で動くボタンを置けない)。
+ * 並び: 中・大は 4 列、特大は 6 列。行の数は、ボタンの数で決める(中は 4×3 の 12 個まで)。
+ * 小サイズは押し先を1つしか持てない(Scriptable の説明)ので、ボタンは置かない。
+ */
+function renderButtons(w, data, family) {
+  const c = palette(false);
+  const buttons = data.buttons || [];
+  if (buttons.length === 0) {
+    addLabel(w, "ボタン", Font.boldSystemFont(14), c.text);
+    w.addSpacer(4);
+    addLabel(w, "SABU6 の 設定 → ウィジェット → 6. ボタン で、ボタンを登録してね", Font.systemFont(12), c.sub, 4);
+    return;
+  }
+  const cols = family === "extraLarge" ? 6 : 4;
+  const maxRows = family === "large" || family === "extraLarge" ? 4 : 3;
+  const shown = buttons.slice(0, cols * maxRows);
+  const rows = Math.ceil(shown.length / cols);
+  const fallback = { medium: { width: 310, height: 134 }, large: { width: 310, height: 330 }, extraLarge: { width: 687, height: 318 } };
+  const inner = widgetSize(family) || fallback[family] || fallback.medium;
+  const gap = 6;
+  const cellW = Math.floor((inner.width - gap * (cols - 1)) / cols);
+  // 大・特大で行が少ないときは、正方形より縦長にしない
+  const cellH = Math.min(Math.floor((inner.height - gap * (rows - 1)) / rows), Math.round(cellW * 1.1));
+  const iconSize = Math.max(14, Math.min(34, Math.round(cellH * 0.38)));
+  const labelSize = Math.max(9, Math.min(14, Math.round(cellH * 0.17)));
+  w.addSpacer();
+  for (let r = 0; r < rows; r++) {
+    if (r > 0) w.addSpacer(gap);
+    const line = w.addStack();
+    line.layoutHorizontally();
+    for (let i = 0; i < cols; i++) {
+      if (i > 0) line.addSpacer(gap);
+      const b = shown[r * cols + i];
+      const cell = line.addStack();
+      cell.size = new Size(cellW, cellH);
+      if (!b) continue;
+      cell.layoutVertically();
+      cell.centerAlignContent();
+      cell.cornerRadius = 14;
+      cell.backgroundColor = c.chip;
+      cell.url = shortcutRunUrl(b.shortcut);
+      cell.addSpacer();
+      if (b.icon) addCentered(cell, b.icon, Font.systemFont(iconSize), c.text);
+      addCentered(cell, b.label, Font.semiboldSystemFont(labelSize), c.text);
+      cell.addSpacer();
+    }
+  }
+  w.addSpacer();
+}
+
+/** ショートカットを動かす URL(サーバーの shortcutRunUrl と同じ) */
+function shortcutRunUrl(name) {
+  return `shortcuts://run-shortcut?name=${encodeURIComponent(name)}`;
+}
+
+/** Parameter がボタンのウィジェットか */
+function isButtonsParameter(parameter) {
+  return (parameter || "").trim() === "ボタン";
+}
+
 /** 前回保存した値(無ければ取り直す)。押したときの処理で使う */
 async function savedData(origin) {
   const { fm, dir } = files();
@@ -1448,5 +1538,5 @@ async function main(options) {
 module.exports = {
   main,
   // テスト用(Node から純粋な計算だけを呼ぶ)
-  _test: { runUrl, linkRunUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, chooseIdleImage, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
+  _test: { isButtonsParameter, shortcutRunUrl, runUrl, linkRunUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, chooseIdleImage, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
 };

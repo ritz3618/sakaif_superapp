@@ -21,14 +21,17 @@ import { NAMESPACE_CORE } from "../../shared/settings";
 import {
   generateWidgetKey,
   looksLikeWidgetKey,
+  normalizeWidgetButtons,
   normalizeWidgetOptions,
   openTemplate,
+  validateWidgetButtons,
   validateWidgetOptions,
   WIDGET_IMAGE_MAX,
   WIDGET_IMAGE_MAX_BYTES,
   WIDGET_IMAGE_MAX_SIDE,
   WIDGET_SCRIPT_MARKER,
   type FeatureWidgetData,
+  type WidgetButton,
   type WidgetImageInfo,
   type WidgetLink,
   type WidgetOverlay,
@@ -48,6 +51,7 @@ import { kvGet, kvSet } from "../kv";
 import widgetScript from "../widget/scriptable-widget.js?raw";
 
 const OPTIONS_KEY = "widgetOptions";
+const BUTTONS_KEY = "widgetButtons";
 /** 「最後に使われた時刻」の書き込みは、1時間に1回まで(D1 の書き込みを抑える) */
 const LAST_USED_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -72,12 +76,32 @@ export async function userForWidgetKey(db: D1Database, key: string, now: Date = 
   return { id: row.id, email: row.email, displayName: row.display_name };
 }
 
-export async function readWidgetOptions(db: D1Database, userId: number): Promise<WidgetOptions> {
+/** 人ごとの共通の設定(ウィジェットの設定)を読む。無ければ null */
+async function readUserSetting(db: D1Database, key: string, userId: number): Promise<unknown> {
   const row = await db
     .prepare("SELECT value FROM core_settings WHERE namespace = ? AND key = ? AND user_id = ?")
-    .bind(NAMESPACE_CORE, OPTIONS_KEY, userId)
+    .bind(NAMESPACE_CORE, key, userId)
     .first<{ value: string }>();
-  return normalizeWidgetOptions(row ? JSON.parse(row.value) : null);
+  return row ? JSON.parse(row.value) : null;
+}
+
+async function writeUserSetting(db: D1Database, key: string, userId: number, value: unknown): Promise<void> {
+  const now = new Date().toISOString();
+  await db
+    .prepare(
+      "INSERT INTO core_settings (namespace, key, user_id, value, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT(namespace, key, user_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(NAMESPACE_CORE, key, userId, JSON.stringify(value), now, userId)
+    .run();
+}
+
+export async function readWidgetOptions(db: D1Database, userId: number): Promise<WidgetOptions> {
+  return normalizeWidgetOptions(await readUserSetting(db, OPTIONS_KEY, userId));
+}
+
+export async function readWidgetButtons(db: D1Database, userId: number): Promise<WidgetButton[]> {
+  return normalizeWidgetButtons(await readUserSetting(db, BUTTONS_KEY, userId));
 }
 
 /** 登録(アップロード)した 180px の画像の版(登録日時)。無ければ null */
@@ -186,13 +210,14 @@ export async function buildWidgetResponse(
   }
   items.sort((a, b) => orders.get(a.id)! - orders.get(b.id)!);
 
-  const [unread, version, options, developer, images, links] = await Promise.all([
+  const [unread, version, options, developer, images, links, buttons] = await Promise.all([
     unreadNotificationCount(db, user.id),
     uploadedIconVersion(db, CHARACTER_ICON_ID),
     readWidgetOptions(db, user.id),
     readDeveloperState(db, user.id),
     db.prepare("SELECT id FROM core_widget_images ORDER BY id").all<{ id: number }>(),
     widgetLinks(db, deps.features),
+    readWidgetButtons(db, user.id),
   ]);
   return {
     v: 1,
@@ -210,6 +235,7 @@ export async function buildWidgetResponse(
     idleCharacter: options.idleCharacter,
     overlay: developer.options.widgetCharacterOverlay as WidgetOverlay,
     links,
+    buttons,
   };
 }
 
@@ -342,6 +368,7 @@ export function registerWidgetSettingsRoutes(app: Hono<AppBindings>, features: r
       options: await readWidgetOptions(c.env.DB, user.id),
       items,
       charts,
+      buttons: await readWidgetButtons(c.env.DB, user.id),
     });
   });
 
@@ -417,13 +444,16 @@ export function registerWidgetSettingsRoutes(app: Hono<AppBindings>, features: r
     const user = c.get("user");
     const checked = validateWidgetOptions(await c.req.json().catch(() => null));
     if (!checked.ok) return c.json({ error: checked.error }, 400);
-    const now = new Date().toISOString();
-    await c.env.DB.prepare(
-      "INSERT INTO core_settings (namespace, key, user_id, value, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?) " +
-        "ON CONFLICT(namespace, key, user_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-    )
-      .bind(NAMESPACE_CORE, OPTIONS_KEY, user.id, JSON.stringify(checked.value), now, user.id)
-      .run();
+    await writeUserSetting(c.env.DB, OPTIONS_KEY, user.id, checked.value);
     return c.json({ ok: true, options: checked.value });
+  });
+
+  // ボタンのウィジェットのボタン(人ごと。並び順のまま保存する)
+  app.put("/api/core/widget/buttons", async (c) => {
+    const user = c.get("user");
+    const checked = validateWidgetButtons(await c.req.json().catch(() => null));
+    if (!checked.ok) return c.json({ error: checked.error }, 400);
+    await writeUserSetting(c.env.DB, BUTTONS_KEY, user.id, checked.value);
+    return c.json({ ok: true, buttons: checked.value });
   });
 }
