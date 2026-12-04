@@ -8,7 +8,10 @@ import {
   buildOpenUrl,
   OPEN_MODE_LABEL,
   openTemplate,
+  WIDGET_BUTTON_MAX,
+  WIDGET_BUTTONS_PARAMETER,
   widgetLoaderCode,
+  type WidgetButton,
   type WidgetOpenMode,
   type WidgetOptions,
   type WidgetSettingsResponse,
@@ -38,6 +41,87 @@ function CopyBox({ text, label }: { text: string; label: string }) {
       </div>
       {done && <p className="message">{done}</p>}
     </div>
+  );
+}
+
+/**
+ * ボタンのウィジェットのボタン(人ごと。2026-12-04 ユーザー要望)。
+ * 1つのボタンに、絵文字・名前・動かすショートカットの名前。並べ替えと削除ができ、「保存」で送る。
+ */
+function ButtonsEditor({ initial, onSaved }: { initial: WidgetButton[]; onSaved: (buttons: WidgetButton[]) => void }) {
+  const [buttons, setButtons] = useState<WidgetButton[]>(initial);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const changed = JSON.stringify(buttons) !== JSON.stringify(initial);
+
+  const update = (index: number, patch: Partial<WidgetButton>) => setButtons((prev) => prev.map((b, i) => (i === index ? { ...b, ...patch } : b)));
+  const move = (index: number, delta: number) =>
+    setButtons((prev) => {
+      const next = [...prev];
+      const [item] = next.splice(index, 1);
+      next.splice(index + delta, 0, item!);
+      return next;
+    });
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await apiJson<{ buttons: WidgetButton[] }>("/api/core/widget/buttons", { method: "PUT", body: JSON.stringify(buttons) });
+      setButtons(r.buttons);
+      onSaved(r.buttons);
+      setMessage("保存しました。ウィジェットに反映されるのは、次の更新(最大1時間ほど)からです。すぐ試すときは、ウィジェットを置き直してください。");
+    } catch (error) {
+      setMessage(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <ol className="widget-buttons">
+        {buttons.map((b, i) => (
+          <li key={i} className="widget-button">
+            <div className="widget-button__fields">
+              <input type="text" value={b.icon} placeholder="絵文字" aria-label={`${i + 1}つ目の絵文字`} onChange={(e) => update(i, { icon: e.target.value })} />
+              <input type="text" value={b.label} placeholder="名前(例: おしっこ)" aria-label={`${i + 1}つ目の名前`} onChange={(e) => update(i, { label: e.target.value })} />
+              <input
+                type="text"
+                value={b.shortcut}
+                placeholder="ショートカットの名前"
+                aria-label={`${i + 1}つ目のショートカットの名前`}
+                onChange={(e) => update(i, { shortcut: e.target.value })}
+              />
+            </div>
+            <div className="widget-button__actions">
+              <button type="button" className="button--secondary" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`${i + 1}つ目を前へ`}>
+                ↑
+              </button>
+              <button type="button" className="button--secondary" disabled={i === buttons.length - 1} onClick={() => move(i, 1)} aria-label={`${i + 1}つ目を後ろへ`}>
+                ↓
+              </button>
+              <button type="button" className="button--secondary" onClick={() => setButtons((prev) => prev.filter((_, j) => j !== i))}>
+                削除
+              </button>
+            </div>
+          </li>
+        ))}
+      </ol>
+      <div className="buttons">
+        <button
+          type="button"
+          className="button--secondary"
+          disabled={buttons.length >= WIDGET_BUTTON_MAX}
+          onClick={() => setButtons((prev) => [...prev, { icon: "", label: "", shortcut: "" }])}
+        >
+          ボタンを足す({buttons.length}/{WIDGET_BUTTON_MAX})
+        </button>
+        <button type="button" disabled={busy || !changed} onClick={() => void save()}>
+          保存
+        </button>
+      </div>
+      {message && <p className="message">{message}</p>}
+    </>
   );
 }
 
@@ -326,6 +410,27 @@ export function WidgetPage() {
               </p>
             </div>
           )}
+        </section>
+
+        <section className="panel">
+          <h2>6. ボタン(ショートカットを1タップで動かす)</h2>
+          <p className="note">
+            押すと、iPhone のショートカットを動かすボタンを並べたウィジェットです。例えば、記録のアプリが用意した Siri ショートカット(押した時刻で記録する)を登録すると、1タップで記録できます。
+            中サイズは 4 列で、{WIDGET_BUTTON_MAX} 個(4×3)まで並びます(大サイズも同じ。小サイズは押せる場所が1つだけなので使えません)。人ごとの設定です。
+          </p>
+          <ol className="widget-steps">
+            <li>
+              記録のアプリで、Siri ショートカットを追加します(例: ぴよログは <strong>設定 → Siriショートカット設定</strong> で「おしっこ」などを追加)。ショートカットのアプリに、同じ名前で並びます。
+            </li>
+            <li>下にボタンを足し、ショートカットの名前を、ショートカットのアプリでの名前と1文字も違わずに入れて保存します。</li>
+            <li>
+              ホーム画面に Scriptable の中サイズのウィジェットを置き、<strong>Script</strong> を SABU6 に、<strong>Parameter</strong> に <strong>{WIDGET_BUTTONS_PARAMETER}</strong> と書きます。
+            </li>
+          </ol>
+          <p className="note">
+            押すと、Scriptable とショートカットのアプリが一瞬ずつ開いてから、ショートカットが動きます(Scriptable のウィジェットには、画面を開かずにその場で動くボタンを置けないため)。動いたあとは、ショートカットのアプリが開いたままになる見込みです(実機で確かめます)。
+          </p>
+          {state && <ButtonsEditor initial={state.buttons} onSaved={(buttons) => setState((prev) => (prev ? { ...prev, buttons } : prev))} />}
         </section>
 
         <section className="panel">
