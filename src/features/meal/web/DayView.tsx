@@ -201,6 +201,10 @@ export function DayView({
       {state.date > state.today && <p className="note meal-future">先取りの記録です({person?.isSelf ? "自分" : person?.name})</p>}
       <Summary intake={intake} goal={state.goal} goalHref={goalHref} />
       <PfcBalance intake={intake} goal={state.goal} />
+      <Link className="panel meal-weight-link" href={`/${featureId}/weight/?person=${state.personId}&back=${back}`}>
+        <span>体重とグラフ</span>
+        <span aria-hidden="true">›</span>
+      </Link>
       {notice && (
         <p className="message meal-notice" role="status">
           {notice}

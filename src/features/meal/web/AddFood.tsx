@@ -27,6 +27,7 @@ import type {
   Nutrients,
   OffLookup,
   OffProduct,
+  Person,
   SlotId,
 } from "../shared/types";
 import { dayHref } from "./DayView";
@@ -36,6 +37,7 @@ import { MyMenuTab } from "./MyMenu";
 import { baseText, errorText, grams, kcal, KIND_LABELS, queryId, queryParam, shortDate, slotForNow } from "./format";
 import { BarcodeScanner } from "./BarcodeScanner";
 import { OffConfirm } from "./OffConfirm";
+import { initialChoice, PeoplePicker, portionsOf, type PeopleChoice } from "./PeoplePicker";
 import { amountText, RatioPicker } from "./RatioPicker";
 import { isEstimate, OffSourceLine, PROVENANCE_LABELS, SourceNote } from "./SourceNote";
 
@@ -159,8 +161,27 @@ export function AddFood({
   const [offProduct, setOffProduct] = useState<OffProduct | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // 家族の分をまとめて記録する(13-15)。初めは開いていた人だけ
+  const [people, setPeople] = useState<Person[]>([]);
+  const [choice, setChoice] = useState<PeopleChoice>(() => initialChoice(picker ? null : personId));
   // この画面を開いている間だけ、kalori の結果を覚えておく(同じ語で何度も呼ばないように。規約で認められた一時的な保持)
   const kaloriCache = useRef(new Map<string, KaloriState>());
+
+  useEffect(() => {
+    if (picker) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await apiFetch("/people");
+        if (!cancelled) setPeople((await response.json()) as Person[]);
+      } catch {
+        // 人の一覧が読めなくても、開いていた人の分は記録できる
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiFetch, picker]);
 
   // 入力が止まってから、自前の食品を探す
   useEffect(() => {
@@ -321,12 +342,15 @@ export function AddFood({
     }
     try {
       const target = picked.type === "food" ? { foodId: picked.food.id } : { kaloriId: picked.item.id };
+      const portions = portionsOf(choice, people, ratio);
+      // 記録のあとに開く日の画面: 開いていた人を選んでいればその人、外していれば選んだ最初の人
+      const view = portions.some((p) => p.personId === personId) || portions.length === 0 ? personId : portions[0]!.personId;
       const response = await apiFetch("/entries", {
         method: "POST",
-        body: JSON.stringify({ personId, date, slot, ratio, ...target, barcode: pendingBarcode }),
+        body: JSON.stringify({ personId: view, date, slot, ratio, ...target, barcode: pendingBarcode, ...(portions.length > 0 ? { people: portions } : {}) }),
       });
       onAdded?.((await response.json()) as DayState);
-      navigate(back);
+      navigate(view === personId ? back : dayHref(featureId, date, view!));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -394,14 +418,25 @@ export function AddFood({
                   </option>
                 ))}
               </select>
+              <PeoplePicker
+                people={people}
+                choice={choice}
+                onChange={setChoice}
+                amount={{
+                  ratio,
+                  base,
+                  baseGrams: picked.type === "food" ? picked.food.baseGrams : null,
+                  baseLabel: picked.type === "food" ? picked.food.baseLabel : "1食",
+                }}
+              />
             </>
           )}
         </section>
         {pendingBarcode && <p className="note meal-barcode-note">バーコード {pendingBarcode} を、この食品に結びつけます(次からはバーコードですぐ出ます)。</p>}
         {error && <p className="message message--error">{error}</p>}
         <div className="meal-actions">
-          <button type="button" disabled={busy} onClick={() => void add()}>
-            {picker ? "追加する" : `${shortDate(date)}の${slotName}に記録する`}
+          <button type="button" disabled={busy || (!picker && people.length > 1 && choice.size === 0)} onClick={() => void add()}>
+            {picker ? "追加する" : `${shortDate(date)}の${slotName}に記録する${choice.size > 1 ? `(${choice.size}人)` : ""}`}
           </button>
         </div>
       </div>
@@ -424,12 +459,20 @@ export function AddFood({
     const recordGroup = async () => {
       setBusy(true);
       try {
+        const personIds = portionsOf(choice, people, 100).map((p) => p.personId);
+        const view = personIds.includes(personId) || personIds.length === 0 ? personId : personIds[0]!;
         const response = await apiFetch("/entries/batch", {
           method: "POST",
-          body: JSON.stringify({ personId, date, slot, items: chosen.map((i) => ({ foodId: i.food.id, ratio: i.ratio })) }),
+          body: JSON.stringify({
+            personId: view,
+            date,
+            slot,
+            items: chosen.map((i) => ({ foodId: i.food.id, ratio: i.ratio })),
+            ...(personIds.length > 0 ? { personIds } : {}),
+          }),
         });
         onAdded?.((await response.json()) as DayState);
-        navigate(back);
+        navigate(view === personId ? back : dayHref(featureId, date, view));
       } catch (e) {
         setError(errorText(e));
         setBusy(false);
@@ -481,12 +524,13 @@ export function AddFood({
               </option>
             ))}
           </select>
+          <PeoplePicker people={people} choice={choice} onChange={setChoice} />
           <PortionSources items={items.map((i) => i.food)} />
         </section>
         {error && <p className="message message--error">{error}</p>}
         <div className="meal-actions">
-          <button type="button" disabled={busy || chosen.length === 0} onClick={() => void recordGroup()}>
-            {shortDate(date)}の{slotName}に{chosen.length}品を記録する
+          <button type="button" disabled={busy || chosen.length === 0 || (people.length > 1 && choice.size === 0)} onClick={() => void recordGroup()}>
+            {shortDate(date)}の{slotName}に{chosen.length}品を記録する{choice.size > 1 ? `(${choice.size}人)` : ""}
           </button>
         </div>
       </div>

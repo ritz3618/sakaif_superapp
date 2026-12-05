@@ -1386,3 +1386,232 @@
 .meal-scanner__manual {
   margin-top: 12px;
 }
+
+/* ---- 記録する人(家族の分をまとめて記録する。13-15) ---- */
+.meal-who {
+  margin-top: 4px;
+}
+
+.meal-who__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+[data-feature="meal"] .meal-who__chip {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-weight: 700;
+  font-size: var(--font-sm);
+}
+
+[data-feature="meal"] .meal-who__chip--on {
+  border-color: var(--feature-color);
+  background: var(--feature-color);
+  color: #fff;
+}
+
+.meal-who__warn {
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: var(--font-sm);
+}
+
+.meal-who__amounts {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+
+.meal-who__row {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.meal-who__line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.meal-who__name {
+  font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meal-who__amount {
+  flex: 1;
+  color: var(--muted);
+  font-size: var(--font-sm);
+}
+
+.meal-who__editor {
+  margin-top: 8px;
+}
+
+/* ---- 体重とグラフ(手順5) ---- */
+[data-feature="meal"] .meal-weight-link {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 16px;
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.meal-weight__selected {
+  margin: 0 0 8px;
+  font-size: var(--font-sm);
+  color: var(--text);
+}
+
+.meal-weights {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.meal-weights__row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-areas: "when kg del" "sub sub del";
+  align-items: center;
+  column-gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.meal-weights__row:first-child {
+  border-top: none;
+}
+
+.meal-weights__when {
+  grid-area: when;
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-weights__kg {
+  grid-area: kg;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-weights__sub {
+  grid-area: sub;
+  color: var(--muted);
+  font-size: var(--font-sm);
+}
+
+[data-feature="meal"] .meal-weights__delete {
+  grid-area: del;
+  min-width: 44px;
+  min-height: 44px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 20px;
+}
+
+/* ---- ほかのアプリから使う合言葉(手順5・6) ---- */
+.meal-key {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.meal-key__title {
+  margin: 0 0 4px;
+  font-size: var(--font-md, 16px);
+}
+
+.meal-key__fresh {
+  margin: 8px 0;
+  padding: 10px;
+  border: 1px solid var(--feature-color);
+  border-radius: 10px;
+}
+
+.meal-key__code,
+.meal-key__url code {
+  display: block;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+  font-size: var(--font-sm);
+}
+
+.meal-key__url {
+  margin: 8px 0;
+  font-size: var(--font-sm);
+}
+
+.meal-key__list {
+  margin: 6px 0 0;
+  padding-left: 1.4em;
+  font-size: var(--font-sm);
+  line-height: 1.6;
+}
+
+/* ---- 目標のプロモードと脂質の注意(手順6) ---- */
+.meal-field__hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--font-sm);
+}
+
+.meal-templates {
+  display: grid;
+  gap: 8px;
+}
+
+.meal-template {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas: "radio name" "radio rule";
+  column-gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.meal-template--on {
+  border-color: var(--feature-color);
+  box-shadow: inset 0 0 0 1px var(--feature-color);
+}
+
+[data-feature="meal"] .meal-template input {
+  grid-area: radio;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--feature-color);
+}
+
+.meal-template__name {
+  grid-area: name;
+  font-weight: 700;
+}
+
+.meal-template__rule {
+  grid-area: rule;
+  color: var(--muted);
+  font-size: var(--font-sm);
+}
+
+.meal-warning {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-left: 4px solid #e6a100;
+  border-radius: 6px;
+  background: color-mix(in srgb, #e6a100 12%, transparent);
+  color: var(--text);
+  font-size: var(--font-sm);
+}
