@@ -514,6 +514,19 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 自分が記録したことのある kalori の商品(検索に出すときの印。規約 第4条の2の「再び記録するための候補」) */
+.meal-recorded {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid currentColor;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  vertical-align: 1px;
+}
+
 .meal-estimate {
   display: inline-block;
   margin-left: 6px;

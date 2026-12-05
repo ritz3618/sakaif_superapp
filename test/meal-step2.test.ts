@@ -102,21 +102,21 @@ describe("食品成分表の取り込み", () => {
   it("ふだんの言い方で探せる(ごはん・豚 もも・卵)", async () => {
     const db = await freshDb();
     for (let i = 0; i < 3; i++) await importMextChunk(db, MEXT_TSV);
-    const rice = await searchFoods(db, "ごはん");
+    const rice = await searchFoods(db, "ごはん", 1);
     // よく食べる食品が先頭(記録がまだ無くても)
     expect(rice[0]?.name).toBe("こめ 水稲めし 精白米 うるち米");
-    expect((await searchFoods(db, "鶏むね")).slice(0, 2).map((f) => f.name)).toEqual([
+    expect((await searchFoods(db, "鶏むね", 1)).slice(0, 2).map((f) => f.name)).toEqual([
       "にわとり 若どり・主品目 むね 皮つき 生",
       "にわとり 若どり・主品目 むね 皮なし 生",
     ]);
-    expect((await searchFoods(db, "牛乳"))[0]?.name).toBe("普通牛乳");
+    expect((await searchFoods(db, "牛乳", 1))[0]?.name).toBe("普通牛乳");
     const rice100 = rice.find((f) => f.name === "こめ 水稲めし 精白米 うるち米");
     expect(rice100).toMatchObject({ kind: "mext", baseLabel: "100g", baseGrams: 100, kcal: 156 });
-    expect((await searchFoods(db, "豚 もも")).length).toBeGreaterThan(0);
-    expect((await searchFoods(db, "豚 もも")).every((f) => f.name.includes("ぶた") || f.name.includes("豚"))).toBe(true);
-    expect((await searchFoods(db, "卵")).map((f) => f.name)).toContain("鶏卵 全卵 生");
+    expect((await searchFoods(db, "豚 もも", 1)).length).toBeGreaterThan(0);
+    expect((await searchFoods(db, "豚 もも", 1)).every((f) => f.name.includes("ぶた") || f.name.includes("豚"))).toBe(true);
+    expect((await searchFoods(db, "卵", 1)).map((f) => f.name)).toContain("鶏卵 全卵 生");
     // 分類の見出しでも探せる
-    expect((await searchFoods(db, "畜肉類")).length).toBeGreaterThan(0);
+    expect((await searchFoods(db, "畜肉類", 1)).length).toBeGreaterThan(0);
   });
 });
 
@@ -148,7 +148,7 @@ describe("検索語", () => {
     await db.prepare("UPDATE meal_foods SET search_key = 'old' WHERE id = ?").bind(id).run();
     expect(await rebuildSearchKeys(db)).toBe(1);
     expect(await rebuildSearchKeys(db)).toBe(0);
-    expect((await searchFoods(db, "自家製 鶏ハム")).map((f) => f.id)).toEqual([id]);
+    expect((await searchFoods(db, "自家製 鶏ハム", 1)).map((f) => f.id)).toEqual([id]);
   });
 });
 
@@ -163,11 +163,18 @@ describe("kalori の記録と履歴(規約 第4条の2)", () => {
     return { db, a: a!.id, b: b!.id };
   }
 
-  it("記録した kalori の商品は、自前の検索には出さない", async () => {
-    const { db } = await setup();
+  it("記録した kalori の商品は、記録したことのある本人(ログインしている人)の検索にだけ出す", async () => {
+    const { db, a } = await setup();
     const id = await saveKaloriFood(db, kaloriItem(5), 1);
-    expect((await getFood(db, id))?.kind).toBe("kalori");
-    expect(await searchFoods(db, "テスト商品5")).toEqual([]);
+    const food = (await getFood(db, id))!;
+    expect(food).toMatchObject({ kind: "kalori", sourceRef: "5" });
+    // 保存しただけ(記録が無い)なら出さない
+    expect(await searchFoods(db, "テスト商品5", 1)).toEqual([]);
+    // ログイン1が記録すると、ログイン1の検索には出る。家族のだれの分として記録しても同じ
+    await insertEntry(db, { personId: a, date: "2026-12-01", slot: "lunch", time: null, ratio: 100, note: null }, food, 1);
+    expect((await searchFoods(db, "テスト商品5", 1)).map((f) => f.id)).toEqual([id]);
+    // ほかのログイン(2)の検索には出さない(規約 第4条の2第3項の「他の末端ユーザーへの表示」)
+    expect(await searchFoods(db, "テスト商品5", 2)).toEqual([]);
   });
   it("同じ商品は1行(最新の値で上書き)。記録の写しは、記録した時点の値のまま", async () => {
     const { db, a } = await setup();

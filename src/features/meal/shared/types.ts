@@ -39,6 +39,8 @@ export interface Food extends Nutrients {
   baseLabel: string;
   /** 基準量のグラム数(分からなければ null) */
   baseGrams: number | null;
+  /** 出どころの ID(食品成分表の食品番号、kalori の商品 ID など) */
+  sourceRef: string | null;
   sourceUrl: string | null;
   provenance: Provenance | null;
 }
