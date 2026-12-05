@@ -3,14 +3,19 @@
  * 画面用の API:
  *   GET /day?date=&person=(1日の状態)
  *   POST /entries・GET /entries/:id・PATCH /entries/:id・DELETE /entries/:id(食べた記録)
- *   GET /foods/search?q=・POST /foods・GET /foods/:id・PATCH /foods/:id(食品。家族で共有)
+ *   GET /foods/search?q=・POST /foods・GET /foods/:id・PATCH /foods/:id(食品。家族で共有。食品成分表を含む)
+ *   GET /history?person=&slots=(その人の履歴。同じ食品は最新の1件)
+ *   GET /kalori/search?q=&offset=&release=(kalori の外食・コンビニの検索。食品の検索のたびに画面が自動で呼ぶ。結果は保存しない)
  *   GET /goal?person=・PUT /goal(目標)
  *   GET /people・POST /people・PATCH /people/:id・DELETE /people/:id(記録する人。タブは本人が先頭)
  * 権限の差は設けない(13-2): 家族のだれの記録でも、ログインしている人が読み書きできる。
  */
 import { defineFeatureServer, featureContext, jstDate, type FeatureRequestContext } from "../../core/server/feature-api";
 import { isSlotId, isValidRatio, sumEntries } from "./shared/nutrition";
-import type { Food, Goal, Nutrients } from "./shared/types";
+import { isKaloriQuery } from "./shared/search";
+import type { Food, Goal, KaloriSearchResult, Nutrients, SlotId } from "./shared/types";
+import { getKaloriProduct, KaloriError, KALORI_MAX_OFFSET, searchKalori } from "./server/kalori";
+import { runImports } from "./server/mext";
 import {
   deleteEntry,
   deletePerson,
@@ -20,7 +25,9 @@ import {
   insertEntry,
   insertFood,
   insertPerson,
+  listHistory,
   saveGoal,
+  saveKaloriFood,
   searchFoods,
   updateEntry,
   updateFood,
@@ -92,6 +99,20 @@ async function personOr404(ctx: FeatureRequestContext, id: unknown): Promise<num
   return (await getPerson(ctx.db, personId)) ? personId : null;
 }
 
+/** 使う人が設定画面で登録した kalori の API キー(無ければ null) */
+async function kaloriKey(ctx: FeatureRequestContext): Promise<string | null> {
+  const value = await ctx.settings.get("kaloriApiKey", ctx.user.id);
+  return typeof value === "string" && value ? value : null;
+}
+
+function kaloriFailure(e: unknown): { error: string; status: 400 | 401 | 403 | 404 | 409 | 429 | 502 } {
+  if (e instanceof KaloriError) {
+    const status = ([400, 401, 403, 404, 409, 429] as const).find((s) => s === e.status) ?? 502;
+    return { error: e.message, status };
+  }
+  throw e;
+}
+
 /** 食品と出典をつけた、記録の詳細 */
 async function entryDetail(ctx: FeatureRequestContext, id: number) {
   const entry = await getEntry(ctx.db, id);
@@ -112,14 +133,37 @@ export default defineFeatureServer({
 
     app.post("/entries", async (c) => {
       const ctx = featureContext(c);
-      const input = await body<{ personId: number; date: string; slot: string; time: string | null; foodId: number; ratio: number; note: string }>(c);
+      const input = await body<{
+        personId: number;
+        date: string;
+        slot: string;
+        time: string | null;
+        foodId: number;
+        kaloriId: number;
+        ratio: number;
+        note: string;
+      }>(c);
       const personId = await personOr404(ctx, input.personId);
       if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
       if (!isDate(input.date) || !isSlotId(input.slot)) return c.json({ error: "日付か食事区分が正しくありません" }, 400);
       const ratio = input.ratio ?? 100;
       if (!isValidRatio(ratio)) return c.json({ error: "食べた量は 1〜2000% で入れてください" }, 400);
       const time = typeof input.time === "string" && TIME_PATTERN.test(input.time) ? input.time : null;
-      const food = typeof input.foodId === "number" ? await getFood(ctx.db, input.foodId) : null;
+      let food: Food | null = null;
+      if (typeof input.kaloriId === "number" && Number.isInteger(input.kaloriId) && input.kaloriId > 0) {
+        // kalori の商品は、記録するときに kalori から読み直して、その時点の値を記録する(画面から送られた値は使わない)
+        const key = await kaloriKey(ctx);
+        if (!key) return c.json({ error: "設定画面で kalori の API キーを登録してください" }, 400);
+        try {
+          const item = await getKaloriProduct(key, input.kaloriId);
+          food = await getFood(ctx.db, await saveKaloriFood(ctx.db, item, ctx.user.id));
+        } catch (e) {
+          const failure = kaloriFailure(e);
+          return c.json({ error: failure.error }, failure.status);
+        }
+      } else if (typeof input.foodId === "number") {
+        food = await getFood(ctx.db, input.foodId);
+      }
       if (!food) return c.json({ error: "食品が見つかりません" }, 404);
       await insertEntry(ctx.db, { personId, date: input.date, slot: input.slot, time, ratio, note: cleanText(input.note, MAX_NOTE) }, food, ctx.user.id);
       return c.json(await buildDay(ctx, input.date, personId));
@@ -167,6 +211,34 @@ export default defineFeatureServer({
       const q = (c.req.query("q") ?? "").trim();
       if (!q) return c.json({ foods: [] });
       return c.json({ foods: await searchFoods(featureContext(c).db, q) });
+    });
+
+    app.get("/history", async (c) => {
+      const ctx = featureContext(c);
+      const personId = await personOr404(ctx, c.req.query("person"));
+      if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
+      const slots = (c.req.query("slots") ?? "").split(",").filter(isSlotId) as SlotId[];
+      return c.json({ items: await listHistory(ctx.db, personId, slots.length > 0 ? slots : null) });
+    });
+
+    // kalori の外食・コンビニの検索。結果は保存しない(規約)。キーが無ければ configured: false を返す(画面が登録の案内を出す)
+    app.get("/kalori/search", async (c) => {
+      const ctx = featureContext(c);
+      const q = (c.req.query("q") ?? "").trim();
+      if (!isKaloriQuery(q)) return c.json({ error: "2文字以上で探してください" }, 400);
+      const offset = Number(c.req.query("offset") ?? 0);
+      if (!Number.isInteger(offset) || offset < 0 || offset > KALORI_MAX_OFFSET) return c.json({ error: "ページの指定が正しくありません" }, 400);
+      const release = c.req.query("release") ?? null;
+      const key = await kaloriKey(ctx);
+      if (!key) return c.json({ configured: false } satisfies KaloriSearchResult);
+      try {
+        const result = await searchKalori(key, q, { offset, release: release && /^[\w.:-]{1,80}$/.test(release) ? release : null });
+        c.header("Cache-Control", "no-store");
+        return c.json({ configured: true, ...result } satisfies KaloriSearchResult);
+      } catch (e) {
+        const failure = kaloriFailure(e);
+        return c.json({ error: failure.error }, failure.status);
+      }
     });
 
     app.post("/foods", async (c) => {
@@ -264,6 +336,16 @@ export default defineFeatureServer({
       }
       return c.json(await peopleFor(ctx));
     });
+  },
+
+  /**
+   * 定期実行(5分おき): 食品成分表を、入っていなければ1回に1,000行ずつ入れる(約2,500行なので3回で終わる)。
+   * 入れ終わったら、何もしない(問い合わせ1回だけ)。データは、取り込むときだけ読み込む。
+   */
+  scheduled: {
+    async run(ctx) {
+      await runImports(ctx.db, async () => (await import("./server/mext-data")).MEXT_TSV);
+    },
   },
 
   /** ホームのカード: 今日の自分の残りカロリー(カードの幅に収まるよう短く) */

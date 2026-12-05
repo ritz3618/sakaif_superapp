@@ -1,6 +1,7 @@
 /** 食事記録のテーブルの読み書き(D1)。 */
-import { escapeLike, normalizeSearch, searchTokens } from "../shared/search";
-import type { Entry, Food, FoodKind, Goal, GoalMode, Nutrients, Provenance, SlotId } from "../shared/types";
+import { escapeLike, normalizeSearch, searchTokens, tokenAlternatives } from "../shared/search";
+import { MEXT_POPULAR } from "./mext-popular";
+import type { Entry, Food, FoodKind, Goal, GoalMode, HistoryItem, KaloriItem, Nutrients, Provenance, SlotId } from "../shared/types";
 
 const nowIso = () => new Date().toISOString();
 
@@ -142,26 +143,89 @@ export async function getFood(db: D1Database, id: number, options: { includeDele
 export const SEARCH_LIMIT = 50;
 
 /**
- * 自前の食品のデータから探す。検索語を空白で分け、すべてを含むものを返す。
- * 並びは、名前が検索語で始まるもの → 最近よく記録したもの → 名前の短いもの。
+ * 自前の食品のデータ(家族が入れた食品と、食品成分表)から探す。検索語を空白で分け、すべてを含むものを返す。
+ * 1語ごとに言い換え(ごはん → 水稲めし など)でも探す。
+ * 並びは、名前が検索語で始まるもの → よく記録したもの → よく食べる食品(成分表) → 名前の短いもの。
+ * kalori の食品は出さない(kalori の規約 第4条の2第3項で、記録したデータを検索の結果として出すことは禁止。検索では画面が毎回 kalori を呼んで出す。履歴・家族へのコピー・マイメニューには制限なく使える)。
  */
 export async function searchFoods(db: D1Database, query: string, limit = SEARCH_LIMIT): Promise<Food[]> {
   const tokens = searchTokens(query);
   if (tokens.length === 0) return [];
-  const where = tokens.map(() => "f.search_key LIKE ? ESCAPE '\\'").join(" AND ");
-  const values = tokens.map((t) => `%${escapeLike(t)}%`);
+  const groups = tokens.map(tokenAlternatives);
+  const like = "f.search_key LIKE ? ESCAPE '\\'";
+  const where = groups.map((alts) => `(${alts.map((all) => `(${all.map(() => like).join(" AND ")})`).join(" OR ")})`).join(" AND ");
+  const values = groups.flatMap((alts) => alts.flat().map((t) => `%${escapeLike(t)}%`));
+  // よく食べる食品(成分表)を上に。食品番号は固定の数字なので、SQL にそのまま書く
+  const popular = MEXT_POPULAR.filter((code) => /^\d{5}$/.test(code))
+    .map((code) => `'${code}'`)
+    .join(", ");
   const rows = await db
     .prepare(
       `SELECT ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")},
          (SELECT COUNT(*) FROM meal_entries e WHERE e.food_id = f.id) AS uses
        FROM meal_foods f
-       WHERE f.deleted_at IS NULL AND ${where}
-       ORDER BY (f.search_key LIKE ? ESCAPE '\\') DESC, uses DESC, length(f.name), f.id
+       WHERE f.deleted_at IS NULL AND f.kind <> 'kalori' AND ${where}
+       ORDER BY (f.search_key LIKE ? ESCAPE '\\') DESC, uses DESC, (f.kind = 'mext' AND f.source_ref IN (${popular})) DESC, length(f.name), f.id
        LIMIT ?`,
     )
     .bind(...values, `${escapeLike(tokens[0]!)}%`, limit)
     .all<FoodRow>();
   return rows.results.map(toFood);
+}
+
+/**
+ * kalori の商品を、記録のために保存する(同じ商品は、最新の値で上書きする)。
+ * 保存するのは規約(第4条の2)で認められた項目だけ: 商品 ID・名前・チェーン・栄養値・出所・ページの URL。
+ * 栄養値の不明な項目は 0 として記録する。
+ */
+export async function saveKaloriFood(db: D1Database, item: KaloriItem, userId: number): Promise<number> {
+  const at = nowIso();
+  const row = await db
+    .prepare(
+      "INSERT INTO meal_foods (kind, name, brand, base_label, base_grams, kcal, protein, fat, carbs, source_ref, source_url, provenance, search_key, created_by, created_at, updated_at) " +
+        "VALUES ('kalori', ?, ?, '1食', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT(kind, source_ref) WHERE source_ref IS NOT NULL DO UPDATE SET name = excluded.name, brand = excluded.brand, kcal = excluded.kcal, " +
+        "protein = excluded.protein, fat = excluded.fat, carbs = excluded.carbs, source_url = excluded.source_url, provenance = excluded.provenance, " +
+        "search_key = excluded.search_key, updated_at = excluded.updated_at, deleted_at = NULL RETURNING id",
+    )
+    .bind(
+      item.name,
+      item.shop,
+      item.kcal ?? 0,
+      item.protein ?? 0,
+      item.fat ?? 0,
+      item.carbs ?? 0,
+      String(item.id),
+      item.url,
+      item.provenance,
+      foodSearchKey(item.name, item.shop),
+      userId,
+      at,
+      at,
+    )
+    .first<{ id: number }>();
+  if (!row) throw new Error("食品を保存できませんでした");
+  return row.id;
+}
+
+/**
+ * 履歴: その人が記録した食品を、新しい順に(同じ食品は、いちばん新しい記録だけ)。
+ * slots を渡すと、その食事区分の記録だけ。消した食品も出す(過去に食べたものを、もう一度記録できるように)。
+ */
+export async function listHistory(db: D1Database, personId: number, slots: readonly SlotId[] | null, limit = 50): Promise<HistoryItem[]> {
+  const slotWhere = slots && slots.length > 0 ? ` AND slot IN (${slots.map(() => "?").join(", ")})` : "";
+  const rows = await db
+    .prepare(
+      `SELECT ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")}, e.ratio AS last_ratio, e.date AS last_date
+       FROM (SELECT food_id, MAX(id) AS last_id FROM meal_entries WHERE person_id = ?${slotWhere} GROUP BY food_id) h
+       JOIN meal_entries e ON e.id = h.last_id
+       JOIN meal_foods f ON f.id = h.food_id
+       ORDER BY e.date DESC, e.id DESC
+       LIMIT ?`,
+    )
+    .bind(personId, ...(slots ?? []), limit)
+    .all<FoodRow & { last_ratio: number; last_date: string }>();
+  return rows.results.map((r) => ({ food: toFood(r), ratio: r.last_ratio, date: r.last_date }));
 }
 
 export interface FoodInput extends Nutrients {
@@ -253,9 +317,16 @@ interface EntryRow {
   carbs: number;
   ratio: number;
   note: string | null;
+  food_kind: FoodKind | null;
+  food_provenance: Provenance | null;
 }
 
-const ENTRY_COLUMNS = "id, person_id, date, slot, time, food_id, food_name, base_label, kcal, protein, fat, carbs, ratio, note";
+const ENTRY_COLUMNS = ["id", "person_id", "date", "slot", "time", "food_id", "food_name", "base_label", "kcal", "protein", "fat", "carbs", "ratio", "note"]
+  .map((c) => `e.${c}`)
+  .join(", ");
+/** 記録に、食品の出典の種類を付けて読む */
+const ENTRY_FROM = "meal_entries e LEFT JOIN meal_foods f ON f.id = e.food_id";
+const ENTRY_SELECT = `${ENTRY_COLUMNS}, f.kind AS food_kind, f.provenance AS food_provenance`;
 
 const toEntry = (r: EntryRow): Entry => ({
   id: r.id,
@@ -269,18 +340,20 @@ const toEntry = (r: EntryRow): Entry => ({
   base: { kcal: r.kcal, protein: r.protein, fat: r.fat, carbs: r.carbs },
   ratio: r.ratio,
   note: r.note,
+  kind: r.food_kind,
+  provenance: r.food_provenance,
 });
 
 export async function listEntries(db: D1Database, personId: number, date: string): Promise<Entry[]> {
   const rows = await db
-    .prepare(`SELECT ${ENTRY_COLUMNS} FROM meal_entries WHERE person_id = ? AND date = ? ORDER BY COALESCE(time, '99:99'), id`)
+    .prepare(`SELECT ${ENTRY_SELECT} FROM ${ENTRY_FROM} WHERE e.person_id = ? AND e.date = ? ORDER BY COALESCE(e.time, '99:99'), e.id`)
     .bind(personId, date)
     .all<EntryRow>();
   return rows.results.map(toEntry);
 }
 
 export async function getEntry(db: D1Database, id: number): Promise<Entry | null> {
-  const row = await db.prepare(`SELECT ${ENTRY_COLUMNS} FROM meal_entries WHERE id = ?`).bind(id).first<EntryRow>();
+  const row = await db.prepare(`SELECT ${ENTRY_SELECT} FROM ${ENTRY_FROM} WHERE e.id = ?`).bind(id).first<EntryRow>();
   return row ? toEntry(row) : null;
 }
 
