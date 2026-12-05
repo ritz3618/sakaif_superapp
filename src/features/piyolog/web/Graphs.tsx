@@ -111,9 +111,6 @@ export default function GraphsPage({ apiFetch, feature }: Pick<FeatureScreenProp
 
   return (
     <div className="piyolog-screen">
-      <Link href={`/${feature.id}/`} className="piyolog-back">
-        ‹ 育児ログに戻る
-      </Link>
 
       <div className="piyolog-graphnav">
         <div className="piyolog-segment" role="tablist" aria-label="期間の単位">

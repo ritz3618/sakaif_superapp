@@ -20,10 +20,23 @@ function AppLink({ label, url, icons }: { label: string; url: string; icons: rea
   );
 }
 
+/** 左上の戻るボタンの行き先。ブラウザの履歴ではなく、画面の上下関係で決める(引き継ぎメモ 14 節) */
+export interface BackLink {
+  /** 戻る先の名前(「‹ ホーム」「‹ 設定」など) */
+  label: string;
+  href: string;
+}
+
+export const HOME_BACK: BackLink = { label: "ホーム", href: "/" };
+export const SETTINGS_BACK: BackLink = { label: "設定", href: "/settings/" };
+
 interface HeaderProps {
   title: string;
-  /** true のとき、左に「ホーム」へ戻るボタンを出す(各機能の画面では必ず出す) */
-  showHome?: boolean;
+  /**
+   * 左に出す戻るボタン(ホーム以外の画面では必ず出す)。1つ上の画面へ戻す。
+   * 通知・ウィジェット・ショートカットから開いたときは戻る履歴が無いので、履歴ではなく行き先を決めておく
+   */
+  back?: BackLink;
   /** 右側に「設定」へのリンクを出す */
   showSettings?: boolean;
   /** 「設定」のリンク先(省略時はアプリ全体の設定 /settings/) */
@@ -38,10 +51,10 @@ interface HeaderProps {
   rightLink?: { label: string; href: string };
 }
 
-/** 共通ヘッダー。各機能の画面には、必ずホームへ戻るボタンが付く。 */
+/** 共通ヘッダー。ホーム以外の画面には、1つ上の画面へ戻るボタンが付く。 */
 export function Header({
   title,
-  showHome = false,
+  back,
   showSettings = false,
   settingsHref = "/settings/",
   appLink,
@@ -53,9 +66,10 @@ export function Header({
     <header className="app-header">
       <div className="app-header__side">
         {notifications && <NotificationButton unread={notifications.unread} imageUrl={notifications.imageUrl} />}
-        {showHome && (
-          <Link href="/" className="header-button" aria-label="ホームに戻る">
-            <span aria-hidden="true">‹</span> ホーム
+        {back && (
+          <Link href={back.href} className="header-button header-button--back" aria-label={`${back.label}に戻る`}>
+            <span aria-hidden="true">‹</span>
+            <span className="header-button__label">{back.label}</span>
           </Link>
         )}
       </div>

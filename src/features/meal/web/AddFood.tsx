@@ -12,7 +12,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { featureSettingsPath } from "../../../core/shared/feature";
-import { Link, navigate, type FeatureScreenProps } from "../../../core/web/feature-api";
+import { Link, navigate, useBackLink, type FeatureScreenProps } from "../../../core/web/feature-api";
 import { isSlotId, scale, SLOTS, sumPortions } from "../shared/nutrition";
 import { isKaloriQuery } from "../shared/search";
 import { KALORI_SOURCE, MEXT_SOURCE } from "../shared/sources";
@@ -258,8 +258,10 @@ export function AddFood({
     };
   }, [apiFetch, historyTab, personId, tab]);
 
+  const back = picker || !personId || !date ? "" : dayHref(featureId, date, personId);
+  // 左上の戻るボタンは、開いていた日の画面へ(部品として置かれたときは、外側の画面に任せる)
+  useBackLink(back ? { href: back } : null);
   if (!picker && (!personId || !date)) return <p className="message message--error">開き方が正しくありません。</p>;
-  const back = picker || !personId ? "" : dayHref(featureId, date, personId);
   const slotName = SLOTS.find((s) => s.id === slot)?.label ?? "";
   // レシピ・グループの画面から戻る先(この画面の、マイメニューのタブ)
   const myHref = () => {

@@ -3,7 +3,7 @@
  * 名前と、中身の食品と量。家族で共有する。記録するときは、マイメニューのタブから選んで、品ごとに記録になる。
  */
 import { useEffect, useState } from "react";
-import { navigate, type FeatureScreenProps } from "../../../core/web/feature-api";
+import { navigate, useBackLink, type FeatureScreenProps } from "../../../core/web/feature-api";
 import { sumPortions } from "../shared/nutrition";
 import type { MenuGroup, PortionItem } from "../shared/types";
 import { PortionSources } from "./AddFood";
@@ -15,6 +15,7 @@ import { rememberedPerson } from "./useDay";
 export function GroupEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "apiFetch"> & { featureId: string }) {
   const id = queryId("id");
   const back = queryParam("back") ?? `/${featureId}/`;
+  useBackLink({ href: back });
   const [loaded, setLoaded] = useState(id === null);
   const [name, setName] = useState("");
   const [items, setItems] = useState<PortionItem[]>([]);

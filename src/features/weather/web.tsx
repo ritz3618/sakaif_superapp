@@ -9,7 +9,7 @@
  * - 画面を開いたとき、位置情報が許可済みなら、20km 以内でいちばん近い登録地点に切り替える(10-8)
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, type FeatureScreenProps } from "../../core/web/feature-api";
+import { Link, useBackLink, type FeatureScreenProps } from "../../core/web/feature-api";
 import { nearestPlace } from "./shared/geo";
 import type { SymptomRecord, WeatherState } from "./shared/types";
 import { ForecastView } from "./web/ForecastView";
@@ -134,6 +134,10 @@ export default function WeatherScreen({ apiFetch, feature, subPath }: FeatureScr
     const timer = window.setTimeout(() => setNotice(null), 8000);
     return () => window.clearTimeout(timer);
   }, [notice]);
+
+  // 「予報」「記録」は気圧と並ぶタブなので、左上はホームへ戻る(地点の画面は、機能のトップへ)
+  const isTab = subPath.startsWith("/forecast") || subPath.startsWith("/records");
+  useBackLink(isTab ? { href: "/", label: "ホーム" } : null);
 
   if (subPath.startsWith("/places")) {
     return <PlacesPage apiFetch={apiFetch} featureId={feature.id} state={state} onChanged={reload} />;

@@ -6,6 +6,8 @@ import type { ComponentType } from "react";
 import type { FeatureMeta } from "../shared/feature";
 
 export { Link, navigate } from "./router";
+/** 左上の戻るボタンの行き先を、この画面の間だけ変える(既定は、機能の中の画面 → 機能のトップ) */
+export { useBackLink, type BackTarget } from "./back-link";
 export { ApiError } from "./api";
 /** 共通の見た目の部品(これを使うと、アプリ全体の見た目のテイストがそろう) */
 export {

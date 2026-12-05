@@ -3,7 +3,6 @@
  * 郵便番号での検索は作らない(使う検索のどちらも対応していないため。2026-12-01 ユーザー決定)。
  */
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "../../../core/web/feature-api";
 import type { Place, WeatherState } from "../shared/types";
 
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
@@ -184,9 +183,6 @@ export function PlacesPage({ apiFetch, featureId, state, onChanged }: { apiFetch
 
   return (
     <div className="weather-places">
-      <p>
-        <Link href={`/${featureId}/`}>‹ 気圧の画面に戻る</Link>
-      </p>
       <section className="weather-card">
         <h2 className="weather-card__title">地点を追加</h2>
         <div className="buttons">

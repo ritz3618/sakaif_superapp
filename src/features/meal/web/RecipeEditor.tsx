@@ -4,7 +4,7 @@
  * 直しても、これまでの記録は変わらない(記録は、記録した時点の値の写しを持つ)。
  */
 import { useEffect, useState } from "react";
-import { navigate, type FeatureScreenProps } from "../../../core/web/feature-api";
+import { navigate, useBackLink, type FeatureScreenProps } from "../../../core/web/feature-api";
 import { recipePerServing, SERVINGS_MAX, SERVINGS_MIN, sumPortions } from "../shared/nutrition";
 import type { PortionItem, RecipeDetail } from "../shared/types";
 import { PortionSources } from "./AddFood";
@@ -17,6 +17,7 @@ import { rememberedPerson } from "./useDay";
 export function RecipeEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "apiFetch"> & { featureId: string }) {
   const id = queryId("id");
   const back = queryParam("back") ?? `/${featureId}/`;
+  useBackLink({ href: back });
   const [loaded, setLoaded] = useState(id === null);
   const [name, setName] = useState("");
   const [servings, setServings] = useState(1);

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { consecutiveTaps, DEVELOPER_PATH, DEVELOPER_TAP_COUNT, type DeveloperState } from "../../shared/developer";
 import type { FeatureMeta } from "../../shared/feature";
 import { apiJson } from "../api";
-import { Header } from "../Header";
+import { Header, HOME_BACK } from "../Header";
 import { Link } from "../router";
 import { DevicePanel } from "./DevicePanel";
 import { SettingsSections } from "./SettingsSections";
@@ -46,7 +46,7 @@ export function SettingsPage({ appName, features }: { appName: string; features:
     <div className="page">
       <Header
         title="設定"
-        showHome
+        back={HOME_BACK}
         onTitleTap={developer.onTitleTap}
         rightLink={developer.enabled ? { label: "開発者向け", href: DEVELOPER_PATH } : undefined}
       />

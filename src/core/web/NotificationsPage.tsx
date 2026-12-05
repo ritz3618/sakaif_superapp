@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import type { NotificationListItem, NotificationListResponse } from "../shared/api-types";
 import { apiJson, postJson } from "./api";
-import { Header } from "./Header";
+import { Header, HOME_BACK } from "./Header";
 import { groupByDay, jstTimeOf } from "../shared/notification-list";
 import { Link } from "./router";
 
@@ -79,7 +79,7 @@ export function NotificationsPage() {
   const now = Date.now();
   return (
     <div className="page">
-      <Header title="通知" showHome />
+      <Header title="通知" back={HOME_BACK} />
       <main className="notify-list-page">
         {error && <p className="message message--error">{error}</p>}
         {!items && !error && <p className="message">読み込み中…</p>}

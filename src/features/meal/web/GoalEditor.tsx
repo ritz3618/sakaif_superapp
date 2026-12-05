@@ -5,7 +5,7 @@
  * 保存した目標は、今日から有効(過去の日は、その日に有効だった目標で判定する)。
  */
 import { useEffect, useState } from "react";
-import { navigate, type FeatureScreenProps } from "../../../core/web/feature-api";
+import { navigate, useBackLink, type FeatureScreenProps } from "../../../core/web/feature-api";
 import { carbsFromRemainder, DEFAULT_PROTEIN_PER_KG, macroKcal, pfcBalance, PROTEIN_PER_KG_CHOICES, proteinFromWeight } from "../shared/nutrition";
 import type { Goal } from "../shared/types";
 import { errorText, kcal, queryId, queryParam } from "./format";
@@ -18,6 +18,7 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
   const personId = queryId("person");
   const backParam = queryParam("back");
   const back = backParam && backParam.startsWith(`/${featureId}/`) ? backParam : `/${featureId}/`;
+  useBackLink({ href: back });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [perKg, setPerKg] = useState(DEFAULT_PROTEIN_PER_KG);
   const [error, setError] = useState<string | null>(null);

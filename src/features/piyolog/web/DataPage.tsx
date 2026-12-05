@@ -7,7 +7,7 @@
  *   画面で読み取って中身を確認してから、数日分ずつサーバーに送る(1回の処理を軽くするため)。
  */
 import { useCallback, useEffect, useState } from "react";
-import { Button, FileButton, Link, Note, Panel, type FeatureScreenProps } from "../../../core/web/feature-api";
+import { Button, FileButton, Note, Panel, type FeatureScreenProps } from "../../../core/web/feature-api";
 import { jstDate, jstTime } from "../../../core/shared/time";
 import type { ImportResult, PiyologDataInfo } from "../shared/api";
 import type { DeviceCheck, RoomSummary, Thresholds } from "../shared/room-api";
@@ -329,9 +329,6 @@ export default function DataPage({ apiFetch, feature }: FeatureScreenProps) {
 
   return (
     <div className="piyolog-screen">
-      <Link href={`/${feature.id}/`} className="piyolog-back">
-        ‹ 育児ログに戻る
-      </Link>
       {error && <Note tone="error">{error}</Note>}
       {!info && !error && <Note>読み込み中…</Note>}
       {info && (
