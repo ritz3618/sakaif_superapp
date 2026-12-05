@@ -1,0 +1,588 @@
+/*
+ * 食事記録の画面だけの見た目(カロミルの並べ方に準拠。13-3)。
+ * 決まり(テストで確認): クラス名は「meal-」で始めるか、[data-feature="meal"] の中に限る。
+ * PFC の色は自前で決めている(ほかのアプリの画像・アイコンは使わない)。
+ */
+
+[data-feature="meal"] {
+  --meal-p: #d6336c;
+  --meal-f: #e0a800;
+  --meal-c: #2f6fd6;
+  --meal-ok: #2b8a3e;
+  --meal-track: rgba(120, 128, 140, 0.18);
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-feature="meal"] {
+    --meal-p: #ff8fab;
+    --meal-f: #ffd43b;
+    --meal-c: #7aa7ff;
+    --meal-ok: #8ce99a;
+    --meal-track: rgba(255, 255, 255, 0.12);
+  }
+}
+
+[data-feature="meal"].feature {
+  padding-top: 4px;
+}
+
+.meal-screen {
+  padding-bottom: 24px;
+}
+
+.meal-error {
+  font-size: 13px;
+  color: var(--danger);
+  margin: 6px 0;
+}
+
+/* ---- 人のタブ ---- */
+.meal-tabs {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  margin: 0 -16px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  scrollbar-width: none;
+}
+
+[data-feature="meal"] .meal-tab {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 14px;
+  border: none;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+[data-feature="meal"] .meal-tab--on {
+  color: var(--text);
+  border-bottom-color: var(--feature-color);
+}
+
+/* ---- 日付 ---- */
+.meal-datebar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+[data-feature="meal"] .meal-datebar__step {
+  min-height: 40px;
+  min-width: 44px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 26px;
+  line-height: 1;
+}
+
+.meal-datebar__date {
+  position: relative;
+  font-size: var(--font-md);
+  font-weight: 700;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+/* 日付の文字の上に、透明な入力欄を重ねる(押すとカレンダーが開く) */
+.meal-datebar__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  min-height: 0;
+}
+
+[data-feature="meal"] .meal-datebar__today {
+  margin-left: 6px;
+}
+
+.meal-future {
+  text-align: center;
+}
+
+/* ---- 目標に対する摂取量 ---- */
+.meal-summary__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.meal-summary__kcal {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.meal-summary__big {
+  font-size: var(--font-xl);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-summary__unit {
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.meal-summary__left {
+  font-size: var(--font-sm);
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.meal-summary__left--over {
+  color: var(--alert);
+}
+
+.meal-summary__goal-link {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: var(--font-sm);
+}
+
+.meal-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--meal-track);
+  overflow: hidden;
+  margin: 4px 0;
+}
+
+.meal-bar__fill {
+  height: 100%;
+  background: var(--feature-color);
+  border-radius: 4px;
+}
+
+.meal-bar__fill--over {
+  background: var(--alert);
+}
+
+.meal-macros {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.meal-macro__head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.meal-macro__name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.meal-macro__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 11px;
+}
+
+.meal-macro__badge--protein,
+.meal-balance__part--protein {
+  background: var(--meal-p);
+}
+
+.meal-macro__badge--fat,
+.meal-balance__part--fat {
+  background: var(--meal-f);
+}
+
+.meal-macro__badge--carbs,
+.meal-balance__part--carbs {
+  background: var(--meal-c);
+}
+
+@media (prefers-color-scheme: dark) {
+  .meal-macro__badge {
+    color: #121417;
+  }
+}
+
+.meal-macro__value {
+  font-size: var(--font-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-macro__status {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.meal-macro__status--ok {
+  color: var(--meal-ok);
+  font-weight: 700;
+}
+
+.meal-macro__status--over {
+  color: var(--alert);
+  font-weight: 700;
+}
+
+.meal-balance {
+  margin-top: 10px;
+  display: grid;
+  gap: 4px;
+}
+
+.meal-balance__row {
+  display: grid;
+  grid-template-columns: 2.6em minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.meal-balance__label {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.meal-balance__bar {
+  display: flex;
+  height: 18px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--meal-track);
+}
+
+.meal-balance__part {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+@media (prefers-color-scheme: dark) {
+  .meal-balance__part {
+    color: #121417;
+  }
+}
+
+.meal-balance__empty {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+/* ---- 食事区分ごとの記録 ---- */
+.meal-slot {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.meal-slot__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.meal-slot__title {
+  font-size: var(--font-md);
+  margin: 0;
+  flex: 1;
+}
+
+.meal-slot__kcal {
+  font-size: var(--font-sm);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-feature="meal"] .meal-slot__add {
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--feature-color);
+  border-color: var(--feature-color);
+  color: #fff;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.meal-entries,
+.meal-foods,
+.meal-people {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.meal-entry,
+[data-feature="meal"] .meal-food {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 0;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  text-decoration: none;
+  min-height: 48px;
+}
+
+.meal-entry__main,
+.meal-food__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.meal-entry__name,
+.meal-food__name {
+  font-size: var(--font-md);
+  overflow-wrap: anywhere;
+}
+
+.meal-food__brand {
+  margin-left: 6px;
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.meal-entry__sub,
+.meal-food__sub {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.meal-entry__kcal,
+.meal-food__kcal {
+  font-size: var(--font-sm);
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 追加・詳細・目標 ---- */
+[data-feature="meal"] .meal-back {
+  margin: 6px 0;
+}
+
+.meal-heading {
+  font-size: var(--font-md);
+  margin: 6px 0 8px;
+}
+
+.meal-search {
+  width: 100%;
+}
+
+.meal-detail__name {
+  font-size: var(--font-lg);
+  margin: 0 0 4px;
+}
+
+.meal-label {
+  font-size: var(--font-sm);
+  color: var(--muted);
+  margin: 14px 0 6px;
+}
+
+.meal-source {
+  font-size: var(--font-sm);
+  margin: 4px 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.meal-source__badge {
+  font-size: var(--font-xs);
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.meal-source__badge--estimate {
+  border-color: var(--alert);
+  color: var(--alert);
+  font-weight: 700;
+}
+
+.meal-ratio__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+[data-feature="meal"] .meal-ratio__preset {
+  min-height: 40px;
+  padding: 0 12px;
+  background: transparent;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+[data-feature="meal"] .meal-ratio__preset--on {
+  background: var(--feature-color);
+  border-color: var(--feature-color);
+  color: #fff;
+}
+
+.meal-ratio__custom {
+  margin-top: 8px;
+}
+
+.meal-ratio__value {
+  text-align: center;
+  font-size: var(--font-xl);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-ratio__slider {
+  width: 100%;
+  min-height: 36px;
+  accent-color: var(--feature-color);
+}
+
+.meal-ratio__steps {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.meal-ratio__steps button {
+  flex: 1;
+}
+
+.meal-ratio__result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 10px 0 0;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.meal-ratio__result strong {
+  font-size: var(--font-lg);
+  color: var(--text);
+}
+
+.meal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+  font-size: var(--font-sm);
+  color: var(--muted);
+  min-width: 0;
+}
+
+.meal-field input,
+.meal-field select,
+.meal-note {
+  color: var(--text);
+  width: 100%;
+}
+
+.meal-note {
+  font: inherit;
+  font-size: 16px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.meal-field__unit {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.meal-field-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+}
+
+.meal-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 8px;
+}
+
+[data-feature="meal"] .meal-form__assist {
+  margin-bottom: 6px;
+}
+
+[data-feature="meal"] .meal-danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+/* ---- 設定: 記録する人 ---- */
+.meal-person {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.meal-person__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.meal-person__row input[type="text"] {
+  flex: 1;
+  min-width: 8em;
+}
+
+.meal-person__self {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.meal-person__flag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-sm);
+  margin-top: 6px;
+}

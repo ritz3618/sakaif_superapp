@@ -26,8 +26,9 @@ src/
     registry*.ts       機能のフォルダを自動で集める
     piyolog/           育児ログ。feature.ts(宣言)/ server.ts / web.tsx / migrations/*.sql
     weather/           さぶーる(天気・気圧。取得部分は server/provider.ts の形で差し替えられる)
+    meal/              食事記録(カロミル風。食品は家族で共有、食べた記録・目標は記録する人ごと)
     stock/             ストック管理(外部のWebアプリを開くカード。行き先を押した人の設定から組み立てる)
-    dummy/             ダミー1〜6(ホームのカードを9枚にするための仮の機能)
+    dummy/             ダミー1〜5(ホームのカードを9枚にするための仮の機能)
 src/core/server/widget/scriptable-widget.js   iPhone のウィジェット(Scriptable)の本体。/api/widget/script.js で配信する
 public/sw.js           Service Worker(通知の受信、タップしたときの画面遷移)
 test/                  単体テストと、境界ルールの検査

@@ -11,7 +11,7 @@ const targets = pwaTargets(features);
 
 describe("PWA(ホーム画面に追加)", () => {
   it("本体と、内部機能のそれぞれに manifest がある(外部のアプリは PWA にしない)", () => {
-    expect(targets.map((t) => t.id)).toEqual(["app", "piyolog", "weather", ...Array.from({ length: 6 }, (_, i) => `dummy${i + 1}`)]);
+    expect(targets.map((t) => t.id)).toEqual(["app", "piyolog", "weather", ...Array.from({ length: 5 }, (_, i) => `dummy${i + 1}`), "meal"]);
   });
 
   it("機能の manifest は、start_url がその機能、scope は全体(/)", () => {
