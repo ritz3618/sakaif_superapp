@@ -2,7 +2,8 @@
  * 食品を探して記録する画面(/<機能ID>/add/?person=&date=&slot=)。
  * タブ: 検索(家族の食品と食品成分表。あわせて kalori の外食・コンビニの商品も毎回自動で探して下に並べる)/ 履歴(その人が記録した食品。新しい順・同じ食品は最新の1件)。
  * kalori の結果は保存しない。記録したときだけ記録として保存する(サーバーが kalori から読み直す。規約 第4条の2)。
- * 記録済みの kalori の商品を自前の検索結果に混ぜるのは、規約 第4条の2第3項(検索結果としての提示)で禁止のため、検索では毎回 kalori を呼んで出す(13-12)。
+ * 自分(ログインしている人)が記録したことのある kalori の商品は、自前の検索にも「記録したことあり」の印を付けて出す
+ * (規約 第4条の2第2項の「本人が同じ商品を再び記録するための候補」。13-12)。同じ商品は kalori の段には重ねて出さない。
  * kalori の結果を出すときは、出典(Kalori)と各商品のページへのリンク、推定値の印を付ける。
  */
 import { useEffect, useRef, useState } from "react";
@@ -37,7 +38,7 @@ function kaloriNutrients(item: KaloriItem): Nutrients {
   return { kcal: item.kcal ?? 0, protein: item.protein ?? 0, fat: item.fat ?? 0, carbs: item.carbs ?? 0 };
 }
 
-function FoodRow({ food, note, onPick }: { food: Food; note?: string; onPick(): void }) {
+function FoodRow({ food, note, recorded, onPick }: { food: Food; note?: string; recorded?: boolean; onPick(): void }) {
   return (
     <li>
       <button type="button" className="meal-food" onClick={onPick}>
@@ -45,6 +46,7 @@ function FoodRow({ food, note, onPick }: { food: Food; note?: string; onPick(): 
           <span className="meal-food__name">
             {food.name}
             {food.brand && <span className="meal-food__brand">{food.brand}</span>}
+            {recorded && <span className="meal-recorded">記録したことあり</span>}
             {isEstimate(food.provenance) && <span className="meal-estimate">AI推定</span>}
           </span>
           <span className="meal-food__sub">
@@ -294,6 +296,9 @@ export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProp
   }
 
   const query = q.trim();
+  // 自前の検索に出した「記録したことあり」の商品は、kalori の段には重ねて出さない
+  const shownKalori = new Set(foods?.query === query ? foods.foods.filter((f) => f.kind === "kalori").map((f) => f.sourceRef) : []);
+  const kaloriItems = kalori ? kalori.items.filter((item) => !shownKalori.has(String(item.id))) : [];
 
   return (
     <div className="meal-screen">
@@ -388,7 +393,7 @@ export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProp
           {foods && foods.query === query && foods.foods.length > 0 && (
             <ul className="meal-foods">
               {foods.foods.map((f) => (
-                <FoodRow key={f.id} food={f} onPick={() => pick({ type: "food", food: f })} />
+                <FoodRow key={f.id} food={f} recorded={f.kind === "kalori"} onPick={() => pick({ type: "food", food: f })} />
               ))}
             </ul>
           )}
@@ -409,14 +414,16 @@ export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProp
                 </p>
               )}
               {kalori.status === "error" && <p className="message message--error">{kalori.error}</p>}
-              {kalori.items.length > 0 && (
+              {kaloriItems.length > 0 && (
                 <ul className="meal-foods">
-                  {kalori.items.map((item) => (
+                  {kaloriItems.map((item) => (
                     <KaloriRow key={item.id} item={item} onPick={() => pick({ type: "kalori", item })} />
                   ))}
                 </ul>
               )}
-              {kalori.status === "done" && kalori.items.length === 0 && <p className="note">Kalori にも見つかりませんでした。</p>}
+              {kalori.status === "done" && kaloriItems.length === 0 && (
+                <p className="note">{kalori.items.length > 0 ? "上の「記録したことあり」のほかには見つかりませんでした。" : "Kalori にも見つかりませんでした。"}</p>
+              )}
               {kalori.status === "loading" && <p className="note">Kalori で探しています…</p>}
               {kalori.status === "done" && kalori.nextOffset !== null && (
                 <div className="buttons">
@@ -433,6 +440,14 @@ export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProp
               手入力で登録
             </button>
           </div>
+          {foods && foods.query === query && foods.foods.some((f) => f.kind === "kalori") && !(kalori && kalori.query === query) && (
+            <p className="meal-sources">
+              「記録したことあり」の商品の出典:{" "}
+              <a href={KALORI_SOURCE.url} target="_blank" rel="noopener noreferrer">
+                Kalori
+              </a>
+            </p>
+          )}
           {foods && foods.foods.some((f) => f.kind === "mext") && (
             <p className="meal-sources">
               食品成分表の値の出典:{" "}
