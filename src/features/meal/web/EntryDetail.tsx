@@ -118,7 +118,13 @@ export function EntryDetail({
 
       <section className="panel">
         <h3 className="meal-label">食べた量を変更</h3>
-        <RatioPicker value={ratio} base={detail.base} onChange={setRatio} />
+        <RatioPicker
+          value={ratio}
+          base={detail.base}
+          baseGrams={food && food.baseLabel === detail.baseLabel ? food.baseGrams : null}
+          baseLabel={detail.baseLabel}
+          onChange={setRatio}
+        />
       </section>
 
       <section className="panel">

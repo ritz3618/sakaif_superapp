@@ -2,7 +2,7 @@
  * 食事記録の計算(純粋な関数。画面とサーバーで共通)。
  * 達成の判定は 13-5 で確定: タンパク質は目標以上で達成、脂質と炭水化物は目標の ±10% 以内で達成。
  */
-import type { Achievement, Entry, Nutrients, Person, SlotId, SlotInfo } from "./types";
+import type { Achievement, Entry, Food, Nutrients, Person, SlotId, SlotInfo } from "./types";
 
 export const SLOTS: readonly SlotInfo[] = [
   { id: "breakfast", label: "朝食" },
@@ -122,4 +122,50 @@ export const RATIO_MAX = 2000;
 
 export function isValidRatio(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= RATIO_MIN && value <= RATIO_MAX;
+}
+
+/** 量(%)を 0.1% 単位にそろえる(グラムで入れたときに、割り切れない数にならないように) */
+export function roundRatio(value: number): number {
+  return Math.min(RATIO_MAX, Math.max(RATIO_MIN, Math.round(value * 10) / 10));
+}
+
+/** 食べた量(%)→ グラム(基準量のグラム数が分からなければ null) */
+export function ratioToGrams(ratio: number, baseGrams: number | null): number | null {
+  return baseGrams && baseGrams > 0 ? (baseGrams * ratio) / 100 : null;
+}
+
+/** グラム → 食べた量(%) */
+export function gramsToRatio(gramsValue: number, baseGrams: number): number {
+  return roundRatio((gramsValue / baseGrams) * 100);
+}
+
+/** レシピ・メニューグループの1品(食品と量) */
+export interface Portion {
+  food: Pick<Food, "kcal" | "protein" | "fat" | "carbs" | "baseGrams">;
+  ratio: number;
+}
+
+/** 何品かの合計の栄養値 */
+export function sumPortions(items: readonly Portion[]): Nutrients {
+  return items.reduce((total, item) => add(total, scale(item.food, item.ratio)), ZERO);
+}
+
+export const SERVINGS_MIN = 1;
+export const SERVINGS_MAX = 20;
+/** レシピ・メニューグループの品数の上限 */
+export const PORTIONS_MAX = 30;
+
+/**
+ * レシピの1食分の栄養値と、そのグラム数(材料のグラム数がすべて分かるときだけ)。
+ * 例: 材料の合計が 2人分 なら、servings = 2 で割る。
+ */
+export function recipePerServing(items: readonly Portion[], servings: number): { nutrients: Nutrients; grams: number | null } {
+  const total = sumPortions(items);
+  const n = Math.max(SERVINGS_MIN, servings);
+  const gramsList = items.map((item) => ratioToGrams(item.ratio, item.food.baseGrams));
+  const allKnown = items.length > 0 && gramsList.every((g) => g !== null);
+  return {
+    nutrients: { kcal: total.kcal / n, protein: total.protein / n, fat: total.fat / n, carbs: total.carbs / n },
+    grams: allKnown ? Math.round((gramsList.reduce<number>((a, g) => a + (g ?? 0), 0) / n) * 10) / 10 : null,
+  };
 }

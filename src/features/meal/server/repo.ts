@@ -1,7 +1,8 @@
 /** 食事記録のテーブルの読み書き(D1)。 */
 import { escapeLike, normalizeSearch, searchTokens, tokenAlternatives } from "../shared/search";
 import { MEXT_POPULAR } from "./mext-popular";
-import type { Entry, Food, FoodKind, Goal, GoalMode, HistoryItem, KaloriItem, Nutrients, Provenance, SlotId } from "../shared/types";
+import { recipePerServing } from "../shared/nutrition";
+import type { Entry, Food, FoodKind, Goal, GoalMode, HistoryItem, KaloriItem, MenuGroup, Nutrients, PortionItem, Provenance, RecipeDetail, SlotId } from "../shared/types";
 
 const nowIso = () => new Date().toISOString();
 
@@ -140,6 +141,17 @@ export async function getFood(db: D1Database, id: number, options: { includeDele
     .bind(id)
     .first<FoodRow>();
   return row ? toFood(row) : null;
+}
+
+/** 何品かの食品を1回で読む(消した食品も含む)。D1 の1つの文に渡せる値は100個までなので、呼ぶ側で数を抑える */
+export async function getFoods(db: D1Database, ids: readonly number[]): Promise<Map<number, Food>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const rows = await db
+    .prepare(`SELECT ${FOOD_COLUMNS} FROM meal_foods WHERE id IN (${unique.map(() => "?").join(", ")})`)
+    .bind(...unique)
+    .all<FoodRow>();
+  return new Map(rows.results.map((r) => [r.id, toFood(r)]));
 }
 
 export const SEARCH_LIMIT = 50;
@@ -371,10 +383,9 @@ export interface EntryInput {
   note: string | null;
 }
 
-/** 食品の名前と栄養値の写しを持たせて記録する */
-export async function insertEntry(db: D1Database, input: EntryInput, food: Food, userId: number): Promise<number> {
-  const at = nowIso();
-  const row = await db
+/** 食品の名前と栄養値の写しを持たせて記録する文(まとめて記録するときは batch で流す) */
+function entryStatement(db: D1Database, input: EntryInput, food: Food, userId: number, at: string): D1PreparedStatement {
+  return db
     .prepare(
       "INSERT INTO meal_entries (person_id, date, slot, time, food_id, food_name, base_label, kcal, protein, fat, carbs, ratio, note, created_by, updated_by, created_at, updated_at) " +
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
@@ -397,10 +408,60 @@ export async function insertEntry(db: D1Database, input: EntryInput, food: Food,
       userId,
       at,
       at,
-    )
-    .first<{ id: number }>();
+    );
+}
+
+/** 食品の名前と栄養値の写しを持たせて記録する */
+export async function insertEntry(db: D1Database, input: EntryInput, food: Food, userId: number): Promise<number> {
+  const row = await entryStatement(db, input, food, userId, nowIso()).first<{ id: number }>();
   if (!row) throw new Error("記録を保存できませんでした");
   return row.id;
+}
+
+/** 何品かを、まとめて記録する(メニューグループから記録するとき)。1回の batch で書く */
+export async function insertEntries(db: D1Database, items: readonly { input: EntryInput; food: Food }[], userId: number): Promise<void> {
+  if (items.length === 0) return;
+  const at = nowIso();
+  await db.batch(items.map(({ input, food }) => entryStatement(db, input, food, userId, at)));
+}
+
+/** 家族へのコピーで、1回に選べる記録の数(D1 の1つの文に渡せる値は100個まで) */
+export const COPY_MAX = 60;
+
+/**
+ * 記録を、ほかの人にコピーする(13-3)。名前・栄養値の写し・量・時刻・備考をそのまま写す。
+ * date を渡すとその日に、渡さなければ元と同じ日にする。人ごとに1つの文で、まとめて batch で書く。
+ */
+export async function copyEntries(
+  db: D1Database,
+  entryIds: readonly number[],
+  personIds: readonly number[],
+  date: string | null,
+  userId: number,
+): Promise<number> {
+  if (entryIds.length === 0 || personIds.length === 0) return 0;
+  const at = nowIso();
+  const marks = entryIds.map(() => "?").join(", ");
+  const results = await db.batch(
+    personIds.map((personId) =>
+      db
+        .prepare(
+          `INSERT INTO meal_entries (person_id, date, slot, time, food_id, food_name, base_label, kcal, protein, fat, carbs, ratio, note, created_by, updated_by, created_at, updated_at)
+           SELECT ?, COALESCE(?, date), slot, time, food_id, food_name, base_label, kcal, protein, fat, carbs, ratio, note, ?, ?, ?, ?
+           FROM meal_entries WHERE id IN (${marks}) ORDER BY id`,
+        )
+        .bind(personId, date, userId, userId, at, at, ...entryIds),
+    ),
+  );
+  return results.reduce((n, r) => n + (r.meta.changes ?? 0), 0);
+}
+
+export async function deleteEntries(db: D1Database, ids: readonly number[]): Promise<void> {
+  if (ids.length === 0) return;
+  await db
+    .prepare(`DELETE FROM meal_entries WHERE id IN (${ids.map(() => "?").join(", ")})`)
+    .bind(...ids)
+    .run();
 }
 
 export async function updateEntry(
@@ -492,4 +553,133 @@ export async function saveGoal(db: D1Database, goal: Goal, userId: number): Prom
       nowIso(),
     )
     .run();
+}
+
+// ---- マイメニュー・レシピ・メニューグループ(手順3。13-13) ----
+
+/** 家族が作った食品の種類(マイメニューのタブに出す) */
+export const MY_FOOD_KINDS: readonly FoodKind[] = ["manual", "photo", "menu", "recipe"];
+
+/** マイメニュー: 家族が作った食品を、最近使った順(使っていなければ新しく作った順)に */
+export async function listMyFoods(db: D1Database, limit = 200): Promise<Food[]> {
+  const rows = await db
+    .prepare(
+      `SELECT ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")}
+       FROM meal_foods f
+       WHERE f.deleted_at IS NULL AND f.kind IN (${MY_FOOD_KINDS.map(() => "?").join(", ")})
+       ORDER BY COALESCE((SELECT MAX(e.id) FROM meal_entries e WHERE e.food_id = f.id), 0) DESC, f.id DESC
+       LIMIT ?`,
+    )
+    .bind(...MY_FOOD_KINDS, limit)
+    .all<FoodRow>();
+  return rows.results.map(toFood);
+}
+
+/** 食品を消す(行は残す。過去の記録と、レシピ・グループの中身の出典のため) */
+export async function deleteFood(db: D1Database, id: number): Promise<void> {
+  await db.prepare("UPDATE meal_foods SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL").bind(nowIso(), id).run();
+}
+
+/** レシピ・グループの中身を、食品つきで読む(消した食品も出す) */
+async function portionsOf(db: D1Database, table: "meal_recipe_items" | "meal_group_items", key: "recipe_id" | "group_id", ids: readonly number[]) {
+  if (ids.length === 0) return new Map<number, PortionItem[]>();
+  const rows = await db
+    .prepare(
+      `SELECT i.${key} AS owner, i.ratio AS portion_ratio, ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")}
+       FROM ${table} i JOIN meal_foods f ON f.id = i.food_id
+       WHERE i.${key} IN (${ids.map(() => "?").join(", ")})
+       ORDER BY i.${key}, i.sort`,
+    )
+    .bind(...ids)
+    .all<FoodRow & { owner: number; portion_ratio: number }>();
+  const map = new Map<number, PortionItem[]>();
+  for (const r of rows.results) {
+    const list = map.get(r.owner) ?? [];
+    list.push({ food: toFood(r), ratio: r.portion_ratio });
+    map.set(r.owner, list);
+  }
+  return map;
+}
+
+export async function getRecipe(db: D1Database, id: number): Promise<RecipeDetail | null> {
+  const food = await getFood(db, id);
+  if (!food || food.kind !== "recipe") return null;
+  const servings = await db.prepare("SELECT servings FROM meal_foods WHERE id = ?").bind(id).first<{ servings: number | null }>();
+  return { food, servings: servings?.servings ?? 1, items: (await portionsOf(db, "meal_recipe_items", "recipe_id", [id])).get(id) ?? [] };
+}
+
+export interface RecipeInput {
+  name: string;
+  servings: number;
+  items: PortionItem[];
+}
+
+/**
+ * レシピを保存する。栄養値は材料から計算した1食分(基準量は「1食」、グラム数は材料のグラム数がすべて分かるときだけ)。
+ * 材料は入れ替える。過去の記録は、記録した時点の写しを持つので変わらない。
+ */
+export async function saveRecipe(db: D1Database, id: number | null, input: RecipeInput, userId: number): Promise<number> {
+  const { nutrients, grams } = recipePerServing(input.items, input.servings);
+  const at = nowIso();
+  let recipeId = id;
+  if (recipeId === null) {
+    recipeId = await insertFood(db, { kind: "recipe", name: input.name, brand: null, baseLabel: "1食", baseGrams: grams, ...nutrients }, userId);
+  }
+  await db.batch([
+    db
+      .prepare(
+        "UPDATE meal_foods SET name = ?, base_label = '1食', base_grams = ?, kcal = ?, protein = ?, fat = ?, carbs = ?, servings = ?, search_key = ?, updated_at = ? WHERE id = ?",
+      )
+      .bind(input.name, grams, nutrients.kcal, nutrients.protein, nutrients.fat, nutrients.carbs, input.servings, foodSearchKey(input.name, null), at, recipeId),
+    db.prepare("DELETE FROM meal_recipe_items WHERE recipe_id = ?").bind(recipeId),
+    ...input.items.map((item, sort) =>
+      db.prepare("INSERT INTO meal_recipe_items (recipe_id, sort, food_id, ratio) VALUES (?, ?, ?, ?)").bind(recipeId, sort, item.food.id, item.ratio),
+    ),
+  ]);
+  return recipeId;
+}
+
+export async function listGroups(db: D1Database): Promise<MenuGroup[]> {
+  const rows = await db.prepare("SELECT id, name FROM meal_groups WHERE deleted_at IS NULL ORDER BY sort, id").all<{ id: number; name: string }>();
+  const items = await portionsOf(
+    db,
+    "meal_group_items",
+    "group_id",
+    rows.results.map((r) => r.id),
+  );
+  return rows.results.map((r) => ({ id: r.id, name: r.name, items: items.get(r.id) ?? [] }));
+}
+
+export async function getGroup(db: D1Database, id: number): Promise<MenuGroup | null> {
+  const row = await db.prepare("SELECT id, name FROM meal_groups WHERE id = ? AND deleted_at IS NULL").bind(id).first<{ id: number; name: string }>();
+  if (!row) return null;
+  return { id: row.id, name: row.name, items: (await portionsOf(db, "meal_group_items", "group_id", [id])).get(id) ?? [] };
+}
+
+/** メニューグループを保存する(中身は入れ替える) */
+export async function saveGroup(db: D1Database, id: number | null, input: { name: string; items: PortionItem[] }, userId: number): Promise<number> {
+  const at = nowIso();
+  let groupId = id;
+  if (groupId === null) {
+    const row = await db
+      .prepare(
+        "INSERT INTO meal_groups (name, sort, created_by, created_at, updated_at) VALUES (?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM meal_groups), ?, ?, ?) RETURNING id",
+      )
+      .bind(input.name, userId, at, at)
+      .first<{ id: number }>();
+    if (!row) throw new Error("メニューグループを保存できませんでした");
+    groupId = row.id;
+  }
+  await db.batch([
+    db.prepare("UPDATE meal_groups SET name = ?, updated_at = ? WHERE id = ?").bind(input.name, at, groupId),
+    db.prepare("DELETE FROM meal_group_items WHERE group_id = ?").bind(groupId),
+    ...input.items.map((item, sort) =>
+      db.prepare("INSERT INTO meal_group_items (group_id, sort, food_id, ratio) VALUES (?, ?, ?, ?)").bind(groupId, sort, item.food.id, item.ratio),
+    ),
+  ]);
+  return groupId;
+}
+
+export async function deleteGroup(db: D1Database, id: number): Promise<void> {
+  await db.prepare("UPDATE meal_groups SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL").bind(nowIso(), id).run();
 }

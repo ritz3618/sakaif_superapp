@@ -1,6 +1,7 @@
 /**
- * 食品を探して記録する画面(/<機能ID>/add/?person=&date=&slot=)。
- * タブ: 検索(家族の食品と食品成分表。あわせて kalori の外食・コンビニの商品も毎回自動で探して下に並べる)/ 履歴(その人が記録した食品。新しい順・同じ食品は最新の1件)。
+ * 食品を探して記録する画面(/<機能ID>/add/?person=&date=&slot=&tab=)。
+ * レシピ・メニューグループの画面では、材料を選ぶ部品としても使う(picker を渡す。選んだ食品と量を返し、記録はしない)。
+ * タブ: マイメニュー(家族が作った食品とメニューグループ。13-13)/ 検索(家族の食品と食品成分表。あわせて kalori の外食・コンビニの商品も毎回自動で探して下に並べる)/ 履歴(その人が記録した食品。新しい順・同じ食品は最新の1件)。
  * kalori の結果は保存しない。記録したときだけ記録として保存する(サーバーが kalori から読み直す。規約 第4条の2)。
  * 自分(ログインしている人)が記録したことのある kalori の商品は、自前の検索にも「記録したことあり」の印を付けて出す
  * (規約 第4条の2第2項の「本人が同じ商品を再び記録するための候補」。13-12)。同じ商品は kalori の段には重ねて出さない。
@@ -9,18 +10,29 @@
 import { useEffect, useRef, useState } from "react";
 import { featureSettingsPath } from "../../../core/shared/feature";
 import { Link, navigate, type FeatureScreenProps } from "../../../core/web/feature-api";
-import { isSlotId, SLOTS } from "../shared/nutrition";
+import { isSlotId, scale, SLOTS, sumPortions } from "../shared/nutrition";
 import { isKaloriQuery } from "../shared/search";
 import { KALORI_SOURCE, MEXT_SOURCE } from "../shared/sources";
-import type { DayState, Food, HistoryItem, KaloriItem, KaloriSearchResult, Nutrients, SlotId } from "../shared/types";
+import type { DayState, Food, HistoryItem, KaloriItem, KaloriSearchResult, MenuGroup, Nutrients, SlotId } from "../shared/types";
 import { dayHref } from "./DayView";
 import { FoodForm } from "./FoodForm";
+import { FoodRow } from "./FoodRow";
+import { MyMenuTab } from "./MyMenu";
 import { baseText, errorText, grams, kcal, KIND_LABELS, queryId, queryParam, shortDate, slotForNow } from "./format";
-import { RatioPicker } from "./RatioPicker";
+import { amountText, RatioPicker } from "./RatioPicker";
 import { isEstimate, PROVENANCE_LABELS, SourceNote } from "./SourceNote";
 
 type Picked = { type: "food"; food: Food } | { type: "kalori"; item: KaloriItem };
-type Tab = "search" | "history";
+type Tab = "search" | "history" | "my";
+
+/** 材料を選ぶ部品として使うとき(レシピ・メニューグループの画面) */
+export interface FoodPickerOptions {
+  title: string;
+  /** 履歴のタブに使う人(無ければ履歴を出さない) */
+  personId: number | null;
+  onPick(food: Food, ratio: number): void;
+  onCancel(): void;
+}
 
 /** 履歴のタブ(間食は3つの区分をまとめる) */
 const HISTORY_TABS: { id: string; label: string; slots: SlotId[] }[] = [
@@ -36,28 +48,6 @@ const KALORI_DELAY_MS = 700;
 
 function kaloriNutrients(item: KaloriItem): Nutrients {
   return { kcal: item.kcal ?? 0, protein: item.protein ?? 0, fat: item.fat ?? 0, carbs: item.carbs ?? 0 };
-}
-
-function FoodRow({ food, note, recorded, onPick }: { food: Food; note?: string; recorded?: boolean; onPick(): void }) {
-  return (
-    <li>
-      <button type="button" className="meal-food" onClick={onPick}>
-        <span className="meal-food__main">
-          <span className="meal-food__name">
-            {food.name}
-            {food.brand && <span className="meal-food__brand">{food.brand}</span>}
-            {recorded && <span className="meal-recorded">記録したことあり</span>}
-            {isEstimate(food.provenance) && <span className="meal-estimate">AI推定</span>}
-          </span>
-          <span className="meal-food__sub">
-            {baseText(food)} ・ P {grams(food.protein)} F {grams(food.fat)} C {grams(food.carbs)}
-            {note && ` ・ ${note}`}
-          </span>
-        </span>
-        <span className="meal-food__kcal">{kcal(food.kcal)} kcal</span>
-      </button>
-    </li>
-  );
 }
 
 function KaloriRow({ item, onPick }: { item: KaloriItem; onPick(): void }) {
@@ -86,6 +76,34 @@ function KaloriRow({ item, onPick }: { item: KaloriItem; onPick(): void }) {
   );
 }
 
+/** 何品かを並べる画面の出典(画面に1か所。食品成分表と kalori) */
+export function PortionSources({ items }: { items: readonly Pick<Food, "kind">[] }) {
+  const hasMext = items.some((f) => f.kind === "mext");
+  const hasKalori = items.some((f) => f.kind === "kalori");
+  if (!hasMext && !hasKalori) return null;
+  return (
+    <div className="meal-sources">
+      {hasMext && (
+        <p>
+          食品成分表の値の出典:{" "}
+          <a href={MEXT_SOURCE.url} target="_blank" rel="noopener noreferrer">
+            {MEXT_SOURCE.title}
+          </a>
+          {MEXT_SOURCE.note}
+        </p>
+      )}
+      {hasKalori && (
+        <p>
+          外食・コンビニの商品の出典:{" "}
+          <a href={KALORI_SOURCE.url} target="_blank" rel="noopener noreferrer">
+            {KALORI_SOURCE.title}
+          </a>
+        </p>
+      )}
+    </div>
+  );
+}
+
 interface KaloriState {
   query: string;
   status: "loading" | "done" | "error" | "unconfigured";
@@ -95,12 +113,18 @@ interface KaloriState {
   error: string | null;
 }
 
-export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProps, "apiFetch"> & { featureId: string; onAdded(state: DayState): void }) {
-  const personId = queryId("person");
-  const date = queryParam("date") ?? "";
+export function AddFood({
+  apiFetch,
+  featureId,
+  onAdded,
+  picker,
+}: Pick<FeatureScreenProps, "apiFetch"> & { featureId: string; onAdded?(state: DayState): void; picker?: FoodPickerOptions }) {
+  const personId = picker ? picker.personId : queryId("person");
+  const date = picker ? "" : (queryParam("date") ?? "");
   const slotParam = queryParam("slot");
   const [slot, setSlot] = useState<SlotId>(isSlotId(slotParam) ? slotParam : slotForNow());
-  const [tab, setTab] = useState<Tab>("search");
+  const [tab, setTab] = useState<Tab>(() => (!picker && queryParam("tab") === "my" ? "my" : "search"));
+  const [group, setGroup] = useState<{ group: MenuGroup; checked: boolean[] } | null>(null);
   const [historyTab, setHistoryTab] = useState("all");
   const [history, setHistory] = useState<HistoryItem[] | null>(null);
   const [q, setQ] = useState("");
@@ -210,20 +234,43 @@ export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProp
     };
   }, [apiFetch, historyTab, personId, tab]);
 
-  if (!personId || !date) return <p className="message message--error">開き方が正しくありません。</p>;
-  const back = dayHref(featureId, date, personId);
+  if (!picker && (!personId || !date)) return <p className="message message--error">開き方が正しくありません。</p>;
+  const back = picker || !personId ? "" : dayHref(featureId, date, personId);
   const slotName = SLOTS.find((s) => s.id === slot)?.label ?? "";
+  // レシピ・グループの画面から戻る先(この画面の、マイメニューのタブ)
+  const myHref = () => {
+    const params = new URLSearchParams(window.location.search);
+    params.set("tab", "my");
+    params.set("slot", slot);
+    return `${window.location.pathname}?${params}`;
+  };
 
   const add = async () => {
     if (!picked) return;
     setBusy(true);
+    if (picker) {
+      // 材料として返す。kalori の商品は、記録と同じく kalori から読み直して食品にしてから返す
+      try {
+        let food: Food;
+        if (picked.type === "food") food = picked.food;
+        else {
+          const response = await apiFetch("/foods/kalori", { method: "POST", body: JSON.stringify({ kaloriId: picked.item.id }) });
+          food = (await response.json()) as Food;
+        }
+        picker.onPick(food, ratio);
+      } catch (e) {
+        setError(errorText(e));
+        setBusy(false);
+      }
+      return;
+    }
     try {
       const target = picked.type === "food" ? { foodId: picked.food.id } : { kaloriId: picked.item.id };
       const response = await apiFetch("/entries", {
         method: "POST",
         body: JSON.stringify({ personId, date, slot, ratio, ...target }),
       });
-      onAdded((await response.json()) as DayState);
+      onAdded?.((await response.json()) as DayState);
       navigate(back);
     } catch (e) {
       setError(errorText(e));
@@ -248,7 +295,7 @@ export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProp
           <button type="button" className="meal-close" aria-label="検索に戻る" onClick={() => setPicked(null)}>
             ‹
           </button>
-          <h2>{slotName}に記録</h2>
+          <h2>{picker ? picker.title : `${slotName}に記録`}</h2>
         </div>
         <section className="panel meal-menu">
           {brand && <p className="meal-menu__brand">{brand}</p>}
@@ -274,8 +321,94 @@ export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProp
           )}
         </section>
         <section className="panel">
-          <h3 className="meal-label">食べた量</h3>
-          <RatioPicker value={ratio} base={base} onChange={setRatio} />
+          <h3 className="meal-label">{picker ? "量" : "食べた量"}</h3>
+          <RatioPicker
+            value={ratio}
+            base={base}
+            baseGrams={picked.type === "food" ? picked.food.baseGrams : null}
+            baseLabel={picked.type === "food" ? picked.food.baseLabel : "1食"}
+            onChange={setRatio}
+          />
+          {!picker && (
+            <>
+              <h3 className="meal-label">食事区分</h3>
+              <select value={slot} onChange={(e) => setSlot(e.target.value as SlotId)} aria-label="食事区分">
+                {SLOTS.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+        </section>
+        {error && <p className="message message--error">{error}</p>}
+        <div className="meal-actions">
+          <button type="button" disabled={busy} onClick={() => void add()}>
+            {picker ? "追加する" : `${shortDate(date)}の${slotName}に記録する`}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // メニューグループ: 中身を選んで、まとめて記録する(1品ずつの記録になる。量はあとで1品ずつ直せる)
+  if (group && personId) {
+    const items = group.group.items;
+    const chosen = items.filter((_, i) => group.checked[i]);
+    const total = sumPortions(chosen);
+    const recordGroup = async () => {
+      setBusy(true);
+      try {
+        const response = await apiFetch("/entries/batch", {
+          method: "POST",
+          body: JSON.stringify({ personId, date, slot, items: chosen.map((i) => ({ foodId: i.food.id, ratio: i.ratio })) }),
+        });
+        onAdded?.((await response.json()) as DayState);
+        navigate(back);
+      } catch (e) {
+        setError(errorText(e));
+        setBusy(false);
+      }
+    };
+    return (
+      <div className="meal-screen">
+        <div className="meal-sheet-head">
+          <button type="button" className="meal-close" aria-label="マイメニューに戻る" onClick={() => setGroup(null)}>
+            ‹
+          </button>
+          <h2>{group.group.name}</h2>
+        </div>
+        <section className="panel">
+          <p className="note">記録する品を選んでください。量は、記録したあとで1品ずつ直せます。</p>
+          <ul className="meal-checks">
+            {items.map((item, i) => (
+              <li key={`${item.food.id}-${i}`}>
+                <label className="meal-check">
+                  <input
+                    type="checkbox"
+                    checked={group.checked[i] ?? false}
+                    onChange={(e) => setGroup({ ...group, checked: group.checked.map((c, j) => (j === i ? e.target.checked : c)) })}
+                  />
+                  <span className="meal-check__main">
+                    <span className="meal-check__name">
+                      {item.food.name}
+                      {isEstimate(item.food.provenance) && <span className="meal-estimate">AI推定</span>}
+                    </span>
+                    <span className="meal-check__sub">
+                      {amountText(item.ratio, item.food.baseLabel, item.food.baseGrams)} ・ {kcal(scale(item.food, item.ratio).kcal)} kcal
+                    </span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <p className="meal-ratio__result">
+            <strong>{kcal(total.kcal)} kcal</strong>
+            <span>
+              P {grams(total.protein)}g ・ F {grams(total.fat)}g ・ C {grams(total.carbs)}g
+            </span>
+          </p>
           <h3 className="meal-label">食事区分</h3>
           <select value={slot} onChange={(e) => setSlot(e.target.value as SlotId)} aria-label="食事区分">
             {SLOTS.map((s) => (
@@ -284,11 +417,12 @@ export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProp
               </option>
             ))}
           </select>
+          <PortionSources items={items.map((i) => i.food)} />
         </section>
         {error && <p className="message message--error">{error}</p>}
         <div className="meal-actions">
-          <button type="button" disabled={busy} onClick={() => void add()}>
-            {shortDate(date)}の{slotName}に記録する
+          <button type="button" disabled={busy || chosen.length === 0} onClick={() => void recordGroup()}>
+            {shortDate(date)}の{slotName}に{chosen.length}品を記録する
           </button>
         </div>
       </div>
@@ -303,9 +437,12 @@ export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProp
   return (
     <div className="meal-screen">
       <div className="meal-sheet-head">
-        <button type="button" className="meal-close" aria-label="閉じる" onClick={() => navigate(back)}>
-          ×
+        <button type="button" className="meal-close" aria-label="閉じる" onClick={() => (picker ? picker.onCancel() : navigate(back))}>
+          {picker ? "‹" : "×"}
         </button>
+        {picker ? (
+          <h2>{picker.title}</h2>
+        ) : (
         <h2>
           {shortDate(date)} ・
           <select className="meal-sheet-head__slot" value={slot} aria-label="食事区分" onChange={(e) => setSlot(e.target.value as SlotId)}>
@@ -317,14 +454,18 @@ export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProp
           </select>
           に記録
         </h2>
+        )}
       </div>
       <nav className="meal-segment" aria-label="探し方">
         {(
           [
             ["search", "検索"],
             ["history", "履歴"],
+            ["my", "マイメニュー"],
           ] as const
-        ).map(([id, label]) => (
+        )
+          .filter(([id]) => id !== "history" || personId)
+          .map(([id, label]) => (
           <button
             key={id}
             type="button"
@@ -336,6 +477,17 @@ export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProp
           </button>
         ))}
       </nav>
+
+      {tab === "my" && (
+        <MyMenuTab
+          apiFetch={apiFetch}
+          featureId={featureId}
+          backHref={picker ? "" : myHref()}
+          editable={!picker}
+          onPickFood={(food) => pick({ type: "food", food })}
+          onPickGroup={picker ? undefined : (g) => setGroup({ group: g, checked: g.items.map(() => true) })}
+        />
+      )}
 
       {tab === "history" && (
         <>
