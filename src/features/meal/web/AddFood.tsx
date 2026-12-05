@@ -1,7 +1,8 @@
 /**
  * 食品を探して記録する画面(/<機能ID>/add/?person=&date=&slot=)。
- * タブ: 検索(家族の食品と食品成分表。0件なら kalori の「さらに検索」を自動で呼ぶ)/ 履歴(その人が記録した食品。新しい順・同じ食品は最新の1件)。
- * kalori の結果は保存しない。記録したときだけ、その人の記録として保存する(サーバーが kalori から読み直す。規約 第4条の2)。
+ * タブ: 検索(家族の食品と食品成分表。あわせて kalori の外食・コンビニの商品も毎回自動で探して下に並べる)/ 履歴(その人が記録した食品。新しい順・同じ食品は最新の1件)。
+ * kalori の結果は保存しない。記録したときだけ記録として保存する(サーバーが kalori から読み直す。規約 第4条の2)。
+ * 記録済みの kalori の商品を自前の検索結果に混ぜるのは、規約 第4条の2第3項(検索結果としての提示)で禁止のため、検索では毎回 kalori を呼んで出す(13-12)。
  * kalori の結果を出すときは、出典(Kalori)と各商品のページへのリンク、推定値の印を付ける。
  */
 import { useEffect, useRef, useState } from "react";
@@ -29,7 +30,7 @@ const HISTORY_TABS: { id: string; label: string; slots: SlotId[] }[] = [
   { id: "snack", label: "間食", slots: ["am_snack", "pm_snack", "snack"] },
 ];
 
-/** kalori の検索を自動で呼ぶまでの待ち(入力が止まってから。kalori の回数を無駄に使わないように) */
+/** kalori の検索を自動で呼ぶまでの待ち(入力が止まってから。打っている途中で kalori の回数を使わないように) */
 const KALORI_DELAY_MS = 700;
 
 function kaloriNutrients(item: KaloriItem): Nutrients {
@@ -178,14 +179,14 @@ export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProp
     }
   };
 
-  // 自前の食品で見つからなければ、kalori の「さらに検索」を自動で呼ぶ
+  // 入力が止まったら、自前の検索とあわせて kalori も毎回自動で探す(同じ語は画面を開いている間の覚えから出す)
   useEffect(() => {
-    if (!foods || foods.foods.length > 0 || !isKaloriQuery(foods.query) || foods.query !== q.trim()) return;
-    if (kalori?.query === foods.query) return;
-    const timer = window.setTimeout(() => void searchKalori(foods.query), KALORI_DELAY_MS);
+    const query = q.trim();
+    if (!isKaloriQuery(query) || kalori?.query === query) return;
+    const timer = window.setTimeout(() => void searchKalori(query), KALORI_DELAY_MS);
     return () => window.clearTimeout(timer);
-    // searchKalori は毎回作り直すので、依存に入れない(foods が変わったときだけ動く)
-  }, [foods, q]);
+    // searchKalori は毎回作り直すので、依存に入れない(入力が変わったときだけ動く)
+  }, [q]);
 
   // 履歴
   useEffect(() => {
@@ -293,7 +294,6 @@ export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProp
   }
 
   const query = q.trim();
-  const showKaloriButton = !!foods && foods.query === query && isKaloriQuery(query) && kalori?.query !== query;
 
   return (
     <div className="meal-screen">
@@ -394,17 +394,10 @@ export function AddFood({ apiFetch, featureId, onAdded }: Pick<FeatureScreenProp
           )}
           {foods && foods.query === query && foods.foods.length === 0 && <p className="note">家族の食品と食品成分表には見つかりませんでした。</p>}
 
-          {showKaloriButton && (
-            <div className="buttons">
-              <button type="button" className="button--secondary" onClick={() => void searchKalori(query)}>
-                さらに検索(Kalori で外食・コンビニを探す)
-              </button>
-            </div>
-          )}
           {kalori && kalori.query === query && (
             <section className="meal-kalori" aria-label="Kalori の検索結果">
               <h3 className="meal-label">
-                さらに検索 ・ 出典:{" "}
+                外食・コンビニ ・ 出典:{" "}
                 <a href={KALORI_SOURCE.url} target="_blank" rel="noopener noreferrer">
                   Kalori
                 </a>

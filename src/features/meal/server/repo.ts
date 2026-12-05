@@ -146,7 +146,7 @@ export const SEARCH_LIMIT = 50;
  * 自前の食品のデータ(家族が入れた食品と、食品成分表)から探す。検索語を空白で分け、すべてを含むものを返す。
  * 1語ごとに言い換え(ごはん → 水稲めし など)でも探す。
  * 並びは、名前が検索語で始まるもの → よく記録したもの → よく食べる食品(成分表) → 名前の短いもの。
- * kalori の食品は出さない(kalori の規約で、記録したデータを検索の結果として出すことは禁止。本人の履歴にだけ出す)。
+ * kalori の食品は出さない(kalori の規約 第4条の2第3項で、記録したデータを検索の結果として出すことは禁止。検索では画面が毎回 kalori を呼んで出す。履歴・家族へのコピー・マイメニューには制限なく使える)。
  */
 export async function searchFoods(db: D1Database, query: string, limit = SEARCH_LIMIT): Promise<Food[]> {
   const tokens = searchTokens(query);

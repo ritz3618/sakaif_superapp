@@ -5,7 +5,7 @@
  *   POST /entries・GET /entries/:id・PATCH /entries/:id・DELETE /entries/:id(食べた記録)
  *   GET /foods/search?q=・POST /foods・GET /foods/:id・PATCH /foods/:id(食品。家族で共有。食品成分表を含む)
  *   GET /history?person=&slots=(その人の履歴。同じ食品は最新の1件)
- *   GET /kalori/search?q=&offset=&release=(kalori の「さらに検索」。結果は保存しない)
+ *   GET /kalori/search?q=&offset=&release=(kalori の外食・コンビニの検索。食品の検索のたびに画面が自動で呼ぶ。結果は保存しない)
  *   GET /goal?person=・PUT /goal(目標)
  *   GET /people・POST /people・PATCH /people/:id・DELETE /people/:id(記録する人。タブは本人が先頭)
  * 権限の差は設けない(13-2): 家族のだれの記録でも、ログインしている人が読み書きできる。
@@ -221,7 +221,7 @@ export default defineFeatureServer({
       return c.json({ items: await listHistory(ctx.db, personId, slots.length > 0 ? slots : null) });
     });
 
-    // kalori の「さらに検索」。結果は保存しない(規約)。キーが無ければ configured: false を返す(画面が登録の案内を出す)
+    // kalori の外食・コンビニの検索。結果は保存しない(規約)。キーが無ければ configured: false を返す(画面が登録の案内を出す)
     app.get("/kalori/search", async (c) => {
       const ctx = featureContext(c);
       const q = (c.req.query("q") ?? "").trim();

@@ -17,7 +17,7 @@ export default defineFeature({
       key: "kaloriApiKey",
       label: "Kalori の API キー",
       description:
-        "外食・コンビニの商品を探す「さらに検索」に使います(自分だけの設定。kdk_ で始まる文字列)。" +
+        "食品の検索で、外食・コンビニの商品もあわせて探すのに使います(自分だけの設定。kdk_ で始まる文字列)。1回の検索で1回分を使います。" +
         "Kalori の開発者コンソール(console.kalori.jp)の Free プランで発行できます(1日200回まで)。" +
         "パスワードと同じ扱いで、保存後は画面に表示しません。チャットなどには貼らないでください。",
       scope: "user",
