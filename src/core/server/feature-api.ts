@@ -85,6 +85,18 @@ export interface FeatureServer {
   };
 }
 
+/** ログインしたことのある家族(ユーザー)の一覧。メールアドレスは返さない(画面に出す名前と ID だけ) */
+export interface FamilyUser {
+  id: number;
+  displayName: string | null;
+}
+
+/** ログインしたことのある家族(ユーザー)を、登録順に返す。人ごとの記録の一覧やタブを作るときに使う */
+export async function listFamilyUsers(db: D1Database): Promise<FamilyUser[]> {
+  const rows = await db.prepare("SELECT id, display_name FROM core_users ORDER BY id").all<{ id: number; display_name: string | null }>();
+  return rows.results.map((r) => ({ id: r.id, displayName: r.display_name }));
+}
+
 /** 機能のAPIのハンドラーの中で、ログイン中のユーザー・設定などをまとめて取り出す。 */
 export function featureContext(c: Context<AppBindings>): FeatureRequestContext {
   return c.get("featureContext") as FeatureRequestContext;
