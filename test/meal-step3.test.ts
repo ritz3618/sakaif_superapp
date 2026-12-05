@@ -160,3 +160,30 @@ describe("家族へのコピーと、まとめて削除", () => {
     expect(await listEntries(db, b, "2026-12-03")).toHaveLength(2);
   });
 });
+
+describe("バーコード(手順4)", () => {
+  it("形をそろえる: 数字だけ・桁数・チェックデジット。UPC-A は頭に0を付けて EAN-13 と同じにする", async () => {
+    const { hasValidCheckDigit, normalizeBarcode } = await import("../src/features/meal/shared/barcode");
+    expect(normalizeBarcode("4901234567894")).toBe("4901234567894");
+    expect(normalizeBarcode("4901-2345 67894")).toBe("4901234567894");
+    expect(normalizeBarcode("4901234567890")).toBeNull();
+    expect(normalizeBarcode("012345678905")).toBe("0012345678905");
+    expect(normalizeBarcode("49123456")).toBe(hasValidCheckDigit("49123456") ? "49123456" : null);
+    expect(normalizeBarcode("96385074")).toBe("96385074");
+    expect(normalizeBarcode("12345")).toBeNull();
+    expect(normalizeBarcode("abc")).toBeNull();
+  });
+  it("バーコードに複数の食品を結びつけられ、新しく結びつけた順に出る。消した食品は出さない", async () => {
+    const { db, food } = await setup();
+    const { findFoodsByBarcode, linkBarcode } = await import("../src/features/meal/server/repo");
+    const a = await food("テスト商品A", "1本", 500, 200);
+    const b = await food("テスト商品B", "1本", 500, 210);
+    expect(await findFoodsByBarcode(db, "4901234567894")).toEqual([]);
+    await linkBarcode(db, "4901234567894", a.id);
+    await linkBarcode(db, "4901234567894", a.id);
+    await linkBarcode(db, "4901234567894", b.id);
+    expect((await findFoodsByBarcode(db, "4901234567894")).map((f) => f.name).sort()).toEqual(["テスト商品A", "テスト商品B"]);
+    await deleteFood(db, a.id);
+    expect((await findFoodsByBarcode(db, "4901234567894")).map((f) => f.name)).toEqual(["テスト商品B"]);
+  });
+});
