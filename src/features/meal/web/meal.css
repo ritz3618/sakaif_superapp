@@ -329,14 +329,15 @@
 
 .meal-balance__row {
   display: grid;
-  grid-template-columns: 2.6em minmax(0, 1fr);
+  grid-template-columns: 2.8em minmax(0, 1fr);
   align-items: center;
   gap: 6px;
 }
 
+/* 「いま」「目標」と「まだ記録がありません」は、薄い色だと実機のダークモードで読めなかった(2026-12-05)。ふつうの文字の色にする */
 .meal-balance__label {
-  font-size: var(--font-xs);
-  color: var(--muted);
+  font-size: var(--font-sm);
+  color: var(--text);
 }
 
 .meal-balance__bar {
@@ -365,8 +366,8 @@
 }
 
 .meal-balance__empty {
-  font-size: var(--font-xs);
-  color: var(--muted);
+  font-size: var(--font-sm);
+  color: var(--text);
 }
 
 /* ---- 食事区分ごとの帯と記録 ---- */
@@ -406,27 +407,45 @@
   --meal-band-text: #3e5a22;
 }
 
+/*
+ * ダークモード: 色の付いた文字は、色の付いた帯の上だと数字の上の差があっても読みにくい(実機で見にくかった。2026-12-05)。
+ * 文字はふつうの明るい色にし、区分の色は、帯の左の線とアイコンで見せる。帯は暗く、色みを抑える。
+ */
 @media (prefers-color-scheme: dark) {
   .meal-slot--breakfast {
-    --meal-band: #4a3320;
-    --meal-band-text: #ffd2a8;
+    --meal-band: #2e241b;
+    --meal-band-accent: #ffb36b;
   }
 
   .meal-slot--lunch {
-    --meal-band: #463d1c;
-    --meal-band-text: #ffe28a;
+    --meal-band: #2d2a1a;
+    --meal-band-accent: #ffd84d;
   }
 
   .meal-slot--dinner {
-    --meal-band: #2a3050;
-    --meal-band-text: #c4cdff;
+    --meal-band: #23273a;
+    --meal-band-accent: #a9b6ff;
   }
 
   .meal-slot--am_snack,
   .meal-slot--pm_snack,
   .meal-slot--snack {
-    --meal-band: #2f3a26;
-    --meal-band-text: #cde5b4;
+    --meal-band: #242b20;
+    --meal-band-accent: #b5dd8f;
+  }
+
+  .meal-slot__band {
+    --meal-band-text: var(--text);
+    box-shadow: inset 4px 0 0 var(--meal-band-accent);
+  }
+
+  .meal-slot__icon {
+    color: var(--meal-band-accent);
+  }
+
+  .meal-slot__count {
+    opacity: 1;
+    color: var(--muted);
   }
 }
 
