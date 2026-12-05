@@ -683,3 +683,27 @@ export async function saveGroup(db: D1Database, id: number | null, input: { name
 export async function deleteGroup(db: D1Database, id: number): Promise<void> {
   await db.prepare("UPDATE meal_groups SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL").bind(nowIso(), id).run();
 }
+
+// ---- バーコード(手順4。13-14) ----
+
+/** バーコードに結びついた食品(1つのバーコードに、複数の商品がつながることがある)。新しく結びつけた順 */
+export async function findFoodsByBarcode(db: D1Database, barcode: string): Promise<Food[]> {
+  const rows = await db
+    .prepare(
+      `SELECT ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")}
+       FROM meal_food_barcodes b JOIN meal_foods f ON f.id = b.food_id
+       WHERE b.barcode = ? AND f.deleted_at IS NULL
+       ORDER BY b.created_at DESC, f.id DESC`,
+    )
+    .bind(barcode)
+    .all<FoodRow>();
+  return rows.results.map(toFood);
+}
+
+/** バーコードと食品を結びつける(同じ組み合わせは1行) */
+export async function linkBarcode(db: D1Database, barcode: string, foodId: number): Promise<void> {
+  await db
+    .prepare("INSERT INTO meal_food_barcodes (barcode, food_id, created_at) VALUES (?, ?, ?) ON CONFLICT(barcode, food_id) DO NOTHING")
+    .bind(barcode, foodId, nowIso())
+    .run();
+}

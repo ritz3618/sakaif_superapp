@@ -1292,3 +1292,78 @@
   font-size: var(--font-sm);
   font-weight: 700;
 }
+
+/* ---- 手順4: バーコード(13-14) ---- */
+.meal-search-row {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.meal-search-row .meal-search {
+  flex: 1;
+  min-width: 0;
+}
+
+[data-feature="meal"] .meal-search-row__scan {
+  flex: 0 0 auto;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+
+.meal-barcode {
+  margin-top: 8px;
+}
+
+.meal-barcode .meal-label {
+  margin-top: 0;
+}
+
+.meal-barcode-note {
+  margin: 8px 0 0;
+}
+
+.meal-scanner .meal-sheet-head {
+  margin-bottom: 8px;
+}
+
+.meal-scanner__view {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #000;
+  aspect-ratio: 4 / 3;
+}
+
+.meal-scanner__video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.meal-scanner__frame {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  top: 35%;
+  bottom: 35%;
+  border: 3px solid rgba(255, 255, 255, 0.9);
+  border-radius: 8px;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.35);
+}
+
+.meal-scanner__hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  margin: 0;
+  color: #fff;
+  font-size: var(--font-sm);
+  text-align: center;
+}
+
+.meal-scanner__manual {
+  margin-top: 12px;
+}

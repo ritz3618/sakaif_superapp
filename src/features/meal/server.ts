@@ -12,10 +12,13 @@
  *   POST /entries/batch(メニューグループなど、何品かをまとめて記録)・POST /entries/copy(家族へのコピー)・POST /entries/delete(まとめて削除)
  *   GET /my(マイメニューのタブ: 家族が作った食品とメニューグループ)・DELETE /foods/:id・POST /foods/kalori(kalori の商品を食品にする)
  *   GET /recipes/:id・POST /recipes・PUT /recipes/:id(レシピ)・GET /groups/:id・POST /groups・PUT /groups/:id・DELETE /groups/:id
+ *   手順4(13-14): GET /barcode/:code(バーコードの食品)・POST /barcodes(バーコードと食品を結びつける)。
+ *   POST /entries・POST /foods・POST /foods/kalori は barcode も受け取り、選んだ食品に結びつける(次からはバーコードですぐ出る)
  * 権限の差は設けない(13-2): 家族のだれの記録でも、ログインしている人が読み書きできる。
  */
 import { defineFeatureServer, featureContext, jstDate, type FeatureRequestContext } from "../../core/server/feature-api";
 import { isSlotId, isValidRatio, PORTIONS_MAX, SERVINGS_MAX, SERVINGS_MIN, sumEntries } from "./shared/nutrition";
+import { normalizeBarcode } from "./shared/barcode";
 import { isKaloriQuery } from "./shared/search";
 import type { Food, Goal, KaloriSearchResult, Nutrients, PortionItem, SlotId } from "./shared/types";
 import { getKaloriProduct, KaloriError, KALORI_MAX_OFFSET, searchKalori } from "./server/kalori";
@@ -37,6 +40,8 @@ import {
   saveRecipe,
   deleteEntry,
   deletePerson,
+  findFoodsByBarcode,
+  linkBarcode,
   getEntry,
   getFood,
   getPerson,
@@ -158,6 +163,12 @@ async function portionsFrom(ctx: FeatureRequestContext, raw: unknown): Promise<P
   return result;
 }
 
+/** 入力に barcode があれば、その食品に結びつける(形が正しくなければ何もしない) */
+async function linkIfBarcode(ctx: FeatureRequestContext, raw: unknown, foodId: number): Promise<void> {
+  const code = typeof raw === "string" ? normalizeBarcode(raw) : null;
+  if (code) await linkBarcode(ctx.db, code, foodId);
+}
+
 /** 食品と出典をつけた、記録の詳細 */
 async function entryDetail(ctx: FeatureRequestContext, id: number) {
   const entry = await getEntry(ctx.db, id);
@@ -187,6 +198,7 @@ export default defineFeatureServer({
         kaloriId: number;
         ratio: number;
         note: string;
+        barcode: string;
       }>(c);
       const personId = await personOr404(ctx, input.personId);
       if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
@@ -211,6 +223,7 @@ export default defineFeatureServer({
       }
       if (!food) return c.json({ error: "食品が見つかりません" }, 404);
       await insertEntry(ctx.db, { personId, date: input.date, slot: input.slot, time, ratio, note: cleanText(input.note, MAX_NOTE) }, food, ctx.user.id);
+      await linkIfBarcode(ctx, input.barcode, food.id);
       return c.json(await buildDay(ctx, input.date, personId));
     });
 
@@ -333,22 +346,45 @@ export default defineFeatureServer({
 
     app.post("/foods", async (c) => {
       const ctx = featureContext(c);
-      const input = foodInputOf(await body<FoodBody>(c));
+      const raw = await body<FoodBody & { barcode: string }>(c);
+      const input = foodInputOf(raw);
       if (typeof input === "string") return c.json({ error: input }, 400);
       const id = await insertFood(ctx.db, { ...input, kind: "manual" }, ctx.user.id);
+      await linkIfBarcode(ctx, raw.barcode, id);
       return c.json(await getFood(ctx.db, id));
+    });
+
+    // ---- バーコード ----
+
+    app.get("/barcode/:code", async (c) => {
+      const code = normalizeBarcode(c.req.param("code"));
+      if (!code) return c.json({ error: "バーコードの番号が正しくありません(8・12・13桁の数字)" }, 400);
+      return c.json({ code, foods: await findFoodsByBarcode(featureContext(c).db, code) });
+    });
+
+    app.post("/barcodes", async (c) => {
+      const ctx = featureContext(c);
+      const input = await body<{ barcode: string; foodId: number }>(c);
+      const code = typeof input.barcode === "string" ? normalizeBarcode(input.barcode) : null;
+      if (!code) return c.json({ error: "バーコードの番号が正しくありません" }, 400);
+      const food = Number.isInteger(input.foodId) ? await getFood(ctx.db, input.foodId as number) : null;
+      if (!food) return c.json({ error: "食品が見つかりません" }, 404);
+      await linkBarcode(ctx.db, code, food.id);
+      return c.json({ code, foods: await findFoodsByBarcode(ctx.db, code) });
     });
 
     // kalori の商品を、食品として保存して返す(レシピ・メニューグループに入れるとき。記録と同じく kalori から読み直す)
     app.post("/foods/kalori", async (c) => {
       const ctx = featureContext(c);
-      const { kaloriId } = await body<{ kaloriId: number }>(c);
+      const { kaloriId, barcode } = await body<{ kaloriId: number; barcode: string }>(c);
       if (!Number.isInteger(kaloriId) || (kaloriId as number) <= 0) return c.json({ error: "商品の指定が正しくありません" }, 400);
       const key = await kaloriKey(ctx);
       if (!key) return c.json({ error: "設定画面で kalori の API キーを登録してください" }, 400);
       try {
         const item = await getKaloriProduct(key, kaloriId as number);
-        return c.json(await getFood(ctx.db, await saveKaloriFood(ctx.db, item, ctx.user.id)));
+        const foodId = await saveKaloriFood(ctx.db, item, ctx.user.id);
+        await linkIfBarcode(ctx, barcode, foodId);
+        return c.json(await getFood(ctx.db, foodId));
       } catch (e) {
         const failure = kaloriFailure(e);
         return c.json({ error: failure.error }, failure.status);

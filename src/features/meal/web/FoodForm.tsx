@@ -23,7 +23,16 @@ export function FoodForm({
   onSaved,
   onCancel,
   onDeleted,
-}: Pick<FeatureScreenProps, "apiFetch"> & { initialName?: string; food?: Food; onSaved(food: Food): void; onCancel(): void; onDeleted?(): void }) {
+  barcode = null,
+}: Pick<FeatureScreenProps, "apiFetch"> & {
+  initialName?: string;
+  food?: Food;
+  onSaved(food: Food): void;
+  onCancel(): void;
+  onDeleted?(): void;
+  /** 新しく登録するときに結びつけるバーコード */
+  barcode?: string | null;
+}) {
   const [draft, setDraft] = useState<Draft>(() => ({
     name: food?.name ?? initialName,
     brand: food?.brand ?? "",
@@ -52,6 +61,7 @@ export function FoodForm({
           protein: Number(draft.protein),
           fat: Number(draft.fat),
           carbs: Number(draft.carbs),
+          ...(food ? {} : { barcode }),
         }),
       });
       onSaved((await response.json()) as Food);
@@ -66,7 +76,7 @@ export function FoodForm({
   return (
     <section className="panel meal-form">
       <h2 className="meal-label">{food ? "マイメニューを直す" : "マイメニューを登録(手入力)"}</h2>
-      <p className="note">登録した食品は、家族みんなの検索に出ます。</p>
+      <p className="note">登録した食品は、家族みんなの検索に出ます。{barcode && `バーコード ${barcode} も結びつけます。`}</p>
       <label className="meal-field">
         <span>名前</span>
         <input type="text" value={draft.name} onChange={set("name")} maxLength={60} />
