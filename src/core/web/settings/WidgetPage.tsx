@@ -17,7 +17,7 @@ import {
   type WidgetSettingsResponse,
 } from "../../shared/widget";
 import { apiJson } from "../api";
-import { Header } from "../Header";
+import { Header, SETTINGS_BACK } from "../Header";
 import { errorMessage, formatJst } from "./common";
 
 async function copyText(text: string): Promise<boolean> {
@@ -200,7 +200,7 @@ export function WidgetPage() {
 
   return (
     <div className="page">
-      <Header title="ウィジェット" showHome />
+      <Header title="ウィジェット" back={SETTINGS_BACK} />
       <main className="settings">
         <p className="note">
           iPhone のホーム画面とロック画面に、SABU6 のウィジェットを置けます。無料のアプリ「Scriptable」を使います。

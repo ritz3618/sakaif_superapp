@@ -2,7 +2,7 @@
 import { APP_INFO } from "../shared/app";
 import { FEATURE_SETTINGS_SUBPATH, NOTIFICATIONS_PATH, type FeatureMeta } from "../shared/feature";
 import { FeatureShell, type FeatureScreenLoader } from "./FeatureShell";
-import { Header } from "./Header";
+import { Header, HOME_BACK } from "./Header";
 import { Home } from "./Home";
 import { NotificationsPage } from "./NotificationsPage";
 import { Link, usePath } from "./router";
@@ -40,7 +40,7 @@ export function App({ features, loaders }: AppProps) {
 
   return (
     <div className="page">
-      <Header title="見つかりません" showHome />
+      <Header title="見つかりません" back={HOME_BACK} />
       <main className="feature">
         <p className="message">このページはありません。</p>
         <Link href="/">ホームに戻る</Link>

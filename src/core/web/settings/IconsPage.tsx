@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { IconTargetInfo } from "../../shared/api-types";
 import { apiJson } from "../api";
-import { Header } from "../Header";
+import { Header, SETTINGS_BACK } from "../Header";
 import { errorMessage } from "./common";
 import { IconEditor } from "./IconEditor";
 
@@ -31,7 +31,7 @@ export function IconsPage() {
 
   return (
     <div className="page">
-      <Header title="アイコン" showHome />
+      <Header title="アイコン" back={SETTINGS_BACK} />
       <main className="settings">
         <p className="note">アイコンは夫婦共通です。どちらかが変えると、もう一方のホームにも反映されます。</p>
         <p className="note">

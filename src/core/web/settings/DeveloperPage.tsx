@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { DEVELOPER_OPTIONS, type DeveloperOptionDef, type DeveloperState } from "../../shared/developer";
 import { WIDGET_IMAGE_MAX, WIDGET_IMAGE_MAX_SIDE, type WidgetImageInfo } from "../../shared/widget";
 import { apiJson } from "../api";
-import { Header } from "../Header";
+import { Header, SETTINGS_BACK } from "../Header";
 import { navigate } from "../router";
 import { errorMessage } from "./common";
 
@@ -168,7 +168,7 @@ export function DeveloperPage() {
   const groups = [...new Set(DEVELOPER_OPTIONS.map((d) => d.group))];
   return (
     <div className="page">
-      <Header title="開発者向け" showHome />
+      <Header title="開発者向け" back={SETTINGS_BACK} />
       <main className="settings">
         <p className="note">見た目の確認など、ふだんは使わない設定です。</p>
         <WidgetImagesPanel />

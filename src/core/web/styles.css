@@ -86,7 +86,7 @@ a {
   z-index: 10;
   height: var(--header-h);
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   padding: 0 8px;
   background: var(--surface);
@@ -104,6 +104,11 @@ a {
 
 .app-header__side {
   display: flex;
+  min-width: 0;
+}
+
+.header-button--back {
+  min-width: 0;
 }
 
 .app-header__side--right {
@@ -157,6 +162,18 @@ a {
   font-size: 26px;
   line-height: 1;
   margin-top: -2px;
+}
+
+/* 戻るボタンの行き先の名前(長い名前は省略して、見出しと重ならないようにする) */
+.header-button .header-button__label {
+  font-size: 16px;
+  line-height: inherit;
+  margin-top: 0;
+  max-width: 6.5em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---- 通知ボタン(ホームの左上) ---- */
@@ -1208,6 +1225,10 @@ button.button--small {
   gap: var(--space-2);
   margin: -6px 0 var(--space-2);
   font-weight: 600;
+}
+
+.settings-nav--end {
+  justify-content: flex-end;
 }
 
 .settings-nav a {

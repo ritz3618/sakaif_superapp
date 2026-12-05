@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import type { HomeOrderItem } from "../../shared/api-types";
 import { apiJson } from "../api";
-import { Header } from "../Header";
+import { Header, SETTINGS_BACK } from "../Header";
 import { errorMessage } from "./common";
 
 export function HomeOrderPage() {
@@ -48,7 +48,7 @@ export function HomeOrderPage() {
   const changed = items !== null && items.map((i) => i.id).join(",") !== saved.join(",");
   return (
     <div className="page">
-      <Header title="ホームの並び順" showHome />
+      <Header title="ホームの並び順" back={SETTINGS_BACK} />
       <main className="settings">
         <p className="note">自分のホームだけに反映されます。</p>
         <section className="panel">

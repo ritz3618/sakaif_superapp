@@ -1,9 +1,14 @@
-/** 各機能の画面の外枠。共通ヘッダー(ホームに戻るボタン付き)の下に、機能の画面を読み込んで表示する。 */
-import { lazy, Suspense, useMemo, type ComponentType } from "react";
+/**
+ * 各機能の画面の外枠。共通ヘッダーの下に、機能の画面を読み込んで表示する。
+ * 左上の戻るボタン(引き継ぎメモ 14 節): 機能のトップ → ホーム、機能の設定・機能の中の画面 → 機能のトップ。
+ * 機能の中の画面は、useBackLink で戻り先を変えられる。
+ */
+import { lazy, Suspense, useMemo, useState, type ComponentType } from "react";
 import { FEATURE_SETTINGS_SUBPATH, featureSettingsPath, headerLinkIconId, type FeatureMeta } from "../shared/feature";
 import { apiFetch } from "./api";
 import type { FeatureScreenProps } from "./feature-api";
-import { Header } from "./Header";
+import { BackLinkContext, type BackTarget } from "./back-link";
+import { Header, HOME_BACK, type BackLink } from "./Header";
 import { Link } from "./router";
 import { SettingsSections } from "./settings/SettingsSections";
 
@@ -36,6 +41,9 @@ export function FeatureShell({
     [loader],
   );
   const subPath = path.slice(`/${feature.id}`.length) || "/";
+  const [override, setOverride] = useState<BackTarget | null>(null);
+  const featureLabel = feature.shortName ?? feature.name;
+  const featureTop: BackLink = feature.kind === "internal" ? { label: featureLabel, href: `/${feature.id}/` } : HOME_BACK;
   const featureApi = useMemo(
     () => (p: string, init?: RequestInit) => apiFetch(`/api/f/${feature.id}${p.startsWith("/") ? p : `/${p}`}`, init),
     [feature.id],
@@ -48,10 +56,9 @@ export function FeatureShell({
   if (onSettings) {
     return (
       <div className="page">
-        <Header title={`${feature.name}の設定`} showHome />
+        <Header title={`${featureLabel}の設定`} back={featureTop} />
         <main className="settings" data-feature={feature.id} style={{ ["--feature-color" as string]: feature.color }}>
-          <div className="settings-nav">
-            {feature.kind === "internal" ? <Link href={`/${feature.id}/`}>‹ {feature.name}に戻る</Link> : <Link href="/">‹ ホームに戻る</Link>}
+          <div className="settings-nav settings-nav--end">
             <Link href="/settings/">アプリ全体の設定 ›</Link>
           </div>
           <SettingsSections only={feature.id} />
@@ -69,7 +76,7 @@ export function FeatureShell({
     <div className="page">
       <Header
         title={feature.name}
-        showHome
+        back={subPath === "/" ? HOME_BACK : override ? { label: override.label ?? featureLabel, href: override.href } : featureTop}
         showSettings={hasSettings}
         settingsHref={featureSettingsPath(feature.id)}
         appLink={
@@ -83,9 +90,11 @@ export function FeatureShell({
       />
       {/* data-feature と --feature-color で、機能ごとの見た目の調整を、この機能の画面の中だけに限る */}
       <main className="feature" data-feature={feature.id} style={{ ["--feature-color" as string]: feature.color }}>
-        <Suspense fallback={<p className="message">読み込み中…</p>}>
-          <Screen feature={feature} apiFetch={featureApi} subPath={subPath} />
-        </Suspense>
+        <BackLinkContext.Provider value={setOverride}>
+          <Suspense fallback={<p className="message">読み込み中…</p>}>
+            <Screen feature={feature} apiFetch={featureApi} subPath={subPath} />
+          </Suspense>
+        </BackLinkContext.Provider>
       </main>
     </div>
   );

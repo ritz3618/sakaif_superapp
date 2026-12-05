@@ -4,7 +4,7 @@
  * 左上の × で、変えずに1日の画面へ戻る。
  */
 import { useEffect, useState } from "react";
-import { navigate, type FeatureScreenProps } from "../../../core/web/feature-api";
+import { navigate, useBackLink, type FeatureScreenProps } from "../../../core/web/feature-api";
 import { scale, SLOTS, slotLabel } from "../shared/nutrition";
 import type { DayState, EntryDetail as Detail, SlotId } from "../shared/types";
 import { dayHref, EstimateMark } from "./DayView";
@@ -75,6 +75,8 @@ export function EntryDetail({
     })();
   }, [apiFetch, entryId]);
 
+  // 左上の戻るボタンは、この記録の日の画面へ(読み込むまでは機能のトップ)
+  useBackLink(detail ? { href: dayHref(featureId, detail.date, detail.personId) } : null);
   if (!detail) return error ? <p className="message message--error">{error}</p> : <p className="message">読み込み中…</p>;
   const back = dayHref(featureId, detail.date, detail.personId);
   const food = detail.food;

@@ -40,16 +40,11 @@
   margin: -4px var(--space-1) 14px;
 }
 
-.piyolog-link,
-.piyolog-back {
+.piyolog-link {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
   font-weight: 600;
-}
-
-.piyolog-back {
-  margin: -8px 0 var(--space-2);
 }
 
 .piyolog-stored {
