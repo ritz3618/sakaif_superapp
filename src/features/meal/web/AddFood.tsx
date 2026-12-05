@@ -2,7 +2,8 @@
  * 食品を探して記録する画面(/<機能ID>/add/?person=&date=&slot=&tab=)。
  * レシピ・メニューグループの画面では、材料を選ぶ部品としても使う(picker を渡す。選んだ食品と量を返し、記録はしない)。
  * バーコード(13-14): 検索の横のボタンでカメラを開き、読めたら自前の食品から探す。1件ならそのまま選ぶ。
- * 見つからなければ、そのあと選んだ食品(検索・手入力・Kalori)にバーコードを結びつける(次からはすぐ出る)。
+ * 家族の食品に無ければ、サーバーが Open Food Facts も探す。見つかれば、値を確かめて直してから食品として登録する画面を開く。
+ * それでも無ければ、そのあと選んだ食品(検索・手入力・Kalori)にバーコードを結びつける(次からはすぐ出る)。
  * タブ: マイメニュー(家族が作った食品とメニューグループ。13-13)/ 検索(家族の食品と食品成分表。あわせて kalori の外食・コンビニの商品も毎回自動で探して下に並べる)/ 履歴(その人が記録した食品。新しい順・同じ食品は最新の1件)。
  * kalori の結果は保存しない。記録したときだけ記録として保存する(サーバーが kalori から読み直す。規約 第4条の2)。
  * 自分(ログインしている人)が記録したことのある kalori の商品は、自前の検索にも「記録したことあり」の印を付けて出す
@@ -15,15 +16,28 @@ import { Link, navigate, type FeatureScreenProps } from "../../../core/web/featu
 import { isSlotId, scale, SLOTS, sumPortions } from "../shared/nutrition";
 import { isKaloriQuery } from "../shared/search";
 import { KALORI_SOURCE, MEXT_SOURCE } from "../shared/sources";
-import type { DayState, Food, HistoryItem, KaloriItem, KaloriSearchResult, MenuGroup, Nutrients, SlotId } from "../shared/types";
+import type {
+  BarcodeResult,
+  DayState,
+  Food,
+  HistoryItem,
+  KaloriItem,
+  KaloriSearchResult,
+  MenuGroup,
+  Nutrients,
+  OffLookup,
+  OffProduct,
+  SlotId,
+} from "../shared/types";
 import { dayHref } from "./DayView";
 import { FoodForm } from "./FoodForm";
 import { FoodRow } from "./FoodRow";
 import { MyMenuTab } from "./MyMenu";
 import { baseText, errorText, grams, kcal, KIND_LABELS, queryId, queryParam, shortDate, slotForNow } from "./format";
 import { BarcodeScanner } from "./BarcodeScanner";
+import { OffConfirm } from "./OffConfirm";
 import { amountText, RatioPicker } from "./RatioPicker";
-import { isEstimate, PROVENANCE_LABELS, SourceNote } from "./SourceNote";
+import { isEstimate, OffSourceLine, PROVENANCE_LABELS, SourceNote } from "./SourceNote";
 
 type Picked = { type: "food"; food: Food } | { type: "kalori"; item: KaloriItem };
 type Tab = "search" | "history" | "my";
@@ -83,7 +97,8 @@ function KaloriRow({ item, onPick }: { item: KaloriItem; onPick(): void }) {
 export function PortionSources({ items }: { items: readonly Pick<Food, "kind">[] }) {
   const hasMext = items.some((f) => f.kind === "mext");
   const hasKalori = items.some((f) => f.kind === "kalori");
-  if (!hasMext && !hasKalori) return null;
+  const hasOff = items.some((f) => f.kind === "off");
+  if (!hasMext && !hasKalori && !hasOff) return null;
   return (
     <div className="meal-sources">
       {hasMext && (
@@ -103,6 +118,7 @@ export function PortionSources({ items }: { items: readonly Pick<Food, "kind">[]
           </a>
         </p>
       )}
+      {hasOff && <OffSourceLine prefix="バーコードで登録した商品の値の出典" />}
     </div>
   );
 }
@@ -137,8 +153,10 @@ export function AddFood({
   const [ratio, setRatio] = useState(100);
   const [manual, setManual] = useState(false);
   const [scanning, setScanning] = useState(false);
-  // 読んだバーコードと、その食品(探している間は foods が null)
-  const [barcode, setBarcode] = useState<{ code: string; foods: Food[] | null } | null>(null);
+  // 読んだバーコードと、その食品(探している間は foods が null)。家族の食品に無ければ、Open Food Facts の結果(off)
+  const [barcode, setBarcode] = useState<{ code: string; foods: Food[] | null; off: OffLookup | null } | null>(null);
+  // Open Food Facts の商品の値を確かめて登録する画面
+  const [offProduct, setOffProduct] = useState<OffProduct | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // この画面を開いている間だけ、kalori の結果を覚えておく(同じ語で何度も呼ばないように。規約で認められた一時的な保持)
@@ -256,16 +274,18 @@ export function AddFood({
 
   const lookupBarcode = async (code: string) => {
     setScanning(false);
-    setBarcode({ code, foods: null });
+    setBarcode({ code, foods: null, off: null });
+    setOffProduct(null);
     setError(null);
     try {
       const response = await apiFetch(`/barcode/${code}`);
-      const result = (await response.json()) as { code: string; foods: Food[] };
+      const result = (await response.json()) as BarcodeResult;
       if (result.foods.length === 1) {
         setBarcode(null);
         pick({ type: "food", food: result.foods[0]! });
       } else {
-        setBarcode({ code: result.code, foods: result.foods });
+        setBarcode({ code: result.code, foods: result.foods, off: result.off });
+        if (result.off?.status === "found") setOffProduct(result.off.product);
       }
     } catch (e) {
       setBarcode(null);
@@ -561,6 +581,11 @@ export function AddFood({
               ))}
             </ul>
           )}
+          {history?.some((h) => h.food.kind === "off") && (
+            <div className="meal-sources">
+              <OffSourceLine prefix="バーコードで登録した商品の値の出典" />
+            </div>
+          )}
           {history?.some((h) => h.food.kind === "kalori") && (
             <p className="meal-sources">
               「Kalori」の食品の出典:{" "}
@@ -572,7 +597,20 @@ export function AddFood({
         </>
       )}
 
-      {tab === "search" && !manual && (
+      {tab === "search" && !manual && offProduct && (
+        <OffConfirm
+          apiFetch={apiFetch}
+          product={offProduct}
+          onCancel={() => setOffProduct(null)}
+          onSaved={(food) => {
+            // サーバーがバーコードも結びつけたので、ここで終わり
+            setOffProduct(null);
+            setBarcode(null);
+            pick({ type: "food", food });
+          }}
+        />
+      )}
+      {tab === "search" && !manual && !offProduct && (
         <>
           <div className="meal-search-row">
             <input
@@ -601,9 +639,23 @@ export function AddFood({
                   </ul>
                 </>
               )}
+              {pendingBarcode && barcode.off?.status === "found" && (
+                <>
+                  <p className="note">
+                    Open Food Facts に「{barcode.off.product.name ?? "名前の無い商品"}」がありました(まだ家族の食品には登録されていません)。
+                  </p>
+                  <div className="buttons">
+                    <button type="button" className="button--secondary" onClick={() => barcode.off?.status === "found" && setOffProduct(barcode.off.product)}>
+                      値を確かめて登録
+                    </button>
+                  </div>
+                </>
+              )}
+              {pendingBarcode && barcode.off?.status === "error" && <p className="message message--error">{barcode.off.error}</p>}
               {pendingBarcode && (
                 <p className="note">
-                  バーコード {pendingBarcode} の食品は、まだ登録されていません。下で探すか「手入力で登録」で選んだ食品に、このバーコードを結びつけます(次からはすぐ出ます)。
+                  バーコード {pendingBarcode} の食品は、{barcode.off?.status === "not_found" ? "家族の食品にも Open Food Facts にも見つかりませんでした" : "まだ登録されていません"}。
+                  下で探すか「手入力で登録」で選んだ食品に、このバーコードを結びつけます(次からはすぐ出ます)。
                 </p>
               )}
               {barcode.foods !== null && (
@@ -671,6 +723,11 @@ export function AddFood({
                 Kalori
               </a>
             </p>
+          )}
+          {foods && foods.query === query && foods.foods.some((f) => f.kind === "off") && (
+            <div className="meal-sources">
+              <OffSourceLine prefix="バーコードで登録した商品の値の出典" />
+            </div>
           )}
           {foods && foods.foods.some((f) => f.kind === "mext") && (
             <p className="meal-sources">

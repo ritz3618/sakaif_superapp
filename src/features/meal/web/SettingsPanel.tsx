@@ -2,11 +2,14 @@
  * 食事記録の設定画面に足す欄: 記録する人(13-2)。
  * - ログインする家族は自動で並ぶ。子などログインしない人は、ここで追加する(権限の差は無い)。
  * - 名前の変更と、間食の枠(朝食と昼食の間・昼食と夕食の間)のオンオフは人ごと(13-10)。
+ * あわせて、使っている外部のデータの出典を並べる(Open Food Facts は、設定などの画面にも出典とライセンスのリンクを求めている)。
  */
 import { useCallback, useEffect, useState } from "react";
 import type { FeatureScreenProps } from "../../../core/web/feature-api";
 import type { Person } from "../shared/types";
+import { KALORI_SOURCE, MEXT_SOURCE } from "../shared/sources";
 import { errorText } from "./format";
+import { OffSourceLine } from "./SourceNote";
 
 export function SettingsPanel({ apiFetch }: FeatureScreenProps) {
   const [people, setPeople] = useState<Person[] | null>(null);
@@ -104,6 +107,23 @@ export function SettingsPanel({ apiFetch }: FeatureScreenProps) {
         </button>
       </div>
       {error && <p className="message message--error">{error}</p>}
+      <h3 className="settings-group">データの出典</h3>
+      <div className="meal-sources">
+        <p>
+          食品成分表:{" "}
+          <a href={MEXT_SOURCE.url} target="_blank" rel="noopener noreferrer">
+            {MEXT_SOURCE.title}
+          </a>
+          {MEXT_SOURCE.note}
+        </p>
+        <p>
+          外食・コンビニの商品:{" "}
+          <a href={KALORI_SOURCE.url} target="_blank" rel="noopener noreferrer">
+            {KALORI_SOURCE.title}
+          </a>
+        </p>
+        <OffSourceLine prefix="バーコードの商品" />
+      </div>
     </section>
   );
 }

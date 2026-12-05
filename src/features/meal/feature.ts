@@ -23,5 +23,16 @@ export default defineFeature({
       scope: "user",
       type: "secret",
     },
+    {
+      key: "offContact",
+      label: "Open Food Facts への連絡先(任意)",
+      description:
+        "バーコードが家族の食品に無いとき、Open Food Facts(openfoodfacts.org。だれでも編集できる世界の食品データベース)で探します。" +
+        "Open Food Facts は、問い合わせのたびにアプリ名と連絡先のメールアドレスを名乗るよう求めています。ここに入れたときだけ連絡先として送ります(空ならアプリ名だけ)。" +
+        "データは Open Database License で提供されています。家族で共通の設定です。",
+      scope: "shared",
+      type: "text",
+      default: "",
+    },
   ],
 });
