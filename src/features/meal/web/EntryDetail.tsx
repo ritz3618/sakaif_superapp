@@ -1,15 +1,46 @@
 /**
- * 記録の詳細(/<機能ID>/entry/<id>/。13-3)。
- * 食べた量の変更、食べた時間の変更(日付・食事区分・時刻)、備考、出典のリンク、削除・更新。
+ * 記録の詳細「メニューの栄養素」(/<機能ID>/entry/<id>/。カロミルの記録の詳細に合わせる。13-3)。
+ * 上から: ブランド・名前・栄養素 → 食べた量を変更 → 食べた時間を変更(日付と食事区分のボタン、「10時頃」)→ 備考 → 出典 → 削除する・更新する。
+ * 左上の × で、変えずに1日の画面へ戻る。
  */
 import { useEffect, useState } from "react";
 import { navigate, type FeatureScreenProps } from "../../../core/web/feature-api";
-import { SLOTS } from "../shared/nutrition";
+import { scale, SLOTS, slotLabel } from "../shared/nutrition";
 import type { DayState, EntryDetail as Detail, SlotId } from "../shared/types";
-import { dayHref } from "./DayView";
-import { baseText, errorText, KIND_LABELS, shortDate } from "./format";
+import { dayHref, EstimateMark } from "./DayView";
+import { baseText, dayTitle, errorText, grams, kcal, nowTime, shortDate, timeLabel } from "./format";
 import { RatioPicker } from "./RatioPicker";
 import { SourceNote } from "./SourceNote";
+
+const HOURS = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`);
+
+/** 今日の日付(日本時間) */
+function todayJst(): string {
+  return new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+}
+
+export function NutrientRows({ value }: { value: { kcal: number; protein: number; fat: number; carbs: number } }) {
+  return (
+    <dl className="meal-nutrients">
+      <div>
+        <dt>カロリー</dt>
+        <dd>{kcal(value.kcal)} kcal</dd>
+      </div>
+      <div>
+        <dt>たんぱく質</dt>
+        <dd>{grams(value.protein)} g</dd>
+      </div>
+      <div>
+        <dt>脂質</dt>
+        <dd>{grams(value.fat)} g</dd>
+      </div>
+      <div>
+        <dt>炭水化物</dt>
+        <dd>{grams(value.carbs)} g</dd>
+      </div>
+    </dl>
+  );
+}
 
 export function EntryDetail({
   apiFetch,
@@ -23,6 +54,7 @@ export function EntryDetail({
   const [slot, setSlot] = useState<SlotId>("breakfast");
   const [time, setTime] = useState("");
   const [note, setNote] = useState("");
+  const [editWhen, setEditWhen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -45,6 +77,11 @@ export function EntryDetail({
 
   if (!detail) return error ? <p className="message message--error">{error}</p> : <p className="message">読み込み中…</p>;
   const back = dayHref(featureId, detail.date, detail.personId);
+  const food = detail.food;
+  // 記録の名前は「名前(ブランド)」の写し。ブランドは食品から出す
+  const brand = food?.brand ?? null;
+  const name = brand && detail.name.endsWith(`(${brand})`) ? detail.name.slice(0, -(brand.length + 2)) : detail.name;
+  const hours = time && !HOURS.includes(time) ? [...HOURS, time].sort() : HOURS;
 
   const send = async (init: RequestInit) => {
     setBusy(true);
@@ -61,68 +98,97 @@ export function EntryDetail({
 
   return (
     <div className="meal-screen">
-      <button type="button" className="button--secondary button--small meal-back" onClick={() => navigate(back)}>
-        ‹ もどる
-      </button>
-      <section className="panel">
-        <h2 className="meal-detail__name">{detail.name}</h2>
-        <p className="note">
-          {baseText({ baseLabel: detail.baseLabel, baseGrams: detail.food?.baseGrams ?? null })} あたり ・{" "}
-          {detail.food ? KIND_LABELS[detail.food.kind] : "食品"}
+      <div className="meal-sheet-head">
+        <button type="button" className="meal-close" aria-label="閉じる" onClick={() => navigate(back)}>
+          ×
+        </button>
+        <h2>メニューの栄養素</h2>
+      </div>
+      <section className="panel meal-menu">
+        {brand && <p className="meal-menu__brand">{brand}</p>}
+        <h3 className="meal-menu__name">
+          {name}
+          <EstimateMark entry={detail} />
+        </h3>
+        <p className="meal-menu__base">
+          {baseText({ baseLabel: detail.baseLabel, baseGrams: food?.baseGrams ?? null })} × {ratio}%
         </p>
-        {detail.food && <SourceNote food={detail.food} />}
+        <NutrientRows value={scale(detail.base, ratio)} />
+      </section>
 
+      <section className="panel">
         <h3 className="meal-label">食べた量を変更</h3>
         <RatioPicker value={ratio} base={detail.base} onChange={setRatio} />
+      </section>
 
+      <section className="panel">
         <h3 className="meal-label">食べた時間を変更</h3>
-        <div className="meal-field-row">
-          <label className="meal-field">
-            <span>日付</span>
-            <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
-          </label>
-          <label className="meal-field">
-            <span>時刻(任意)</span>
-            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
-          </label>
-        </div>
-        <label className="meal-field">
-          <span>食事区分</span>
-          <select value={slot} onChange={(e) => setSlot(e.target.value as SlotId)}>
-            {SLOTS.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
+        <div className="meal-when">
+          <button type="button" className="meal-when__button" aria-expanded={editWhen} onClick={() => setEditWhen(!editWhen)}>
+            {dayTitle(date, todayJst())}, {slotLabel(slot)}
+          </button>
+          <select className="meal-when__hour" value={time} aria-label="食べた時刻" onChange={(e) => setTime(e.target.value)}>
+            <option value="">時刻なし</option>
+            {hours.map((h) => (
+              <option key={h} value={h}>
+                {timeLabel(h)}
               </option>
             ))}
           </select>
-        </label>
-
-        <label className="meal-field">
-          <span>備考</span>
-          <textarea className="meal-note" value={note} maxLength={200} rows={2} onChange={(e) => setNote(e.target.value)} />
-        </label>
-
-        {error && <p className="message message--error">{error}</p>}
-        <div className="buttons">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void send({ method: "PATCH", body: JSON.stringify({ ratio, date, slot, time: time || null, note }) })}
-          >
-            更新
-          </button>
-          <button
-            type="button"
-            className="button--secondary meal-danger"
-            disabled={busy}
-            onClick={() => {
-              if (window.confirm(`${shortDate(detail.date)}の「${detail.name}」の記録を消しますか?`)) void send({ method: "DELETE" });
-            }}
-          >
-            削除
-          </button>
         </div>
+        {editWhen && (
+          <div className="meal-field-row">
+            <label className="meal-field">
+              <span>日付</span>
+              <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
+            </label>
+            <label className="meal-field">
+              <span>食事区分</span>
+              <select value={slot} onChange={(e) => setSlot(e.target.value as SlotId)}>
+                {SLOTS.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+        {!time && (
+          <button type="button" className="meal-link-button" onClick={() => setTime(`${nowTime().slice(0, 2)}:00`)}>
+            今の時刻にする
+          </button>
+        )}
       </section>
+
+      <section className="panel">
+        <label className="meal-field">
+          <span className="meal-label">備考</span>
+          <textarea className="meal-note" value={note} maxLength={200} rows={2} placeholder="メモ(任意)" onChange={(e) => setNote(e.target.value)} />
+        </label>
+        {food && <SourceNote food={food} />}
+      </section>
+
+      {error && <p className="message message--error">{error}</p>}
+      <div className="meal-actions">
+        <button
+          type="button"
+          className="button--secondary meal-danger"
+          disabled={busy}
+          onClick={() => {
+            if (window.confirm(`${shortDate(detail.date)}の「${detail.name}」の記録を削除しますか?`)) void send({ method: "DELETE" });
+          }}
+        >
+          削除する
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void send({ method: "PATCH", body: JSON.stringify({ ratio, date, slot, time: time || null, note }) })}
+        >
+          更新する
+        </button>
+      </div>
     </div>
   );
 }

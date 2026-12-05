@@ -1,18 +1,27 @@
 /**
- * 1日の画面(カロミルに準拠。13-3)。
- * 上から: 人のタブ → 日付(前後の日・カレンダー) → 目標に対するいまの摂取量 → 食事区分ごとの記録。
+ * 1日の画面(カロミルのメイン画面の使い勝手に合わせる。13-3)。
+ * 上から: 人のタブ → 日付(‹ 今日 12/5(土) ›) → 栄養サマリー → PFC バランス → 食事区分ごとの帯と記録。
+ * 右下に「食事を記録」のボタン(今の時刻に合う食事区分で開く)。各区分の帯の「記録」は、その区分で開く。
+ * kalori と食品成分表のデータを含む日は、画面の下に出典を1か所だけ出す(kalori の規約で、記録の一覧は画面に1か所で足りる)。
  */
 import { Link, navigate } from "../../../core/web/feature-api";
+import { MEXT_SOURCE, KALORI_SOURCE } from "../shared/sources";
 import { entryNutrients, sumEntries } from "../shared/nutrition";
-import type { DayState, Entry } from "../shared/types";
-import { addDays, dateLabel, kcal } from "./format";
-import { Summary } from "./Summary";
+import type { DayState, Entry, SlotId } from "../shared/types";
+import { addDays, dayTitle, grams, kcal, slotForNow } from "./format";
+import { PfcBalance, Summary } from "./Summary";
+import { SlotIcon } from "./SlotIcon";
 
 export function dayHref(featureId: string, date: string, personId: number): string {
   return `/${featureId}/?date=${date}&person=${personId}`;
 }
 
+export function addHref(featureId: string, personId: number, date: string, slot: SlotId): string {
+  return `/${featureId}/add/?person=${personId}&date=${date}&slot=${slot}`;
+}
+
 function PersonTabs({ state, onSelect }: { state: DayState; onSelect(id: number): void }) {
+  if (state.people.length < 2) return null;
   return (
     <nav className="meal-tabs" aria-label="記録する人">
       {state.people.map((p) => (
@@ -37,7 +46,7 @@ function DateBar({ state, onDate }: { state: DayState; onDate(date: string): voi
         ‹
       </button>
       <label className="meal-datebar__date">
-        <span>{dateLabel(state.date)}</span>
+        <span>{dayTitle(state.date, state.today)}</span>
         {/* 日付の文字を押すと、カレンダーが開く(入力欄は透明にして重ねる) */}
         <input
           type="date"
@@ -51,30 +60,78 @@ function DateBar({ state, onDate }: { state: DayState; onDate(date: string): voi
         ›
       </button>
       {state.date !== state.today && (
-        <button type="button" className="button--secondary button--small meal-datebar__today" onClick={() => onDate(state.today)}>
-          今日
+        <button type="button" className="meal-datebar__today" onClick={() => onDate(state.today)}>
+          今日へ
         </button>
       )}
     </div>
   );
 }
 
-function EntryRow({ entry, href }: { entry: Entry; href: string }) {
+/** 推定値の印(kalori の規約: 推定値は、推定と分かる表示が要る) */
+export function EstimateMark({ entry }: { entry: Pick<Entry, "provenance"> }) {
+  if (entry.provenance !== "estimate" && entry.provenance !== "mixed") return null;
+  return <span className="meal-estimate">{entry.provenance === "mixed" ? "一部推定" : "AI推定"}</span>;
+}
+
+/** 記録の1件。見出し(名前 基準量 (量%))と、カロリー・PFC の4つ */
+function EntryCard({ entry, href }: { entry: Entry; href: string }) {
   const n = entryNutrients(entry);
   return (
     <li>
-      <Link className="meal-entry" href={href}>
-        <span className="meal-entry__main">
-          <span className="meal-entry__name">{entry.name}</span>
-          <span className="meal-entry__sub">
-            {entry.baseLabel}
-            {entry.ratio !== 100 && ` × ${entry.ratio}%`}
-            {entry.time && ` ・ ${entry.time}`}
+      <Link className="meal-item" href={href}>
+        <span className="meal-item__title">
+          {entry.name} {entry.baseLabel} ({entry.ratio}%)
+          <EstimateMark entry={entry} />
+        </span>
+        <span className="meal-item__grid">
+          <span className="meal-item__cell">
+            <span className="meal-item__label">カロリー</span>
+            <span className="meal-item__value">{kcal(n.kcal)}kcal</span>
+          </span>
+          <span className="meal-item__cell">
+            <span className="meal-item__label">たんぱく質</span>
+            <span className="meal-item__value">{grams(n.protein)}g</span>
+          </span>
+          <span className="meal-item__cell">
+            <span className="meal-item__label">脂質</span>
+            <span className="meal-item__value">{grams(n.fat)}g</span>
+          </span>
+          <span className="meal-item__cell">
+            <span className="meal-item__label">炭水化物</span>
+            <span className="meal-item__value">{grams(n.carbs)}g</span>
           </span>
         </span>
-        <span className="meal-entry__kcal">{kcal(n.kcal)} kcal</span>
       </Link>
     </li>
+  );
+}
+
+function Sources({ entries }: { entries: Entry[] }) {
+  const hasKalori = entries.some((e) => e.kind === "kalori");
+  const hasMext = entries.some((e) => e.kind === "mext");
+  if (!hasKalori && !hasMext) return null;
+  return (
+    <div className="meal-sources">
+      {hasMext && (
+        <p>
+          食品成分表の値の出典:{" "}
+          <a href={MEXT_SOURCE.url} target="_blank" rel="noopener noreferrer">
+            {MEXT_SOURCE.title}
+          </a>
+          {MEXT_SOURCE.note}
+        </p>
+      )}
+      {hasKalori && (
+        <p>
+          外食・コンビニの商品の出典:{" "}
+          <a href={KALORI_SOURCE.url} target="_blank" rel="noopener noreferrer">
+            {KALORI_SOURCE.title}
+          </a>
+          (「AI推定」の印は、推定値を含むもの。商品ページへのリンクは各記録の詳細にあります)
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -94,40 +151,54 @@ export function DayView({
   const intake = sumEntries(state.entries);
   const person = state.people.find((p) => p.id === state.personId);
   const back = encodeURIComponent(dayHref(featureId, state.date, state.personId));
+  const goalHref = `/${featureId}/goal/?person=${state.personId}&back=${back}`;
+  // 右下のボタン: 今の時刻に合う区分(その人が使っていない間食の区分なら「間食」)
+  const nowSlot = slotForNow();
+  const fabSlot = state.slots.some((s) => s.id === nowSlot) ? nowSlot : "snack";
   return (
-    <div className="meal-screen">
+    <div className="meal-screen meal-screen--day">
       <PersonTabs state={state} onSelect={onSelectPerson} />
       <DateBar state={state} onDate={onDate} />
       {error && <p className="meal-error">最新の状態を読み込めませんでした: {error}</p>}
       {state.date > state.today && <p className="note meal-future">先取りの記録です({person?.isSelf ? "自分" : person?.name})</p>}
-      <Summary intake={intake} goal={state.goal} goalHref={`/${featureId}/goal/?person=${state.personId}&back=${back}`} />
+      <Summary intake={intake} goal={state.goal} goalHref={goalHref} />
+      <PfcBalance intake={intake} goal={state.goal} />
       {state.slots.map((slot) => {
         const entries = state.entries.filter((e) => e.slot === slot.id);
         const total = sumEntries(entries);
         return (
-          <section key={slot.id} className="panel meal-slot">
-            <div className="meal-slot__head">
+          <section key={slot.id} className={`meal-slot meal-slot--${slot.id}`} aria-label={slot.label}>
+            <div className="meal-slot__band">
+              <SlotIcon slot={slot.id} />
               <h2 className="meal-slot__title">{slot.label}</h2>
-              <span className="meal-slot__kcal">{entries.length > 0 ? `${kcal(total.kcal)} kcal` : ""}</span>
+              <span className="meal-slot__count">{entries.length}品</span>
               <button
                 type="button"
-                className="meal-slot__add"
-                aria-label={`${slot.label}に追加`}
-                onClick={() => navigate(`/${featureId}/add/?person=${state.personId}&date=${state.date}&slot=${slot.id}`)}
+                className="meal-slot__record"
+                aria-label={`${slot.label}を記録`}
+                onClick={() => navigate(addHref(featureId, state.personId, state.date, slot.id))}
               >
-                ＋
+                記録
               </button>
+              <span className="meal-slot__kcal">{kcal(total.kcal)}kcal</span>
             </div>
             {entries.length > 0 && (
-              <ul className="meal-entries">
+              <ul className="meal-items">
                 {entries.map((e) => (
-                  <EntryRow key={e.id} entry={e} href={`/${featureId}/entry/${e.id}/`} />
+                  <EntryCard key={e.id} entry={e} href={`/${featureId}/entry/${e.id}/`} />
                 ))}
               </ul>
             )}
           </section>
         );
       })}
+      <Sources entries={state.entries} />
+      <button type="button" className="meal-fab" onClick={() => navigate(addHref(featureId, state.personId, state.date, fabSlot))}>
+        <span className="meal-fab__plus" aria-hidden="true">
+          ＋
+        </span>
+        食事を記録
+      </button>
     </div>
   );
 }

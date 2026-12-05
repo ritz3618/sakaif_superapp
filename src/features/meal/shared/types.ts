@@ -24,8 +24,11 @@ export interface Person {
 }
 
 export type FoodKind = "mext" | "kalori" | "off" | "manual" | "photo" | "menu" | "recipe";
-/** kalori の出どころ。estimate は AI 推定 */
-export type Provenance = "official" | "brand" | "estimate";
+/**
+ * kalori の出どころ。official はチェーンの公表値、brand は事業者が kalori に登録した公式の値、
+ * estimate は AI 推定、mixed は項目ごとに公式と推定が混ざったもの(estimate と mixed は、推定と分かる表示が要る)
+ */
+export type Provenance = "official" | "brand" | "estimate" | "mixed";
 
 export interface Food extends Nutrients {
   id: number;
@@ -57,6 +60,9 @@ export interface Entry {
   /** 食べた量(基準量に対する %) */
   ratio: number;
   note: string | null;
+  /** 食品の出典の種類(出典の表示と、推定値の印に使う) */
+  kind: FoodKind | null;
+  provenance: Provenance | null;
 }
 
 /** 記録の詳細(出典を含む) */
@@ -95,3 +101,33 @@ export interface DayState {
 
 /** 栄養素ごとの達成の状態 */
 export type Achievement = "ok" | "under" | "over";
+
+/** 履歴(GET /history)の1件。同じ食品は、いちばん新しい記録だけ */
+export interface HistoryItem {
+  food: Food;
+  /** いちばん新しい記録の、食べた量(%)と日付 */
+  ratio: number;
+  date: string;
+}
+
+/** kalori の検索結果の1件(保存しない。記録したときだけ、その人の記録として保存する) */
+export interface KaloriItem {
+  /** kalori の商品 ID */
+  id: number;
+  name: string;
+  /** チェーン名(無いこともある) */
+  shop: string | null;
+  /** 1食あたり。不明な項目は null */
+  kcal: number | null;
+  protein: number | null;
+  fat: number | null;
+  carbs: number | null;
+  provenance: Provenance | null;
+  /** 出典のページ(kalori.jp)。表示するときは必ずこのリンクを添える */
+  url: string;
+}
+
+/** kalori の検索(GET /kalori/search)の応答 */
+export type KaloriSearchResult =
+  | { configured: false }
+  | { configured: true; items: KaloriItem[]; total: number; nextOffset: number | null; release: string | null };

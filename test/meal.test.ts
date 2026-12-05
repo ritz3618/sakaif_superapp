@@ -113,8 +113,11 @@ describe("検索用の文字列", () => {
 
 async function freshDb(): Promise<D1Database> {
   const db = createFakeD1();
-  const sql = readFileSync(new URL("../src/features/meal/migrations/0001_init.sql", import.meta.url), "utf8");
-  await applyMigrations(db, [{ id: "meal/0001_init.sql", sql }]);
+  const migrations = ["0001_init.sql", "0002_imports.sql"].map((name) => ({
+    id: `meal/${name}`,
+    sql: readFileSync(new URL(`../src/features/meal/migrations/${name}`, import.meta.url), "utf8"),
+  }));
+  await applyMigrations(db, migrations);
   return db;
 }
 

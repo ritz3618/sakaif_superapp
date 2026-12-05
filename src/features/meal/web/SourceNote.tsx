@@ -1,13 +1,50 @@
 /**
- * 食品の出典。kalori の食品は、出典(kalori)の表示と、返ってきたページへのリンクが必須。
- * AI 推定の値には、推定と分かる表示を出す(kalori の規約。13-4)。
+ * 食品の出典(13-4・13-12)。
+ * - kalori: 出典が kalori であることと、API が返した商品ページへのリンクが必須。推定値(estimate・mixed)は推定と分かる表示を出す。
+ * - 食品成分表: 文部科学省の利用規約に従い、出典と「加工して作成」を書く。
  */
-import type { Food } from "../shared/types";
+import { KALORI_SOURCE, MEXT_SOURCE } from "../shared/sources";
+import type { Food, FoodKind, Provenance } from "../shared/types";
 import { KIND_LABELS } from "./format";
 
-const PROVENANCE_LABELS = { official: "公式の値", brand: "ブランド登録の値", estimate: "AI による推定値" } as const;
+export const PROVENANCE_LABELS: Record<Provenance, string> = {
+  official: "公式の値",
+  brand: "事業者が登録した公式の値",
+  estimate: "AI による推定値",
+  mixed: "一部が AI による推定値",
+};
 
-export function SourceNote({ food }: { food: Food }) {
+export function isEstimate(provenance: Provenance | null): boolean {
+  return provenance === "estimate" || provenance === "mixed";
+}
+
+export function SourceNote({ food }: { food: Pick<Food, "kind" | "sourceUrl" | "provenance"> & { kind: FoodKind } }) {
+  if (food.kind === "mext") {
+    return (
+      <p className="meal-source">
+        出典:{" "}
+        <a href={MEXT_SOURCE.url} target="_blank" rel="noopener noreferrer">
+          {MEXT_SOURCE.title}
+        </a>
+        {MEXT_SOURCE.note}
+      </p>
+    );
+  }
+  if (food.kind === "kalori") {
+    return (
+      <p className="meal-source">
+        出典:{" "}
+        <a href={food.sourceUrl ?? KALORI_SOURCE.url} target="_blank" rel="noopener noreferrer">
+          {KALORI_SOURCE.title}(商品ページ)
+        </a>
+        {food.provenance && (
+          <span className={isEstimate(food.provenance) ? "meal-source__badge meal-source__badge--estimate" : "meal-source__badge"}>
+            {PROVENANCE_LABELS[food.provenance]}
+          </span>
+        )}
+      </p>
+    );
+  }
   return (
     <p className="meal-source">
       出典:{" "}
@@ -17,11 +54,6 @@ export function SourceNote({ food }: { food: Food }) {
         </a>
       ) : (
         KIND_LABELS[food.kind]
-      )}
-      {food.provenance && (
-        <span className={food.provenance === "estimate" ? "meal-source__badge meal-source__badge--estimate" : "meal-source__badge"}>
-          {PROVENANCE_LABELS[food.provenance]}
-        </span>
       )}
     </p>
   );

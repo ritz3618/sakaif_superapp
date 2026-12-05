@@ -16,6 +16,20 @@ export function shortDate(day: string): string {
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${WEEKDAYS[d.getUTCDay()]})`;
 }
 
+/** 日付の見出し: 「今日 12/5(土)」「昨日 12/4(金)」「12/3(木)」 */
+export function dayTitle(day: string, today: string): string {
+  if (day === today) return `今日 ${shortDate(day)}`;
+  if (day === addDays(today, -1)) return `昨日 ${shortDate(day)}`;
+  if (day === addDays(today, 1)) return `明日 ${shortDate(day)}`;
+  return shortDate(day);
+}
+
+/** 食べた時刻の表示: 「10時頃」(ちょうどの時)、「10:25」(それ以外) */
+export function timeLabel(time: string | null): string {
+  if (!time) return "時刻なし";
+  return time.endsWith(":00") ? `${Number(time.slice(0, 2))}時頃` : time;
+}
+
 export function addDays(day: string, days: number): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
@@ -36,7 +50,7 @@ export function percent(value: number): string {
 
 export const KIND_LABELS: Record<FoodKind, string> = {
   mext: "日本食品標準成分表",
-  kalori: "kalori",
+  kalori: "Kalori",
   off: "Open Food Facts",
   manual: "手入力",
   photo: "栄養成分表示の写真",

@@ -7,8 +7,21 @@ import { defineFeature } from "../../core/shared/feature";
  */
 export default defineFeature({
   id: "meal",
-  name: "食事記録",
+  name: "食事記録(β版)",
+  shortName: "食事記録",
   kind: "internal",
   color: "#E07A2E",
   order: 110,
+  settings: [
+    {
+      key: "kaloriApiKey",
+      label: "Kalori の API キー",
+      description:
+        "外食・コンビニの商品を探す「さらに検索」に使います(自分だけの設定。kdk_ で始まる文字列)。" +
+        "Kalori の開発者コンソール(console.kalori.jp)の Free プランで発行できます(1日200回まで)。" +
+        "パスワードと同じ扱いで、保存後は画面に表示しません。チャットなどには貼らないでください。",
+      scope: "user",
+      type: "secret",
+    },
+  ],
 });
