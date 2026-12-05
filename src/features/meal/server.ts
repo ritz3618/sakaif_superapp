@@ -8,15 +8,33 @@
  *   GET /kalori/search?q=&offset=&release=(kalori の外食・コンビニの検索。食品の検索のたびに画面が自動で呼ぶ。結果は保存しない)
  *   GET /goal?person=・PUT /goal(目標)
  *   GET /people・POST /people・PATCH /people/:id・DELETE /people/:id(記録する人。タブは本人が先頭)
+ *   手順3(13-13):
+ *   POST /entries/batch(メニューグループなど、何品かをまとめて記録)・POST /entries/copy(家族へのコピー)・POST /entries/delete(まとめて削除)
+ *   GET /my(マイメニューのタブ: 家族が作った食品とメニューグループ)・DELETE /foods/:id・POST /foods/kalori(kalori の商品を食品にする)
+ *   GET /recipes/:id・POST /recipes・PUT /recipes/:id(レシピ)・GET /groups/:id・POST /groups・PUT /groups/:id・DELETE /groups/:id
  * 権限の差は設けない(13-2): 家族のだれの記録でも、ログインしている人が読み書きできる。
  */
 import { defineFeatureServer, featureContext, jstDate, type FeatureRequestContext } from "../../core/server/feature-api";
-import { isSlotId, isValidRatio, sumEntries } from "./shared/nutrition";
+import { isSlotId, isValidRatio, PORTIONS_MAX, SERVINGS_MAX, SERVINGS_MIN, sumEntries } from "./shared/nutrition";
 import { isKaloriQuery } from "./shared/search";
-import type { Food, Goal, KaloriSearchResult, Nutrients, SlotId } from "./shared/types";
+import type { Food, Goal, KaloriSearchResult, Nutrients, PortionItem, SlotId } from "./shared/types";
 import { getKaloriProduct, KaloriError, KALORI_MAX_OFFSET, searchKalori } from "./server/kalori";
 import { runImports } from "./server/mext";
 import {
+  COPY_MAX,
+  copyEntries,
+  deleteEntries,
+  deleteFood,
+  deleteGroup,
+  getFoods,
+  getGroup,
+  getRecipe,
+  insertEntries,
+  listGroups,
+  listMyFoods,
+  MY_FOOD_KINDS,
+  saveGroup,
+  saveRecipe,
   deleteEntry,
   deletePerson,
   getEntry,
@@ -113,6 +131,33 @@ function kaloriFailure(e: unknown): { error: string; status: 400 | 401 | 403 | 4
   throw e;
 }
 
+/** 正の整数の並び(重複は除く)。数が max を超えるか、整数でないものがあれば null */
+function idList(value: unknown, max: number): number[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > max) return null;
+  if (!value.every((v) => Number.isInteger(v) && (v as number) > 0)) return null;
+  return [...new Set(value as number[])];
+}
+
+/** レシピ・グループの中身の入力([{ foodId, ratio }])を、食品つきにする。だめなら理由の文字列 */
+async function portionsFrom(ctx: FeatureRequestContext, raw: unknown): Promise<PortionItem[] | string> {
+  if (!Array.isArray(raw) || raw.length === 0) return "1品以上入れてください";
+  if (raw.length > PORTIONS_MAX) return `${PORTIONS_MAX}品までです`;
+  const items = raw as { foodId?: unknown; ratio?: unknown }[];
+  if (!items.every((i) => Number.isInteger(i?.foodId) && (i.foodId as number) > 0)) return "食品の指定が正しくありません";
+  if (!items.every((i) => isValidRatio(i.ratio))) return "量は 1〜2000% で入れてください";
+  const foods = await getFoods(
+    ctx.db,
+    items.map((i) => i.foodId as number),
+  );
+  const result: PortionItem[] = [];
+  for (const i of items) {
+    const food = foods.get(i.foodId as number);
+    if (!food) return "食品が見つかりません";
+    result.push({ food, ratio: i.ratio as number });
+  }
+  return result;
+}
+
 /** 食品と出典をつけた、記録の詳細 */
 async function entryDetail(ctx: FeatureRequestContext, id: number) {
   const entry = await getEntry(ctx.db, id);
@@ -167,6 +212,50 @@ export default defineFeatureServer({
       if (!food) return c.json({ error: "食品が見つかりません" }, 404);
       await insertEntry(ctx.db, { personId, date: input.date, slot: input.slot, time, ratio, note: cleanText(input.note, MAX_NOTE) }, food, ctx.user.id);
       return c.json(await buildDay(ctx, input.date, personId));
+    });
+
+    // メニューグループなど、何品かをまとめて記録する(13-13)
+    app.post("/entries/batch", async (c) => {
+      const ctx = featureContext(c);
+      const input = await body<{ personId: number; date: string; slot: string; items: unknown }>(c);
+      const personId = await personOr404(ctx, input.personId);
+      if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
+      if (!isDate(input.date) || !isSlotId(input.slot)) return c.json({ error: "日付か食事区分が正しくありません" }, 400);
+      const items = await portionsFrom(ctx, input.items);
+      if (typeof items === "string") return c.json({ error: items }, 400);
+      const slot = input.slot;
+      const date = input.date;
+      await insertEntries(
+        ctx.db,
+        items.map(({ food, ratio }) => ({ input: { personId, date, slot, time: null, ratio, note: null }, food })),
+        ctx.user.id,
+      );
+      return c.json(await buildDay(ctx, date, personId));
+    });
+
+    // 家族へのコピー(13-3): 選んだ記録を、選んだ人に写す。量もそのまま。日付を渡さなければ元と同じ日
+    app.post("/entries/copy", async (c) => {
+      const ctx = featureContext(c);
+      const input = await body<{ entryIds: unknown; personIds: unknown; date: string | null }>(c);
+      const entryIds = idList(input.entryIds, COPY_MAX);
+      if (!entryIds) return c.json({ error: `コピーする記録を1〜${COPY_MAX}件選んでください` }, 400);
+      const people = await peopleFor(ctx);
+      const personIds = idList(input.personIds, people.length);
+      if (!personIds || !personIds.every((id) => people.some((p) => p.id === id))) return c.json({ error: "コピー先の人を選んでください" }, 400);
+      const date = input.date ?? null;
+      if (date !== null && !isDate(date)) return c.json({ error: "日付の形式が正しくありません" }, 400);
+      return c.json({ copied: await copyEntries(ctx.db, entryIds, personIds, date, ctx.user.id) });
+    });
+
+    app.post("/entries/delete", async (c) => {
+      const ctx = featureContext(c);
+      const input = await body<{ ids: unknown }>(c);
+      const ids = idList(input.ids, COPY_MAX);
+      if (!ids) return c.json({ error: `消す記録を1〜${COPY_MAX}件選んでください` }, 400);
+      const first = await getEntry(ctx.db, ids[0]!);
+      if (!first) return c.json({ error: "記録が見つかりません" }, 404);
+      await deleteEntries(ctx.db, ids);
+      return c.json(await buildDay(ctx, first.date, first.personId));
     });
 
     app.get("/entries/:id", async (c) => {
@@ -250,6 +339,40 @@ export default defineFeatureServer({
       return c.json(await getFood(ctx.db, id));
     });
 
+    // kalori の商品を、食品として保存して返す(レシピ・メニューグループに入れるとき。記録と同じく kalori から読み直す)
+    app.post("/foods/kalori", async (c) => {
+      const ctx = featureContext(c);
+      const { kaloriId } = await body<{ kaloriId: number }>(c);
+      if (!Number.isInteger(kaloriId) || (kaloriId as number) <= 0) return c.json({ error: "商品の指定が正しくありません" }, 400);
+      const key = await kaloriKey(ctx);
+      if (!key) return c.json({ error: "設定画面で kalori の API キーを登録してください" }, 400);
+      try {
+        const item = await getKaloriProduct(key, kaloriId as number);
+        return c.json(await getFood(ctx.db, await saveKaloriFood(ctx.db, item, ctx.user.id)));
+      } catch (e) {
+        const failure = kaloriFailure(e);
+        return c.json({ error: failure.error }, failure.status);
+      }
+    });
+
+    // マイメニューのタブ: 家族が作った食品と、メニューグループ
+    app.get("/my", async (c) => {
+      const db = featureContext(c).db;
+      const [foods, groups] = await Promise.all([listMyFoods(db), listGroups(db)]);
+      return c.json({ foods, groups });
+    });
+
+    // 家族が作った食品(手入力・写真・レシピ)を消す。過去の記録は残る
+    app.delete("/foods/:id", async (c) => {
+      const ctx = featureContext(c);
+      const id = idParam(c.req.param("id"));
+      const food = id === null ? null : await getFood(ctx.db, id);
+      if (!food) return c.json({ error: "食品が見つかりません" }, 404);
+      if (!MY_FOOD_KINDS.includes(food.kind)) return c.json({ error: "この食品は消せません" }, 400);
+      await deleteFood(ctx.db, food.id);
+      return c.json({ ok: true });
+    });
+
     app.get("/foods/:id", async (c) => {
       const id = idParam(c.req.param("id"));
       const food = id === null ? null : await getFood(featureContext(c).db, id);
@@ -267,6 +390,77 @@ export default defineFeatureServer({
       if (typeof input === "string") return c.json({ error: input }, 400);
       await updateFood(ctx.db, food.id, input);
       return c.json(await getFood(ctx.db, food.id));
+    });
+
+    // ---- レシピ(食材の組み合わせ)----
+
+    app.get("/recipes/:id", async (c) => {
+      const id = idParam(c.req.param("id"));
+      const recipe = id === null ? null : await getRecipe(featureContext(c).db, id);
+      return recipe ? c.json(recipe) : c.json({ error: "レシピが見つかりません" }, 404);
+    });
+
+    /** レシピを保存する。だめなら理由の文字列 */
+    const saveRecipeFrom = async (ctx: FeatureRequestContext, input: Partial<{ name: string; servings: number; items: unknown }>, recipeId: number | null) => {
+      const name = cleanText(input.name, MAX_NAME);
+      if (!name) return `名前を${MAX_NAME}文字以内で入れてください`;
+      const servings = num(input.servings, SERVINGS_MIN, SERVINGS_MAX);
+      if (servings === null) return `何食分かを ${SERVINGS_MIN}〜${SERVINGS_MAX} で入れてください`;
+      const items = await portionsFrom(ctx, input.items);
+      if (typeof items === "string") return items;
+      if (recipeId !== null && items.some((i) => i.food.id === recipeId)) return "レシピの材料に、そのレシピ自身は入れられません";
+      return getRecipe(ctx.db, await saveRecipe(ctx.db, recipeId, { name, servings, items }, ctx.user.id));
+    };
+
+    app.post("/recipes", async (c) => {
+      const result = await saveRecipeFrom(featureContext(c), await body(c), null);
+      return typeof result === "string" ? c.json({ error: result }, 400) : c.json(result);
+    });
+
+    app.put("/recipes/:id", async (c) => {
+      const ctx = featureContext(c);
+      const id = idParam(c.req.param("id"));
+      if (id === null || !(await getRecipe(ctx.db, id))) return c.json({ error: "レシピが見つかりません" }, 404);
+      const result = await saveRecipeFrom(ctx, await body(c), id);
+      return typeof result === "string" ? c.json({ error: result }, 400) : c.json(result);
+    });
+
+    // ---- メニューグループ ----
+
+    app.get("/groups/:id", async (c) => {
+      const id = idParam(c.req.param("id"));
+      const group = id === null ? null : await getGroup(featureContext(c).db, id);
+      return group ? c.json(group) : c.json({ error: "メニューグループが見つかりません" }, 404);
+    });
+
+    /** メニューグループを保存する。だめなら理由の文字列 */
+    const saveGroupFrom = async (ctx: FeatureRequestContext, input: Partial<{ name: string; items: unknown }>, groupId: number | null) => {
+      const name = cleanText(input.name, MAX_NAME);
+      if (!name) return `名前を${MAX_NAME}文字以内で入れてください`;
+      const items = await portionsFrom(ctx, input.items);
+      if (typeof items === "string") return items;
+      return getGroup(ctx.db, await saveGroup(ctx.db, groupId, { name, items }, ctx.user.id));
+    };
+
+    app.post("/groups", async (c) => {
+      const result = await saveGroupFrom(featureContext(c), await body(c), null);
+      return typeof result === "string" ? c.json({ error: result }, 400) : c.json(result);
+    });
+
+    app.put("/groups/:id", async (c) => {
+      const ctx = featureContext(c);
+      const id = idParam(c.req.param("id"));
+      if (id === null || !(await getGroup(ctx.db, id))) return c.json({ error: "メニューグループが見つかりません" }, 404);
+      const result = await saveGroupFrom(ctx, await body(c), id);
+      return typeof result === "string" ? c.json({ error: result }, 400) : c.json(result);
+    });
+
+    app.delete("/groups/:id", async (c) => {
+      const ctx = featureContext(c);
+      const id = idParam(c.req.param("id"));
+      if (id === null || !(await getGroup(ctx.db, id))) return c.json({ error: "メニューグループが見つかりません" }, 404);
+      await deleteGroup(ctx.db, id);
+      return c.json({ ok: true });
     });
 
     // ---- 目標 ----

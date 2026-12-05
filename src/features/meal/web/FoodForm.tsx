@@ -1,4 +1,7 @@
-/** 食品の手入力(家族で共有の食品のデータに登録する)。栄養値は「基準量」(例: 1食、100g)あたり */
+/**
+ * 食品の手入力(マイメニュー。家族で共有の食品のデータに登録する)。栄養値は「基準量」(例: 1食、100g)あたり。
+ * 直すときは onDeleted を渡すと「削除する」も出す(過去の記録は残る)。
+ */
 import { useState } from "react";
 import type { FeatureScreenProps } from "../../../core/web/feature-api";
 import type { Food } from "../shared/types";
@@ -19,7 +22,8 @@ export function FoodForm({
   food,
   onSaved,
   onCancel,
-}: Pick<FeatureScreenProps, "apiFetch"> & { initialName?: string; food?: Food; onSaved(food: Food): void; onCancel(): void }) {
+  onDeleted,
+}: Pick<FeatureScreenProps, "apiFetch"> & { initialName?: string; food?: Food; onSaved(food: Food): void; onCancel(): void; onDeleted?(): void }) {
   const [draft, setDraft] = useState<Draft>(() => ({
     name: food?.name ?? initialName,
     brand: food?.brand ?? "",
@@ -61,7 +65,7 @@ export function FoodForm({
   const filled = draft.name.trim() && FIELDS.every((f) => draft[f.key].trim() !== "");
   return (
     <section className="panel meal-form">
-      <h2 className="meal-label">{food ? "食品を直す" : "手入力で登録"}</h2>
+      <h2 className="meal-label">{food ? "マイメニューを直す" : "マイメニューを登録(手入力)"}</h2>
       <p className="note">登録した食品は、家族みんなの検索に出ます。</p>
       <label className="meal-field">
         <span>名前</span>
@@ -103,6 +107,26 @@ export function FoodForm({
         <button type="button" className="button--secondary" onClick={onCancel}>
           やめる
         </button>
+        {food && onDeleted && (
+          <button
+            type="button"
+            className="button--secondary meal-danger"
+            disabled={busy}
+            onClick={async () => {
+              if (!window.confirm(`「${food.name}」をマイメニューから消しますか?(これまでの記録は残ります)`)) return;
+              setBusy(true);
+              try {
+                await apiFetch(`/foods/${food.id}`, { method: "DELETE" });
+                onDeleted();
+              } catch (e) {
+                setError(errorText(e));
+                setBusy(false);
+              }
+            }}
+          >
+            削除する
+          </button>
+        )}
       </div>
     </section>
   );

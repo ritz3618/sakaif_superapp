@@ -3,11 +3,14 @@
  * 上から: 人のタブ → 日付(‹ 今日 12/5(土) ›) → 栄養サマリー → PFC バランス → 食事区分ごとの帯と記録。
  * 右下に「食事を記録」のボタン(今の時刻に合う食事区分で開く)。各区分の帯の「記録」は、その区分で開く。
  * kalori と食品成分表のデータを含む日は、画面の下に出典を1か所だけ出す(kalori の規約で、記録の一覧は画面に1か所で足りる)。
+ * 「まとめて操作」(13-13): 記録を選んで(1品ずつ、または食事区分ごとに全部)、家族にコピー・メニューグループに保存・削除する。
  */
-import { Link, navigate } from "../../../core/web/feature-api";
+import { useState } from "react";
+import { Link, navigate, type FeatureScreenProps } from "../../../core/web/feature-api";
 import { MEXT_SOURCE, KALORI_SOURCE } from "../shared/sources";
 import { entryNutrients, sumEntries } from "../shared/nutrition";
 import type { DayState, Entry, SlotId } from "../shared/types";
+import { BulkBar } from "./BulkBar";
 import { addDays, dayTitle, grams, kcal, slotForNow } from "./format";
 import { PfcBalance, Summary } from "./Summary";
 import { SlotIcon } from "./SlotIcon";
@@ -74,12 +77,11 @@ export function EstimateMark({ entry }: { entry: Pick<Entry, "provenance"> }) {
   return <span className="meal-estimate">{entry.provenance === "mixed" ? "一部推定" : "AI推定"}</span>;
 }
 
-/** 記録の1件。見出し(名前 基準量 (量%))と、カロリー・PFC の4つ */
-function EntryCard({ entry, href }: { entry: Entry; href: string }) {
+/** 記録の1件。見出し(名前 基準量 (量%))と、カロリー・PFC の4つ。まとめて操作の間は、押すと選ぶ */
+function EntryCard({ entry, href, selected, onToggle }: { entry: Entry; href: string; selected?: boolean; onToggle?(): void }) {
   const n = entryNutrients(entry);
-  return (
-    <li>
-      <Link className="meal-item" href={href}>
+  const body = (
+    <>
         <span className="meal-item__title">
           {entry.name} {entry.baseLabel} ({entry.ratio}%)
           <EstimateMark entry={entry} />
@@ -102,6 +104,24 @@ function EntryCard({ entry, href }: { entry: Entry; href: string }) {
             <span className="meal-item__value">{grams(n.carbs)}g</span>
           </span>
         </span>
+    </>
+  );
+  if (onToggle) {
+    return (
+      <li>
+        <button type="button" className={selected ? "meal-item meal-item--selected" : "meal-item"} aria-pressed={selected} onClick={onToggle}>
+          <span className="meal-item__check" aria-hidden="true">
+            {selected ? "✓" : ""}
+          </span>
+          {body}
+        </button>
+      </li>
+    );
+  }
+  return (
+    <li>
+      <Link className="meal-item" href={href}>
+        {body}
       </Link>
     </li>
   );
@@ -136,18 +156,33 @@ function Sources({ entries }: { entries: Entry[] }) {
 }
 
 export function DayView({
+  apiFetch,
   state,
   featureId,
   error,
   onSelectPerson,
   onDate,
-}: {
+  onChanged,
+}: Pick<FeatureScreenProps, "apiFetch"> & {
   state: DayState;
   featureId: string;
   error: string | null;
   onSelectPerson(id: number): void;
   onDate(date: string): void;
+  onChanged(state: DayState): void;
 }) {
+  // まとめて操作: null なら通常の画面。選んだ記録の ID
+  const [selected, setSelected] = useState<Set<number> | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const toggle = (ids: number[], on: boolean) => {
+    if (!selected) return;
+    const next = new Set(selected);
+    for (const id of ids) {
+      if (on) next.add(id);
+      else next.delete(id);
+    }
+    setSelected(next);
+  };
   const intake = sumEntries(state.entries);
   const person = state.people.find((p) => p.id === state.personId);
   const back = encodeURIComponent(dayHref(featureId, state.date, state.personId));
@@ -163,29 +198,77 @@ export function DayView({
       {state.date > state.today && <p className="note meal-future">先取りの記録です({person?.isSelf ? "自分" : person?.name})</p>}
       <Summary intake={intake} goal={state.goal} goalHref={goalHref} />
       <PfcBalance intake={intake} goal={state.goal} />
+      {notice && (
+        <p className="message meal-notice" role="status">
+          {notice}
+        </p>
+      )}
+      {state.entries.length > 0 && (
+        <div className="meal-bulk-toggle">
+          {selected ? (
+            <span className="note">記録を選んでください(区分の「全選択」でまとめて選べます)</span>
+          ) : (
+            <span />
+          )}
+          <button
+            type="button"
+            className="meal-link-button"
+            onClick={() => {
+              setNotice(null);
+              setSelected(selected ? null : new Set());
+            }}
+          >
+            {selected ? "やめる" : "まとめて操作"}
+          </button>
+        </div>
+      )}
       {state.slots.map((slot) => {
         const entries = state.entries.filter((e) => e.slot === slot.id);
         const total = sumEntries(entries);
+        const allOn = !!selected && entries.length > 0 && entries.every((e) => selected.has(e.id));
         return (
           <section key={slot.id} className={`meal-slot meal-slot--${slot.id}`} aria-label={slot.label}>
             <div className="meal-slot__band">
               <SlotIcon slot={slot.id} />
               <h2 className="meal-slot__title">{slot.label}</h2>
               <span className="meal-slot__count">{entries.length}品</span>
-              <button
-                type="button"
-                className="meal-slot__record"
-                aria-label={`${slot.label}を記録`}
-                onClick={() => navigate(addHref(featureId, state.personId, state.date, slot.id))}
-              >
-                記録
-              </button>
+              {selected ? (
+                <button
+                  type="button"
+                  className="meal-slot__record"
+                  disabled={entries.length === 0}
+                  aria-pressed={allOn}
+                  onClick={() =>
+                    toggle(
+                      entries.map((e) => e.id),
+                      !allOn,
+                    )
+                  }
+                >
+                  {allOn ? "全解除" : "全選択"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="meal-slot__record"
+                  aria-label={`${slot.label}を記録`}
+                  onClick={() => navigate(addHref(featureId, state.personId, state.date, slot.id))}
+                >
+                  記録
+                </button>
+              )}
               <span className="meal-slot__kcal">{kcal(total.kcal)}kcal</span>
             </div>
             {entries.length > 0 && (
               <ul className="meal-items">
                 {entries.map((e) => (
-                  <EntryCard key={e.id} entry={e} href={`/${featureId}/entry/${e.id}/`} />
+                  <EntryCard
+                    key={e.id}
+                    entry={e}
+                    href={`/${featureId}/entry/${e.id}/`}
+                    selected={selected?.has(e.id)}
+                    onToggle={selected ? () => toggle([e.id], !selected.has(e.id)) : undefined}
+                  />
                 ))}
               </ul>
             )}
@@ -193,12 +276,25 @@ export function DayView({
         );
       })}
       <Sources entries={state.entries} />
-      <button type="button" className="meal-fab" onClick={() => navigate(addHref(featureId, state.personId, state.date, fabSlot))}>
-        <span className="meal-fab__plus" aria-hidden="true">
-          ＋
-        </span>
-        食事を記録
-      </button>
+      {selected ? (
+        <BulkBar
+          apiFetch={apiFetch}
+          state={state}
+          entries={state.entries.filter((e) => selected.has(e.id))}
+          onDone={(message, next) => {
+            setSelected(null);
+            setNotice(message);
+            if (next) onChanged(next);
+          }}
+        />
+      ) : (
+        <button type="button" className="meal-fab" onClick={() => navigate(addHref(featureId, state.personId, state.date, fabSlot))}>
+          <span className="meal-fab__plus" aria-hidden="true">
+            ＋
+          </span>
+          食事を記録
+        </button>
+      )}
     </div>
   );
 }

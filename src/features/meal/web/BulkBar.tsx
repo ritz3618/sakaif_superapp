@@ -1,0 +1,149 @@
+/**
+ * 1日の画面の「まとめて操作」の下の帯(13-3・13-13)。選んだ記録を、
+ * - 家族にコピー: 選んだ人に、量もそのまま写す(日付は同じ日が初期値。変えられる)。細かい修正はコピー先で行う。
+ * - メニューグループに保存: 選んだ品と量で、メニューグループを作る(マイメニューのタブから、まとめて記録できる)。
+ * - 削除: まとめて消す。
+ */
+import { useState } from "react";
+import type { FeatureScreenProps } from "../../../core/web/feature-api";
+import { PORTIONS_MAX } from "../shared/nutrition";
+import type { DayState, Entry } from "../shared/types";
+import { errorText, shortDate } from "./format";
+
+type Panel = "copy" | "group" | null;
+
+export function BulkBar({
+  apiFetch,
+  state,
+  entries,
+  onDone,
+}: Pick<FeatureScreenProps, "apiFetch"> & {
+  state: DayState;
+  entries: Entry[];
+  /** 終わったら、知らせる文と(変わったなら)新しい1日の状態 */
+  onDone(message: string, next?: DayState): void;
+}) {
+  const others = state.people.filter((p) => p.id !== state.personId);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [targets, setTargets] = useState<Set<number>>(() => new Set(others.length === 1 ? [others[0]!.id] : []));
+  const [date, setDate] = useState(state.date);
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const count = entries.length;
+
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  };
+
+  const copy = () =>
+    run(async () => {
+      const personIds = [...targets];
+      await apiFetch("/entries/copy", {
+        method: "POST",
+        body: JSON.stringify({ entryIds: entries.map((e) => e.id), personIds, date: date === state.date ? null : date }),
+      });
+      const names = state.people.filter((p) => targets.has(p.id)).map((p) => (p.isSelf ? "自分" : p.name));
+      onDone(`${count}件を${names.join("・")}の${shortDate(date)}にコピーしました。`);
+    });
+
+  const saveGroup = () =>
+    run(async () => {
+      await apiFetch("/groups", {
+        method: "POST",
+        body: JSON.stringify({ name, items: entries.map((e) => ({ foodId: e.foodId, ratio: e.ratio })) }),
+      });
+      onDone(`メニューグループ「${name.trim()}」を作りました。食品を記録する画面の「マイメニュー」から、まとめて記録できます。`);
+    });
+
+  const remove = () => {
+    if (!window.confirm(`選んだ${count}件の記録を削除しますか?`)) return;
+    void run(async () => {
+      const response = await apiFetch("/entries/delete", { method: "POST", body: JSON.stringify({ ids: entries.map((e) => e.id) }) });
+      onDone(`${count}件の記録を削除しました。`, (await response.json()) as DayState);
+    });
+  };
+
+  return (
+    <div className="meal-bulkbar" role="region" aria-label="まとめて操作">
+      {panel === "copy" && (
+        <div className="meal-bulkbar__panel">
+          <h3 className="meal-label">家族にコピー</h3>
+          {others.length === 0 ? (
+            <p className="note">コピー先の人がいません(設定画面で追加できます)。</p>
+          ) : (
+            <ul className="meal-checks">
+              {others.map((p) => (
+                <li key={p.id}>
+                  <label className="meal-check">
+                    <input
+                      type="checkbox"
+                      checked={targets.has(p.id)}
+                      onChange={(e) => {
+                        const next = new Set(targets);
+                        if (e.target.checked) next.add(p.id);
+                        else next.delete(p.id);
+                        setTargets(next);
+                      }}
+                    />
+                    <span className="meal-check__name">{p.name}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+          <label className="meal-field">
+            <span>コピー先の日付(食事区分・量・時刻はそのまま)</span>
+            <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
+          </label>
+          <div className="buttons">
+            <button type="button" disabled={busy || count === 0 || targets.size === 0} onClick={() => void copy()}>
+              {count}件をコピーする
+            </button>
+            <button type="button" className="button--secondary" onClick={() => setPanel(null)}>
+              戻る
+            </button>
+          </div>
+        </div>
+      )}
+      {panel === "group" && (
+        <div className="meal-bulkbar__panel">
+          <h3 className="meal-label">メニューグループに保存</h3>
+          <label className="meal-field">
+            <span>名前</span>
+            <input type="text" value={name} maxLength={60} placeholder="例: トレーニング後" onChange={(e) => setName(e.target.value)} />
+          </label>
+          {count > PORTIONS_MAX && <p className="note">メニューグループに入れられるのは{PORTIONS_MAX}品までです。</p>}
+          <div className="buttons">
+            <button type="button" disabled={busy || count === 0 || count > PORTIONS_MAX || !name.trim()} onClick={() => void saveGroup()}>
+              {count}品で作る
+            </button>
+            <button type="button" className="button--secondary" onClick={() => setPanel(null)}>
+              戻る
+            </button>
+          </div>
+        </div>
+      )}
+      {error && <p className="message message--error">{error}</p>}
+      <div className="meal-bulkbar__row">
+        <span className="meal-bulkbar__count">{count}件を選択中</span>
+        <button type="button" className="button--small" disabled={count === 0 || busy} aria-pressed={panel === "copy"} onClick={() => setPanel("copy")}>
+          家族にコピー
+        </button>
+        <button type="button" className="button--small button--secondary" disabled={count === 0 || busy} aria-pressed={panel === "group"} onClick={() => setPanel("group")}>
+          グループに保存
+        </button>
+        <button type="button" className="button--small button--secondary meal-danger" disabled={count === 0 || busy} onClick={remove}>
+          削除
+        </button>
+      </div>
+    </div>
+  );
+}

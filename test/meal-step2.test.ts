@@ -22,7 +22,7 @@ import { createFakeD1 } from "./helpers/fake-d1";
 
 async function freshDb(): Promise<D1Database> {
   const db = createFakeD1();
-  const migrations = ["0001_init.sql", "0002_imports.sql"].map((name) => ({
+  const migrations = ["0001_init.sql", "0002_imports.sql", "0003_recipes.sql"].map((name) => ({
     id: `meal/${name}`,
     sql: readFileSync(new URL(`../src/features/meal/migrations/${name}`, import.meta.url), "utf8"),
   }));

@@ -133,3 +133,31 @@ export interface KaloriItem {
 export type KaloriSearchResult =
   | { configured: false }
   | { configured: true; items: KaloriItem[]; total: number; nextOffset: number | null; release: string | null };
+
+/** レシピ・メニューグループの1品(食品と量) */
+export interface PortionItem {
+  food: Food;
+  /** 食品の基準量に対する % */
+  ratio: number;
+}
+
+/** レシピ(食材の組み合わせ)。食品(kind = recipe)の栄養値は、材料の合計を servings で割った1食分 */
+export interface RecipeDetail {
+  food: Food;
+  servings: number;
+  items: PortionItem[];
+}
+
+/** メニューグループ(何品かをまとめて記録するテンプレート。家族で共有) */
+export interface MenuGroup {
+  id: number;
+  name: string;
+  items: PortionItem[];
+}
+
+/** マイメニューのタブ(GET /my) */
+export interface MyMenus {
+  /** 家族が作った食品(手入力・写真・レシピ)。よく使う順 */
+  foods: Food[];
+  groups: MenuGroup[];
+}
