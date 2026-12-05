@@ -110,11 +110,12 @@ interface FoodRow {
   protein: number;
   fat: number;
   carbs: number;
+  source_ref: string | null;
   source_url: string | null;
   provenance: Provenance | null;
 }
 
-const FOOD_COLUMNS = "id, kind, name, brand, base_label, base_grams, kcal, protein, fat, carbs, source_url, provenance";
+const FOOD_COLUMNS = "id, kind, name, brand, base_label, base_grams, kcal, protein, fat, carbs, source_ref, source_url, provenance";
 
 const toFood = (r: FoodRow): Food => ({
   id: r.id,
@@ -127,6 +128,7 @@ const toFood = (r: FoodRow): Food => ({
   protein: r.protein,
   fat: r.fat,
   carbs: r.carbs,
+  sourceRef: r.source_ref,
   sourceUrl: r.source_url,
   provenance: r.provenance,
 });
@@ -146,9 +148,11 @@ export const SEARCH_LIMIT = 50;
  * 自前の食品のデータ(家族が入れた食品と、食品成分表)から探す。検索語を空白で分け、すべてを含むものを返す。
  * 1語ごとに言い換え(ごはん → 水稲めし など)でも探す。
  * 並びは、名前が検索語で始まるもの → よく記録したもの → よく食べる食品(成分表) → 名前の短いもの。
- * kalori の食品は出さない(kalori の規約 第4条の2第3項で、記録したデータを検索の結果として出すことは禁止。検索では画面が毎回 kalori を呼んで出す。履歴・家族へのコピー・マイメニューには制限なく使える)。
+ * kalori の食品は、ログインしている人が自分で記録したことのあるものだけを出す(画面は「記録したことのある商品」と分かるように出す)。
+ * kalori の規約 第4条の2第2項の「本人が同じ商品を再び記録するための候補として、本人に表示」に当たるようにするため。
+ * ほかの人が記録しただけの商品は出さない(同条第3項の「他の末端ユーザーへの表示」に当たるため。13-12)。
  */
-export async function searchFoods(db: D1Database, query: string, limit = SEARCH_LIMIT): Promise<Food[]> {
+export async function searchFoods(db: D1Database, query: string, userId: number, limit = SEARCH_LIMIT): Promise<Food[]> {
   const tokens = searchTokens(query);
   if (tokens.length === 0) return [];
   const groups = tokens.map(tokenAlternatives);
@@ -164,11 +168,12 @@ export async function searchFoods(db: D1Database, query: string, limit = SEARCH_
       `SELECT ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")},
          (SELECT COUNT(*) FROM meal_entries e WHERE e.food_id = f.id) AS uses
        FROM meal_foods f
-       WHERE f.deleted_at IS NULL AND f.kind <> 'kalori' AND ${where}
+       WHERE f.deleted_at IS NULL AND ${where}
+         AND (f.kind <> 'kalori' OR EXISTS (SELECT 1 FROM meal_entries m WHERE m.food_id = f.id AND m.created_by = ?))
        ORDER BY (f.search_key LIKE ? ESCAPE '\\') DESC, uses DESC, (f.kind = 'mext' AND f.source_ref IN (${popular})) DESC, length(f.name), f.id
        LIMIT ?`,
     )
-    .bind(...values, `${escapeLike(tokens[0]!)}%`, limit)
+    .bind(...values, userId, `${escapeLike(tokens[0]!)}%`, limit)
     .all<FoodRow>();
   return rows.results.map(toFood);
 }

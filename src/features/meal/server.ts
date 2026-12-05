@@ -210,7 +210,8 @@ export default defineFeatureServer({
     app.get("/foods/search", async (c) => {
       const q = (c.req.query("q") ?? "").trim();
       if (!q) return c.json({ foods: [] });
-      return c.json({ foods: await searchFoods(featureContext(c).db, q) });
+      const ctx = featureContext(c);
+      return c.json({ foods: await searchFoods(ctx.db, q, ctx.user.id) });
     });
 
     app.get("/history", async (c) => {

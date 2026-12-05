@@ -158,8 +158,8 @@ describe("保存(テスト用の SQLite)", () => {
     await insertFood(db, food("チョコ味", "エゾプロテイン"), 1);
     await insertFood(db, food("プロテインバー チョコ"), 1);
     await insertFood(db, food("ミルクティー"), 1);
-    expect((await searchFoods(db, "ぷろていん ちょこ")).map((f) => f.name)).toEqual(["プロテインバー チョコ", "チョコ味"]);
-    expect((await searchFoods(db, "100%")).length).toBe(0);
+    expect((await searchFoods(db, "ぷろていん ちょこ", 1)).map((f) => f.name)).toEqual(["プロテインバー チョコ", "チョコ味"]);
+    expect((await searchFoods(db, "100%", 1)).length).toBe(0);
   });
 
   it("記録は、記録した時点の食品の値の写しを持つ(後から食品を直しても変わらない)", async () => {
