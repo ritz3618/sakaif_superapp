@@ -12,3 +12,14 @@ export const KALORI_SOURCE = {
   title: "Kalori",
   url: "https://kalori.jp/",
 } as const;
+
+/**
+ * Open Food Facts の利用条件: ライセンス(ODbL)を示し、Open Food Facts へのリンク(商品ページでもよい)で出典を書く。
+ * 公式の例文「Contains data from Open Food Facts, available under the Open Database License」に合わせる
+ */
+export const OFF_SOURCE = {
+  title: "Open Food Facts",
+  url: "https://world.openfoodfacts.org/",
+  license: "Open Database License",
+  licenseUrl: "https://opendatacommons.org/licenses/odbl/1.0/",
+} as const;

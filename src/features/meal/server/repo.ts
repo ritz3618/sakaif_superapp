@@ -226,6 +226,47 @@ export async function saveKaloriFood(db: D1Database, item: KaloriItem, userId: n
 }
 
 /**
+ * Open Food Facts の商品を、家族が確かめた値で食品にする(同じバーコードの商品があれば、値を置きかえる。消していたら戻す)。
+ * source_ref はバーコード、source_url は商品ページ(出典のリンク)。
+ */
+export async function saveOffFood(
+  db: D1Database,
+  code: string,
+  url: string,
+  input: Omit<FoodInput, "kind" | "sourceRef" | "sourceUrl" | "provenance">,
+  userId: number,
+): Promise<number> {
+  const at = nowIso();
+  const row = await db
+    .prepare(
+      "INSERT INTO meal_foods (kind, name, brand, base_label, base_grams, kcal, protein, fat, carbs, source_ref, source_url, provenance, search_key, created_by, created_at, updated_at) " +
+        "VALUES ('off', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?) " +
+        "ON CONFLICT(kind, source_ref) WHERE source_ref IS NOT NULL DO UPDATE SET name = excluded.name, brand = excluded.brand, " +
+        "base_label = excluded.base_label, base_grams = excluded.base_grams, kcal = excluded.kcal, protein = excluded.protein, fat = excluded.fat, " +
+        "carbs = excluded.carbs, source_url = excluded.source_url, search_key = excluded.search_key, updated_at = excluded.updated_at, deleted_at = NULL RETURNING id",
+    )
+    .bind(
+      input.name,
+      input.brand,
+      input.baseLabel,
+      input.baseGrams,
+      input.kcal,
+      input.protein,
+      input.fat,
+      input.carbs,
+      code,
+      url,
+      foodSearchKey(input.name, input.brand),
+      userId,
+      at,
+      at,
+    )
+    .first<{ id: number }>();
+  if (!row) throw new Error("食品を保存できませんでした");
+  return row.id;
+}
+
+/**
  * 履歴: その人が記録した食品を、新しい順に(同じ食品は、いちばん新しい記録だけ)。
  * slots を渡すと、その食事区分の記録だけ。消した食品も出す(過去に食べたものを、もう一度記録できるように)。
  */
@@ -557,8 +598,10 @@ export async function saveGoal(db: D1Database, goal: Goal, userId: number): Prom
 
 // ---- マイメニュー・レシピ・メニューグループ(手順3。13-13) ----
 
-/** 家族が作った食品の種類(マイメニューのタブに出す) */
-export const MY_FOOD_KINDS: readonly FoodKind[] = ["manual", "photo", "menu", "recipe"];
+/** 家族が作った・登録した食品の種類(マイメニューのタブに出し、直す・消すができる)。off は家族が値を確かめて登録した商品 */
+export const MY_FOOD_KINDS: readonly FoodKind[] = ["manual", "photo", "menu", "recipe", "off"];
+/** 値を直せる食品の種類(レシピは専用の画面で直す) */
+export const EDITABLE_FOOD_KINDS: readonly FoodKind[] = ["manual", "photo", "off"];
 
 /** マイメニュー: 家族が作った食品を、最近使った順(使っていなければ新しく作った順)に */
 export async function listMyFoods(db: D1Database, limit = 200): Promise<Food[]> {

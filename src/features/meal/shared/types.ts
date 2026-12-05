@@ -157,7 +157,49 @@ export interface MenuGroup {
 
 /** マイメニューのタブ(GET /my) */
 export interface MyMenus {
-  /** 家族が作った食品(手入力・写真・レシピ)。よく使う順 */
+  /** 家族が作った・登録した食品(手入力・写真・レシピ・Open Food Facts から登録した商品)。よく使う順 */
   foods: Food[];
   groups: MenuGroup[];
+}
+
+/** Open Food Facts の栄養値(不明な項目は null) */
+export interface OffNutrients {
+  kcal: number | null;
+  protein: number | null;
+  fat: number | null;
+  carbs: number | null;
+}
+
+/** Open Food Facts の値の基準量(100g か 1食) */
+export interface OffBasis {
+  /** 「100g」「100ml」「1食」 */
+  label: string;
+  /** 基準量のグラム数(分からなければ null) */
+  grams: number | null;
+  nutrients: OffNutrients;
+}
+
+/** Open Food Facts の商品(保存しない。家族が確かめて登録したときだけ、食品として保存する) */
+export interface OffProduct {
+  code: string;
+  name: string | null;
+  brand: string | null;
+  /** 内容量(例: 「500g」) */
+  quantity: string | null;
+  /** 1食の量の表示(例: 「30g」) */
+  servingSize: string | null;
+  /** 商品ページ(出典のリンク) */
+  url: string;
+  per100: OffBasis | null;
+  perServing: OffBasis | null;
+}
+
+/** バーコードで Open Food Facts を探した結果 */
+export type OffLookup = { status: "found"; product: OffProduct } | { status: "not_found" } | { status: "error"; error: string };
+
+/** バーコードの検索(GET /barcode/:code)。家族の食品に無いときだけ、Open Food Facts も探す(off) */
+export interface BarcodeResult {
+  code: string;
+  foods: Food[];
+  off: OffLookup | null;
 }

@@ -8,6 +8,7 @@
 import { useState } from "react";
 import { Link, navigate, type FeatureScreenProps } from "../../../core/web/feature-api";
 import { MEXT_SOURCE, KALORI_SOURCE } from "../shared/sources";
+import { OffSourceLine } from "./SourceNote";
 import { entryNutrients, sumEntries } from "../shared/nutrition";
 import type { DayState, Entry, SlotId } from "../shared/types";
 import { BulkBar } from "./BulkBar";
@@ -130,7 +131,8 @@ function EntryCard({ entry, href, selected, onToggle }: { entry: Entry; href: st
 function Sources({ entries }: { entries: Entry[] }) {
   const hasKalori = entries.some((e) => e.kind === "kalori");
   const hasMext = entries.some((e) => e.kind === "mext");
-  if (!hasKalori && !hasMext) return null;
+  const hasOff = entries.some((e) => e.kind === "off");
+  if (!hasKalori && !hasMext && !hasOff) return null;
   return (
     <div className="meal-sources">
       {hasMext && (
@@ -151,6 +153,7 @@ function Sources({ entries }: { entries: Entry[] }) {
           (「AI推定」の印は、推定値を含むもの。商品ページへのリンクは各記録の詳細にあります)
         </p>
       )}
+      {hasOff && <OffSourceLine prefix="バーコードで登録した商品の値の出典" />}
     </div>
   );
 }

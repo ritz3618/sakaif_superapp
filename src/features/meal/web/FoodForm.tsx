@@ -1,11 +1,13 @@
 /**
  * 食品の手入力(マイメニュー。家族で共有の食品のデータに登録する)。栄養値は「基準量」(例: 1食、100g)あたり。
  * 直すときは onDeleted を渡すと「削除する」も出す(過去の記録は残る)。
+ * off を渡すと、Open Food Facts の商品の値を確かめて登録する画面になる(preset に OFF の値を入れておく。13-14)。
  */
 import { useState } from "react";
 import type { FeatureScreenProps } from "../../../core/web/feature-api";
 import type { Food } from "../shared/types";
 import { errorText } from "./format";
+import { OffSourceLine, SourceNote } from "./SourceNote";
 
 const FIELDS = [
   { key: "kcal", label: "カロリー", unit: "kcal" },
@@ -16,6 +18,20 @@ const FIELDS = [
 
 type Draft = Record<"name" | "brand" | "baseLabel" | "baseGrams" | "kcal" | "protein" | "fat" | "carbs", string>;
 
+/** 入力欄の初めの値(数値は、分からなければ null で空欄にする) */
+export interface FoodPreset {
+  name: string;
+  brand: string | null;
+  baseLabel: string;
+  baseGrams: number | null;
+  kcal: number | null;
+  protein: number | null;
+  fat: number | null;
+  carbs: number | null;
+}
+
+const text = (value: number | null | undefined) => (value === null || value === undefined ? "" : String(value));
+
 export function FoodForm({
   apiFetch,
   initialName = "",
@@ -24,6 +40,8 @@ export function FoodForm({
   onCancel,
   onDeleted,
   barcode = null,
+  preset,
+  off,
 }: Pick<FeatureScreenProps, "apiFetch"> & {
   initialName?: string;
   food?: Food;
@@ -32,17 +50,23 @@ export function FoodForm({
   onDeleted?(): void;
   /** 新しく登録するときに結びつけるバーコード */
   barcode?: string | null;
+  preset?: FoodPreset;
+  /** Open Food Facts の商品を登録するとき(バーコードと商品ページ) */
+  off?: { code: string; url: string };
 }) {
-  const [draft, setDraft] = useState<Draft>(() => ({
-    name: food?.name ?? initialName,
-    brand: food?.brand ?? "",
-    baseLabel: food?.baseLabel ?? "1食",
-    baseGrams: food?.baseGrams?.toString() ?? "",
-    kcal: food?.kcal.toString() ?? "",
-    protein: food?.protein.toString() ?? "",
-    fat: food?.fat.toString() ?? "",
-    carbs: food?.carbs.toString() ?? "",
-  }));
+  const [draft, setDraft] = useState<Draft>(() => {
+    const from = food ?? preset;
+    return {
+      name: from?.name ?? initialName,
+      brand: from?.brand ?? "",
+      baseLabel: from?.baseLabel ?? "1食",
+      baseGrams: text(from?.baseGrams),
+      kcal: text(from?.kcal),
+      protein: text(from?.protein),
+      fat: text(from?.fat),
+      carbs: text(from?.carbs),
+    };
+  });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const set = (key: keyof Draft) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: e.target.value }));
@@ -50,7 +74,7 @@ export function FoodForm({
   const save = async () => {
     setBusy(true);
     try {
-      const response = await apiFetch(food ? `/foods/${food.id}` : "/foods", {
+      const response = await apiFetch(food ? `/foods/${food.id}` : off ? "/foods/off" : "/foods", {
         method: food ? "PATCH" : "POST",
         body: JSON.stringify({
           name: draft.name,
@@ -61,7 +85,7 @@ export function FoodForm({
           protein: Number(draft.protein),
           fat: Number(draft.fat),
           carbs: Number(draft.carbs),
-          ...(food ? {} : { barcode }),
+          ...(food ? {} : off ? { code: off.code } : { barcode }),
         }),
       });
       onSaved((await response.json()) as Food);
@@ -75,8 +99,21 @@ export function FoodForm({
   const filled = draft.name.trim() && FIELDS.every((f) => draft[f.key].trim() !== "");
   return (
     <section className="panel meal-form">
-      <h2 className="meal-label">{food ? "マイメニューを直す" : "マイメニューを登録(手入力)"}</h2>
-      <p className="note">登録した食品は、家族みんなの検索に出ます。{barcode && `バーコード ${barcode} も結びつけます。`}</p>
+      <h2 className="meal-label">
+        {food ? (food.kind === "off" ? "登録した商品を直す" : "マイメニューを直す") : off ? "Open Food Facts の値を確かめて登録" : "マイメニューを登録(手入力)"}
+      </h2>
+      {off ? (
+        <>
+          <p className="note">
+            Open Food Facts の値は、だれでも編集できるデータで、正確とは限りません。パッケージの栄養成分表示と見比べて、違えば直してから登録してください(空欄は
+            Open Food Facts に値が無い項目です)。登録した商品は家族みんなの検索に出て、次からはバーコード {off.code} ですぐ出ます。
+          </p>
+          <OffSourceLine url={off.url} />
+        </>
+      ) : (
+        <p className="note">登録した食品は、家族みんなの検索に出ます。{barcode && `バーコード ${barcode} も結びつけます。`}</p>
+      )}
+      {food?.kind === "off" && <SourceNote food={food} />}
       <label className="meal-field">
         <span>名前</span>
         <input type="text" value={draft.name} onChange={set("name")} maxLength={60} />

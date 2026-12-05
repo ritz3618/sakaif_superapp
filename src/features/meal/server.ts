@@ -14,15 +14,17 @@
  *   GET /recipes/:id・POST /recipes・PUT /recipes/:id(レシピ)・GET /groups/:id・POST /groups・PUT /groups/:id・DELETE /groups/:id
  *   手順4(13-14): GET /barcode/:code(バーコードの食品)・POST /barcodes(バーコードと食品を結びつける)。
  *   POST /entries・POST /foods・POST /foods/kalori は barcode も受け取り、選んだ食品に結びつける(次からはバーコードですぐ出る)
+ *   家族の食品に無ければ、GET /barcode/:code が Open Food Facts も探す。POST /foods/off(家族が確かめた値で、OFF の商品を食品にする)
  * 権限の差は設けない(13-2): 家族のだれの記録でも、ログインしている人が読み書きできる。
  */
 import { defineFeatureServer, featureContext, jstDate, type FeatureRequestContext } from "../../core/server/feature-api";
 import { isSlotId, isValidRatio, PORTIONS_MAX, SERVINGS_MAX, SERVINGS_MIN, sumEntries } from "./shared/nutrition";
 import { normalizeBarcode } from "./shared/barcode";
 import { isKaloriQuery } from "./shared/search";
-import type { Food, Goal, KaloriSearchResult, Nutrients, PortionItem, SlotId } from "./shared/types";
+import type { BarcodeResult, Food, Goal, KaloriSearchResult, Nutrients, OffLookup, PortionItem, SlotId } from "./shared/types";
 import { getKaloriProduct, KaloriError, KALORI_MAX_OFFSET, searchKalori } from "./server/kalori";
 import { runImports } from "./server/mext";
+import { getOffProduct, offProductUrl, OffError } from "./server/off";
 import {
   COPY_MAX,
   copyEntries,
@@ -36,6 +38,8 @@ import {
   listGroups,
   listMyFoods,
   MY_FOOD_KINDS,
+  EDITABLE_FOOD_KINDS,
+  saveOffFood,
   saveGroup,
   saveRecipe,
   deleteEntry,
@@ -126,6 +130,18 @@ async function personOr404(ctx: FeatureRequestContext, id: unknown): Promise<num
 async function kaloriKey(ctx: FeatureRequestContext): Promise<string | null> {
   const value = await ctx.settings.get("kaloriApiKey", ctx.user.id);
   return typeof value === "string" && value ? value : null;
+}
+
+/** Open Food Facts でバーコードを探す(家族の食品に無かったときだけ呼ぶ。1回の読み取りで1回) */
+async function lookupOff(ctx: FeatureRequestContext, code: string): Promise<OffLookup> {
+  const contact = await ctx.settings.get("offContact");
+  try {
+    const product = await getOffProduct(code, typeof contact === "string" ? contact : null);
+    return product ? { status: "found", product } : { status: "not_found" };
+  } catch (e) {
+    if (e instanceof OffError) return { status: "error", error: e.message };
+    throw e;
+  }
 }
 
 function kaloriFailure(e: unknown): { error: string; status: 400 | 401 | 403 | 404 | 409 | 429 | 502 } {
@@ -359,7 +375,23 @@ export default defineFeatureServer({
     app.get("/barcode/:code", async (c) => {
       const code = normalizeBarcode(c.req.param("code"));
       if (!code) return c.json({ error: "バーコードの番号が正しくありません(8・12・13桁の数字)" }, 400);
-      return c.json({ code, foods: await findFoodsByBarcode(featureContext(c).db, code) });
+      const ctx = featureContext(c);
+      const foods = await findFoodsByBarcode(ctx.db, code);
+      const result: BarcodeResult = { code, foods, off: foods.length === 0 ? await lookupOff(ctx, code) : null };
+      return c.json(result);
+    });
+
+    // Open Food Facts の商品を、家族が確かめた(直した)値で食品にして、バーコードを結びつける
+    app.post("/foods/off", async (c) => {
+      const ctx = featureContext(c);
+      const raw = await body<FoodBody & { code: string }>(c);
+      const code = typeof raw.code === "string" ? normalizeBarcode(raw.code) : null;
+      if (!code) return c.json({ error: "バーコードの番号が正しくありません" }, 400);
+      const input = foodInputOf(raw);
+      if (typeof input === "string") return c.json({ error: input }, 400);
+      const id = await saveOffFood(ctx.db, code, offProductUrl(code), input, ctx.user.id);
+      await linkBarcode(ctx.db, code, id);
+      return c.json(await getFood(ctx.db, id), 201);
     });
 
     app.post("/barcodes", async (c) => {
@@ -420,8 +452,9 @@ export default defineFeatureServer({
       const id = idParam(c.req.param("id"));
       const food = id === null ? null : await getFood(ctx.db, id);
       if (!food) return c.json({ error: "食品が見つかりません" }, 404);
-      // 外部のデータ(成分表・kalori など)は直さない(出典と値を食い違わせないため)。直せるのは、家族が自分で入れた食品だけ
-      if (food.kind !== "manual" && food.kind !== "photo") return c.json({ error: "この食品は直せません" }, 400);
+      // 外部のデータ(成分表・kalori)は直さない(出典と値を食い違わせないため)。直せるのは、家族が自分で入れた食品と、
+      // 家族が値を確かめて登録した Open Food Facts の商品だけ
+      if (!EDITABLE_FOOD_KINDS.includes(food.kind)) return c.json({ error: "この食品は直せません" }, 400);
       const input = foodInputOf(await body<FoodBody>(c));
       if (typeof input === "string") return c.json({ error: input }, 400);
       await updateFood(ctx.db, food.id, input);
