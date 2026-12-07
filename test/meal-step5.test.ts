@@ -22,6 +22,18 @@ describe("体重の読み取り", () => {
     expect(toJstMinute("2026-12-04T22:12:00Z")).toBe("2026-12-05T07:12");
     expect(toJstMinute("2026-12-04T23:30:00-0500")).toBe("2026-12-05T13:30");
     expect(toJstMinute("2026/12/5 7:05")).toBe("2026-12-05T07:05");
+    // 12時間表示(日本語の iPhone は「午前0:30」「午後0:15」のように 0〜11 時で出す。英語は 12 時)
+    expect(toJstMinute("2026/12/05 午前7:12")).toBe("2026-12-05T07:12");
+    expect(toJstMinute("2026/12/05 午後7:12")).toBe("2026-12-05T19:12");
+    expect(toJstMinute("2026/12/05 午前0:30")).toBe("2026-12-05T00:30");
+    expect(toJstMinute("2026/12/05 午後0:15")).toBe("2026-12-05T12:15");
+    expect(toJstMinute("2026/12/05 12:15 AM")).toBe("2026-12-05T00:15");
+    expect(toJstMinute("2026/12/05 7:12 PM")).toBe("2026-12-05T19:12");
+    expect(toJstMinute("2026/12/05 午後13:00")).toBeNull();
+    expect(parseWeightSamples("2026/12/05 午後7:12 72.6\n2026/12/06 7:10 PM 72.4 kg").samples.map((s) => [s.measuredAt, s.kg])).toEqual([
+      ["2026-12-05T19:12", 72.6],
+      ["2026-12-06T19:10", 72.4],
+    ]);
     expect(toJstMinute("2026年12月5日 7:05")).toBe("2026-12-05T07:05");
     expect(toJstMinute("2026-02-30 07:00")).toBeNull();
     expect(toJstMinute("きのう")).toBeNull();
