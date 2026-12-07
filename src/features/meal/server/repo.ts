@@ -2,6 +2,7 @@
 import { escapeLike, normalizeSearch, searchTokens, tokenAlternatives } from "../shared/search";
 import { MEXT_POPULAR } from "./mext-popular";
 import { recipePerServing } from "../shared/nutrition";
+import { isGoalTemplateId } from "../shared/goal";
 import type { Entry, Food, FoodKind, Goal, GoalMode, HistoryItem, KaloriItem, MenuGroup, Nutrients, PortionItem, Provenance, RecipeDetail, SlotId } from "../shared/types";
 
 const nowIso = () => new Date().toISOString();
@@ -527,6 +528,7 @@ interface GoalRow {
   person_id: number;
   effective_from: string;
   mode: GoalMode;
+  template: string | null;
   weight: number | null;
   body_fat_target: number | null;
   protein_per_kg: number | null;
@@ -536,12 +538,13 @@ interface GoalRow {
   carbs: number;
 }
 
-const GOAL_COLUMNS = "person_id, effective_from, mode, weight, body_fat_target, protein_per_kg, kcal, protein, fat, carbs";
+const GOAL_COLUMNS = "person_id, effective_from, mode, template, weight, body_fat_target, protein_per_kg, kcal, protein, fat, carbs";
 
 const toGoal = (r: GoalRow): Goal => ({
   personId: r.person_id,
   effectiveFrom: r.effective_from,
   mode: r.mode,
+  template: isGoalTemplateId(r.template) ? r.template : null,
   weight: r.weight,
   bodyFatTarget: r.body_fat_target,
   proteinPerKg: r.protein_per_kg,
@@ -572,10 +575,10 @@ export async function goalOn(db: D1Database, personId: number, date: string): Pr
 export async function saveGoal(db: D1Database, goal: Goal, userId: number): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO meal_goals (person_id, weekday, effective_from, mode, weight, body_fat_target, protein_per_kg, kcal, protein, fat, carbs, updated_by, updated_at)
-       VALUES (?, -1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO meal_goals (person_id, weekday, effective_from, mode, template, weight, body_fat_target, protein_per_kg, kcal, protein, fat, carbs, updated_by, updated_at)
+       VALUES (?, -1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(person_id, weekday, effective_from) DO UPDATE SET
-         mode = excluded.mode, weight = excluded.weight, body_fat_target = excluded.body_fat_target, protein_per_kg = excluded.protein_per_kg,
+         mode = excluded.mode, template = excluded.template, weight = excluded.weight, body_fat_target = excluded.body_fat_target, protein_per_kg = excluded.protein_per_kg,
          kcal = excluded.kcal, protein = excluded.protein, fat = excluded.fat, carbs = excluded.carbs,
          updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     )
@@ -583,6 +586,7 @@ export async function saveGoal(db: D1Database, goal: Goal, userId: number): Prom
       goal.personId,
       goal.effectiveFrom,
       goal.mode,
+      goal.template ?? null,
       goal.weight,
       goal.bodyFatTarget,
       goal.proteinPerKg,

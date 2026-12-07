@@ -1,0 +1,165 @@
+/**
+ * 設定画面の、Access の外の口の合言葉(人ごと。手順5・6)。
+ * - 体重: iPhone のショートカットで、ヘルスケアの体重を送る(13-6)
+ * - 写真登録: Claude のコネクタから、栄養成分表示の値を登録する(13-11)
+ * 合言葉は作った直後に1回だけ出す(サーバーには SHA-256 しか残らない)。作り直すと、前の合言葉は使えなくなる。
+ */
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import type { FeatureScreenProps } from "../../../core/web/feature-api";
+import { errorText } from "./format";
+
+type Purpose = "weight" | "mcp";
+
+interface KeyStatus {
+  purpose: Purpose;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+const when = (iso: string) =>
+  new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      type="button"
+      className="button--secondary button--small"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setDone(true);
+          window.setTimeout(() => setDone(false), 2000);
+        } catch {
+          window.prompt("コピーしてください", text);
+        }
+      }}
+    >
+      {done ? "コピーしました" : label}
+    </button>
+  );
+}
+
+export function AccessKeys({ apiFetch, featureId }: Pick<FeatureScreenProps, "apiFetch"> & { featureId: string }) {
+  const [keys, setKeys] = useState<KeyStatus[] | null>(null);
+  const [fresh, setFresh] = useState<{ purpose: Purpose; key: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const base = `${window.location.origin}/api/open/${featureId}`;
+
+  const call = useCallback(
+    async (path: string, init?: RequestInit) => {
+      try {
+        const response = await apiFetch(path, init);
+        const body = (await response.json()) as { keys: KeyStatus[]; key?: string };
+        setKeys(body.keys);
+        setError(null);
+        return body;
+      } catch (e) {
+        setError(errorText(e));
+        return null;
+      }
+    },
+    [apiFetch],
+  );
+
+  useEffect(() => {
+    void call("/keys");
+  }, [call]);
+
+  const issue = async (purpose: Purpose) => {
+    const exists = keys?.some((k) => k.purpose === purpose);
+    if (exists && !window.confirm("作り直すと、今の合言葉は使えなくなります(貼り直しが必要です)。作り直しますか?")) return;
+    const body = await call(`/keys/${purpose}`, { method: "POST" });
+    if (body?.key) setFresh({ purpose, key: body.key });
+  };
+  const revoke = async (purpose: Purpose) => {
+    if (!window.confirm("合言葉を無効にしますか?(ショートカットやコネクタから使えなくなります)")) return;
+    await call(`/keys/${purpose}`, { method: "DELETE" });
+    if (fresh?.purpose === purpose) setFresh(null);
+  };
+
+  const block = (purpose: Purpose, title: string, url: string, steps: ReactNode) => {
+    const status = keys?.find((k) => k.purpose === purpose);
+    return (
+      <div className="meal-key">
+        <h4 className="meal-key__title">{title}</h4>
+        <p className="note">
+          {status
+            ? `合言葉: 作成 ${when(status.createdAt)} ・ 最後に使われた日時 ${status.lastUsedAt ? when(status.lastUsedAt) : "まだ使われていません"}`
+            : "合言葉: まだありません"}
+        </p>
+        <div className="buttons">
+          <button type="button" className="button--small" onClick={() => void issue(purpose)}>
+            {status ? "合言葉を作り直す" : "合言葉を作る"}
+          </button>
+          {status && (
+            <button type="button" className="button--secondary button--small meal-danger" onClick={() => void revoke(purpose)}>
+              無効にする
+            </button>
+          )}
+        </div>
+        {fresh?.purpose === purpose && (
+          <div className="meal-key__fresh">
+            <p className="note">この合言葉は、今だけ表示します。下の手順で貼り付けるまで、この画面を開いたままにしてください。チャットなどには貼らないでください。</p>
+            <code className="meal-key__code">{fresh.key}</code>
+            <CopyButton text={fresh.key} label="合言葉をコピー" />
+          </div>
+        )}
+        <p className="meal-key__url">
+          送り先の URL: <code>{url}</code> <CopyButton text={url} label="URL をコピー" />
+        </p>
+        <details className="meal-key__steps">
+          <summary>手順</summary>
+          {steps}
+        </details>
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <h3 className="settings-group">ほかのアプリから使う(自分の分)</h3>
+      <p className="note">
+        iPhone のショートカットと Claude は、SABU6 のログイン画面を通れないため、人ごとの合言葉で使います。合言葉は、体重と写真登録で別々です。
+        初めて使う前に、Cloudflare で「api/open/*」をログインの対象から外す設定が1回だけ要ります(手順はリポジトリの docs/cloudflare-setup.md)。
+      </p>
+      {keys === null && !error && <p className="note">読み込み中…</p>}
+      {block(
+        "weight",
+        "体重を iPhone のショートカットで送る",
+        `${base}/weights`,
+        <ol className="meal-key__list">
+          <li>上の「合言葉を作る」を押します。</li>
+          <li>
+            ショートカットのアプリで新しいショートカットを作り、次の順に並べます(アクションの名前は iOS の版で少し違うことがあります)。
+            <ol>
+              <li>「ヘルスケアサンプルを検索」: 種類は「体重」、開始日は「過去 7 日間」(初回だけ、期間を長くして過去の分も送れます。1回 1,000 件まで)。</li>
+              <li>「各項目を繰り返す」の中に「テキスト」を置き、「繰り返し項目」の「開始日」と、「繰り返し項目」の「値」を、空白を1つはさんで並べます。</li>
+              <li>繰り返しの後に「テキストを結合」(区切りは「改行」)。</li>
+              <li>
+                「URL の内容を取得」: URL は上の送り先、方法は「POST」、ヘッダに「Authorization」=「Bearer 合言葉」(Bearer と合言葉の間に空白1つ)、
+                本文を要求は「JSON」で、項目「text」に「結合されたテキスト」を入れます。
+              </li>
+              <li>(任意)「結果を表示」で、「○件を受け取りました」と出れば成功です。</li>
+            </ol>
+          </li>
+          <li>オートメーションで、毎朝の決まった時刻に、このショートカットを「すぐに実行」にします。同じ日の値を何度送っても増えません。</li>
+        </ol>,
+      )}
+      {block(
+        "mcp",
+        "栄養成分表示の写真を Claude で登録する",
+        `${base}/mcp`,
+        <ol className="meal-key__list">
+          <li>上の「合言葉を作る」を押します。</li>
+          <li>Claude(claude.ai)の「カスタマイズ」→「コネクタ」→「+ 追加」→「カスタムコネクタを追加」を開き、上の URL を入れます。</li>
+          <li>サインインの方法(Sign-in method)は「API key」を選び、合言葉を貼り付け、送り方(Send as)は「Authorization: Bearer」にして追加します。</li>
+          <li>チャットの左下の「+」→「コネクタ」で、このコネクタをオンにします。</li>
+          <li>栄養成分表示の写真を貼って「SABU6 に登録して」と頼みます。Claude が読んだ値を見せるので、確かめて OK と答えると登録されます。</li>
+          <li>登録した食品は、食品を追加するときの検索とマイメニューに出ます(マイメニューで直せます)。</li>
+        </ol>,
+      )}
+      {error && <p className="message message--error">{error}</p>}
+    </>
+  );
+}

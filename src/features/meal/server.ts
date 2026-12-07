@@ -15,13 +15,26 @@
  *   手順4(13-14): GET /barcode/:code(バーコードの食品)・POST /barcodes(バーコードと食品を結びつける)。
  *   POST /entries・POST /foods・POST /foods/kalori は barcode も受け取り、選んだ食品に結びつける(次からはバーコードですぐ出る)
  *   家族の食品に無ければ、GET /barcode/:code が Open Food Facts も探す。POST /foods/off(家族が確かめた値で、OFF の商品を食品にする)
+ *   家族の分をまとめて記録する(13-15): POST /entries は people([{ personId, ratio }])、POST /entries/batch は personIds も受け取る。
+ *   手順5(体重): GET /weights?person=&from=&to=・POST /weights・DELETE /weights/:id(手入力と一覧)、GET /trend?person=&days=(グラフ)。
+ *   GET /keys・POST /keys/:purpose・DELETE /keys/:purpose(Access の外の口の合言葉。weight = 体重のショートカット、mcp = Claude のコネクタ)
+ *   手順6: PUT /goal は mode(free / pro)と template(プロモードのテンプレート)も受け取る。
+ * Access の外の口(/api/open/<機能ID>/。合言葉を Authorization: Bearer で送る):
+ *   POST /weights(iPhone のショートカットが、ヘルスケアの体重を送る)
+ *   POST /mcp(Claude のコネクタ。栄養成分表示の写真から読んだ値を、家族の食品に登録する)
  * 権限の差は設けない(13-2): 家族のだれの記録でも、ログインしている人が読み書きできる。
  */
-import { defineFeatureServer, featureContext, jstDate, type FeatureRequestContext } from "../../core/server/feature-api";
+import { defineFeatureServer, featureContext, jstDate, openFeatureContext, type FeatureRequestContext } from "../../core/server/feature-api";
 import { isSlotId, isValidRatio, PORTIONS_MAX, SERVINGS_MAX, SERVINGS_MIN, sumEntries } from "./shared/nutrition";
 import { normalizeBarcode } from "./shared/barcode";
 import { isKaloriQuery } from "./shared/search";
-import type { BarcodeResult, Food, Goal, KaloriSearchResult, Nutrients, OffLookup, PortionItem, SlotId } from "./shared/types";
+import type { BarcodeResult, Food, Goal, KaloriSearchResult, Nutrients, OffLookup, PersonPortion, PortionItem, SlotId } from "./shared/types";
+import { BODY_FAT_MAX, BODY_FAT_MIN, parseWeightSamples, toKg, WEIGHT_SAMPLES_MAX } from "./shared/weight";
+import { isGoalTemplateId } from "./shared/goal";
+import { accessKeyStatus, bearerKey, isKeyPurpose, issueAccessKey, revokeAccessKey, userForAccessKey } from "./server/keys";
+import { handleMcpRequest } from "./server/mcp";
+import { mealMcpTools, MCP_INSTRUCTIONS } from "./server/mcp-tools";
+import { deleteWeight, getWeight, latestWeight, listWeights, saveWeights, trendDays } from "./server/weights";
 import { getKaloriProduct, KaloriError, KALORI_MAX_OFFSET, searchKalori } from "./server/kalori";
 import { runImports } from "./server/mext";
 import { getOffProduct, offProductUrl, OffError } from "./server/off";
@@ -49,7 +62,6 @@ import {
   getEntry,
   getFood,
   getPerson,
-  insertEntry,
   insertFood,
   insertPerson,
   listHistory,
@@ -159,6 +171,31 @@ function idList(value: unknown, max: number): number[] | null {
   return [...new Set(value as number[])];
 }
 
+/**
+ * まとめて記録する人と量(13-15)。people が無ければ personId の1人(量は ratio)。
+ * 人は家族のだれか、重ならないこと、量は 1〜2000%。だめなら理由の文字列
+ */
+async function portionsForPeople(ctx: FeatureRequestContext, raw: unknown, fallback: PersonPortion | null): Promise<PersonPortion[] | string> {
+  if (raw === undefined || raw === null) return fallback ? [fallback] : "記録する人を選んでください";
+  const people = await peopleFor(ctx);
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > people.length) return "記録する人を選んでください";
+  const result: PersonPortion[] = [];
+  for (const item of raw as { personId?: unknown; ratio?: unknown }[]) {
+    const personId = item?.personId;
+    if (!people.some((p) => p.id === personId) || result.some((r) => r.personId === personId)) return "記録する人が見つかりません";
+    if (!isValidRatio(item.ratio)) return "食べた量は 1〜2000% で入れてください";
+    result.push({ personId: personId as number, ratio: item.ratio });
+  }
+  return result;
+}
+
+/** 1〜max 人の、家族のだれか(重複は除く)。だめなら null */
+async function personIdsOf(ctx: FeatureRequestContext, raw: unknown): Promise<number[] | null> {
+  const people = await peopleFor(ctx);
+  const ids = idList(raw, people.length);
+  return ids && ids.every((id) => people.some((p) => p.id === id)) ? ids : null;
+}
+
 /** レシピ・グループの中身の入力([{ foodId, ratio }])を、食品つきにする。だめなら理由の文字列 */
 async function portionsFrom(ctx: FeatureRequestContext, raw: unknown): Promise<PortionItem[] | string> {
   if (!Array.isArray(raw) || raw.length === 0) return "1品以上入れてください";
@@ -215,12 +252,16 @@ export default defineFeatureServer({
         ratio: number;
         note: string;
         barcode: string;
+        people: unknown;
       }>(c);
+      // personId は、記録のあとに返す1日の画面の人(people が無ければ、その人だけに記録する)
       const personId = await personOr404(ctx, input.personId);
       if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
       if (!isDate(input.date) || !isSlotId(input.slot)) return c.json({ error: "日付か食事区分が正しくありません" }, 400);
       const ratio = input.ratio ?? 100;
       if (!isValidRatio(ratio)) return c.json({ error: "食べた量は 1〜2000% で入れてください" }, 400);
+      const portions = await portionsForPeople(ctx, input.people, { personId, ratio });
+      if (typeof portions === "string") return c.json({ error: portions }, 400);
       const time = typeof input.time === "string" && TIME_PATTERN.test(input.time) ? input.time : null;
       let food: Food | null = null;
       if (typeof input.kaloriId === "number" && Number.isInteger(input.kaloriId) && input.kaloriId > 0) {
@@ -238,7 +279,15 @@ export default defineFeatureServer({
         food = await getFood(ctx.db, input.foodId);
       }
       if (!food) return c.json({ error: "食品が見つかりません" }, 404);
-      await insertEntry(ctx.db, { personId, date: input.date, slot: input.slot, time, ratio, note: cleanText(input.note, MAX_NOTE) }, food, ctx.user.id);
+      const note = cleanText(input.note, MAX_NOTE);
+      const date = input.date;
+      const slot = input.slot;
+      const chosen = food;
+      await insertEntries(
+        ctx.db,
+        portions.map((p) => ({ input: { personId: p.personId, date, slot, time, ratio: p.ratio, note }, food: chosen })),
+        ctx.user.id,
+      );
       await linkIfBarcode(ctx, input.barcode, food.id);
       return c.json(await buildDay(ctx, input.date, personId));
     });
@@ -246,9 +295,12 @@ export default defineFeatureServer({
     // メニューグループなど、何品かをまとめて記録する(13-13)
     app.post("/entries/batch", async (c) => {
       const ctx = featureContext(c);
-      const input = await body<{ personId: number; date: string; slot: string; items: unknown }>(c);
+      const input = await body<{ personId: number; date: string; slot: string; items: unknown; personIds: unknown }>(c);
       const personId = await personOr404(ctx, input.personId);
       if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
+      // 家族の分もまとめて(13-15)。量は全員同じ(あとで1品ずつ直せる)
+      const personIds = input.personIds === undefined || input.personIds === null ? [personId] : await personIdsOf(ctx, input.personIds);
+      if (!personIds) return c.json({ error: "記録する人を選んでください" }, 400);
       if (!isDate(input.date) || !isSlotId(input.slot)) return c.json({ error: "日付か食事区分が正しくありません" }, 400);
       const items = await portionsFrom(ctx, input.items);
       if (typeof items === "string") return c.json({ error: items }, 400);
@@ -256,7 +308,7 @@ export default defineFeatureServer({
       const date = input.date;
       await insertEntries(
         ctx.db,
-        items.map(({ food, ratio }) => ({ input: { personId, date, slot, time: null, ratio, note: null }, food })),
+        personIds.flatMap((who) => items.map(({ food, ratio }) => ({ input: { personId: who, date, slot, time: null, ratio, note: null }, food }))),
         ctx.user.id,
       );
       return c.json(await buildDay(ctx, date, personId));
@@ -538,7 +590,8 @@ export default defineFeatureServer({
       const ctx = featureContext(c);
       const personId = await personOr404(ctx, c.req.query("person"));
       if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
-      return c.json({ goal: await goalOn(ctx.db, personId, jstDate(new Date())) });
+      const [goal, weight] = await Promise.all([goalOn(ctx.db, personId, jstDate(new Date())), latestWeight(ctx.db, personId)]);
+      return c.json({ goal, latestWeight: weight });
     });
 
     app.put("/goal", async (c) => {
@@ -552,7 +605,8 @@ export default defineFeatureServer({
       const goal: Goal = {
         personId,
         effectiveFrom: jstDate(new Date()),
-        mode: "free",
+        mode: input.mode === "pro" ? "pro" : "free",
+        template: input.mode === "pro" && isGoalTemplateId(input.template) ? input.template : null,
         weight: optional(input.weight, 10, 300),
         bodyFatTarget: optional(input.bodyFatTarget, 1, 70),
         proteinPerKg: optional(input.proteinPerKg, 0.5, 4),
@@ -560,6 +614,80 @@ export default defineFeatureServer({
       };
       await saveGoal(ctx.db, goal, ctx.user.id);
       return c.json({ goal: await goalOn(ctx.db, personId, goal.effectiveFrom) });
+    });
+
+    // ---- 体重(手順5) ----
+
+    app.get("/weights", async (c) => {
+      const ctx = featureContext(c);
+      const personId = await personOr404(ctx, c.req.query("person"));
+      if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
+      const to = c.req.query("to") ?? jstDate(new Date());
+      const from = c.req.query("from") ?? "0000-01-01";
+      if (!isDate(to) || (from !== "0000-01-01" && !isDate(from))) return c.json({ error: "日付の形式が正しくありません" }, 400);
+      return c.json({ weights: await listWeights(ctx.db, personId, from, to) });
+    });
+
+    app.post("/weights", async (c) => {
+      const ctx = featureContext(c);
+      const input = await body<{ personId: number; date: string; time: string; kg: unknown; bodyFat: unknown }>(c);
+      const personId = await personOr404(ctx, input.personId);
+      if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
+      if (!isDate(input.date)) return c.json({ error: "日付の形式が正しくありません" }, 400);
+      const time = typeof input.time === "string" && TIME_PATTERN.test(input.time) ? input.time : "12:00";
+      const kg = typeof input.kg === "number" || typeof input.kg === "string" ? toKg(input.kg) : null;
+      if (kg === null) return c.json({ error: "体重は 10〜300 kg で入れてください" }, 400);
+      const bodyFat = input.bodyFat === null || input.bodyFat === undefined || input.bodyFat === "" ? null : num(input.bodyFat, BODY_FAT_MIN, BODY_FAT_MAX);
+      if (bodyFat === null && input.bodyFat !== null && input.bodyFat !== undefined && input.bodyFat !== "") {
+        return c.json({ error: `体脂肪率は ${BODY_FAT_MIN}〜${BODY_FAT_MAX}% で入れてください` }, 400);
+      }
+      await saveWeights(ctx.db, personId, [{ date: input.date, measuredAt: `${input.date}T${time}`, kg, bodyFat }], "manual", ctx.user.id);
+      return c.json({ weights: await listWeights(ctx.db, personId, "0000-01-01", "9999-12-31") });
+    });
+
+    app.delete("/weights/:id", async (c) => {
+      const ctx = featureContext(c);
+      const id = idParam(c.req.param("id"));
+      const weight = id === null ? null : await getWeight(ctx.db, id);
+      if (!weight) return c.json({ error: "体重の記録が見つかりません" }, 404);
+      await deleteWeight(ctx.db, weight.id);
+      return c.json({ weights: await listWeights(ctx.db, weight.personId, "0000-01-01", "9999-12-31") });
+    });
+
+    // グラフ: 今日まで days 日分の、日ごとの摂取カロリーと体重
+    app.get("/trend", async (c) => {
+      const ctx = featureContext(c);
+      const personId = await personOr404(ctx, c.req.query("person"));
+      if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
+      const days = num(c.req.query("days"), 1, 400);
+      if (days === null || !Number.isInteger(days)) return c.json({ error: "日数は 1〜400 で指定してください" }, 400);
+      const to = jstDate(new Date());
+      const from = jstDate(new Date(Date.parse(`${to}T00:00:00+09:00`) - (days - 1) * 86_400_000));
+      const [trend, goal] = await Promise.all([trendDays(ctx.db, personId, from, to), goalOn(ctx.db, personId, to)]);
+      return c.json({ from, to, days: trend, goalKcal: goal?.kcal ?? null });
+    });
+
+    // ---- Access の外の口の合言葉(人ごと。作った直後に1回だけ返す) ----
+
+    app.get("/keys", async (c) => {
+      const ctx = featureContext(c);
+      return c.json({ keys: await accessKeyStatus(ctx.db, ctx.user.id) });
+    });
+
+    app.post("/keys/:purpose", async (c) => {
+      const ctx = featureContext(c);
+      const purpose = c.req.param("purpose");
+      if (!isKeyPurpose(purpose)) return c.json({ error: "合言葉の種類が正しくありません" }, 400);
+      const key = await issueAccessKey(ctx.db, ctx.user.id, purpose);
+      return c.json({ key, keys: await accessKeyStatus(ctx.db, ctx.user.id) });
+    });
+
+    app.delete("/keys/:purpose", async (c) => {
+      const ctx = featureContext(c);
+      const purpose = c.req.param("purpose");
+      if (!isKeyPurpose(purpose)) return c.json({ error: "合言葉の種類が正しくありません" }, 400);
+      await revokeAccessKey(ctx.db, ctx.user.id, purpose);
+      return c.json({ keys: await accessKeyStatus(ctx.db, ctx.user.id) });
     });
 
     // ---- 記録する人 ----
@@ -599,6 +727,43 @@ export default defineFeatureServer({
         return c.json({ error: "消せるのは、ログインしない人(子など)だけです" }, 400);
       }
       return c.json(await peopleFor(ctx));
+    });
+  },
+
+  /**
+   * Access の外の口(/api/open/<機能ID>/)。どちらも、人ごとの合言葉を Authorization: Bearer で送る。
+   * 合言葉が違えば 401 を返すだけ(どの合言葉が正しいかの手がかりは返さない)。
+   */
+  publicRoutes(app) {
+    // iPhone のショートカットが、ヘルスケアの体重を送る(合言葉の持ち主の分として記録する)
+    app.post("/weights", async (c) => {
+      const userId = await userForAccessKey(c.env.DB, "weight", bearerKey(c.req.header("Authorization")));
+      const ctx = userId === null ? null : await openFeatureContext(c, userId);
+      if (!ctx) return c.json({ error: "合言葉が正しくありません" }, 401);
+      const type = c.req.header("Content-Type") ?? "";
+      const raw = type.includes("application/json") ? await c.req.json().catch(() => null) : await c.req.text();
+      const { samples, skipped } = parseWeightSamples(raw);
+      if (samples.length > WEIGHT_SAMPLES_MAX) return c.json({ error: `1回に送れるのは ${WEIGHT_SAMPLES_MAX} 件までです。期間を分けて送ってください` }, 400);
+      const self = (await peopleFor(ctx)).find((p) => p.isSelf);
+      if (!self) return c.json({ error: "記録する人が見つかりません" }, 404);
+      await saveWeights(ctx.db, self.id, samples, "shortcut", ctx.user.id);
+      const latest = samples.at(-1);
+      return c.json({
+        saved: samples.length,
+        skipped,
+        message:
+          samples.length === 0
+            ? "体重が見つかりませんでした(日時と kg の値を、1行に1件で送ってください)"
+            : `${samples.length}件を受け取りました${latest ? `(いちばん新しい値: ${latest.measuredAt.replace("T", " ")} ${latest.kg} kg)` : ""}`,
+      });
+    });
+
+    // Claude のコネクタ(写真登録)
+    app.all("/mcp", async (c) => {
+      const userId = await userForAccessKey(c.env.DB, "mcp", bearerKey(c.req.header("Authorization")));
+      const ctx = userId === null ? null : await openFeatureContext(c, userId);
+      if (!ctx) return c.json({ jsonrpc: "2.0", error: { code: -32001, message: "合言葉が正しくありません(SABU6 の食事記録の設定で作った合言葉を、コネクタの API キーに入れてください)" } }, 401);
+      return handleMcpRequest(c.req.raw, mealMcpTools(ctx, (raw) => foodInputOf(raw as Partial<FoodBody>)), MCP_INSTRUCTIONS);
     });
   },
 

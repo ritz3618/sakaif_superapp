@@ -6,6 +6,7 @@
  *   /<機能ID>/goal/?person=    目標
  *   /<機能ID>/recipe/?id=&back=   レシピ(食材の組み合わせ)を作る・直す
  *   /<機能ID>/group/?id=&back=    メニューグループを作る・直す
+ *   /<機能ID>/weight/?person=&back=   体重とグラフ(手順5)
  * 設定画面には、記録する人の一覧(SettingsPanel)を足す。
  */
 import { useCallback, useState } from "react";
@@ -17,6 +18,7 @@ import { queryId, queryParam } from "./web/format";
 import { GoalEditor } from "./web/GoalEditor";
 import { GroupEditor } from "./web/GroupEditor";
 import { RecipeEditor } from "./web/RecipeEditor";
+import { WeightScreen } from "./web/WeightScreen";
 import { rememberedPerson, storeDay, useDay } from "./web/useDay";
 import "./web/meal.css";
 
@@ -57,6 +59,7 @@ export default function MealScreen(props: FeatureScreenProps) {
   if (subPath.startsWith("/add")) return <AddFood apiFetch={apiFetch} featureId={feature.id} onAdded={storeDay} />;
   if (subPath.startsWith("/goal")) return <GoalEditor apiFetch={apiFetch} featureId={feature.id} />;
   if (subPath.startsWith("/recipe")) return <RecipeEditor key={window.location.search} apiFetch={apiFetch} featureId={feature.id} />;
+  if (subPath.startsWith("/weight")) return <WeightScreen key={window.location.search} apiFetch={apiFetch} featureId={feature.id} />;
   if (subPath.startsWith("/group")) return <GroupEditor key={window.location.search} apiFetch={apiFetch} featureId={feature.id} />;
   const entry = /^\/entry\/(\d+)/.exec(subPath);
   if (entry) return <EntryDetail apiFetch={apiFetch} featureId={feature.id} entryId={Number(entry[1])} onChanged={storeDay} />;

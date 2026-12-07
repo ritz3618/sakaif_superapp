@@ -1,13 +1,16 @@
 /**
- * 目標の設定(/<機能ID>/goal/?person=。13-5 の自由に設定するモード)。
- * 体重 × 倍率でタンパク質を入れる(既定 2 倍)、残りのカロリーを炭水化物にする、の手助けを付ける。
- * プロモード(テンプレート)と、脂質の下限の提案は、相談のうえで後の手順で足す(13-10)。
+ * 目標の設定(/<機能ID>/goal/?person=。13-5)。
+ * - 自由に設定: 体重 × 倍率でタンパク質を入れる(既定 2 倍)、残りのカロリーを炭水化物にする、の手助けを付ける。
+ * - プロモード(手順6): テンプレート(減量・ゆるめの減量・維持)を選び、カロリーを入れると P・F・C が決まる。
+ * - 脂質がカロリーの 20% を下回ると注意を出す(保存はできる。基準は shared/goal.ts)。
+ * - 体重は「今の体重」。体重の記録があれば、いちばん新しい値を自動で入れる(ユーザー決定 2026-12-05)。
  * 保存した目標は、今日から有効(過去の日は、その日に有効だった目標で判定する)。
  */
 import { useEffect, useState } from "react";
 import { navigate, useBackLink, type FeatureScreenProps } from "../../../core/web/feature-api";
 import { carbsFromRemainder, DEFAULT_PROTEIN_PER_KG, macroKcal, pfcBalance, PROTEIN_PER_KG_CHOICES, proteinFromWeight } from "../shared/nutrition";
-import type { Goal } from "../shared/types";
+import { applyTemplate, FAT_MAX_PERCENT, FAT_MIN_PERCENT, FAT_SOURCE, FAT_SOURCE_URL, GOAL_TEMPLATES, goalTemplate, isFatBelowMin, type GoalTemplateId } from "../shared/goal";
+import type { Goal, GoalMode, WeightRecord } from "../shared/types";
 import { errorText, kcal, queryId, queryParam } from "./format";
 
 type Draft = Record<"weight" | "bodyFatTarget" | "kcal" | "protein" | "fat" | "carbs", string>;
@@ -21,6 +24,9 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
   useBackLink({ href: back });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [perKg, setPerKg] = useState(DEFAULT_PROTEIN_PER_KG);
+  const [mode, setMode] = useState<GoalMode>("free");
+  const [template, setTemplate] = useState<GoalTemplateId>("cut");
+  const [latest, setLatest] = useState<WeightRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -29,10 +35,14 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
     void (async () => {
       try {
         const response = await apiFetch(`/goal?person=${personId}`);
-        const { goal } = (await response.json()) as { goal: Goal | null };
+        const { goal, latestWeight } = (await response.json()) as { goal: Goal | null; latestWeight: WeightRecord | null };
         const s = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(v));
+        setLatest(latestWeight);
+        if (goal?.mode === "pro") setMode("pro");
+        if (goal?.template) setTemplate(goal.template);
         setDraft({
-          weight: s(goal?.weight),
+          // 体重の記録があれば、いちばん新しい値(無ければ前に保存した体重)
+          weight: s(latestWeight?.kg ?? goal?.weight),
           bodyFatTarget: s(goal?.bodyFatTarget),
           kcal: s(goal?.kcal),
           protein: s(goal?.protein),
@@ -58,6 +68,24 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
   const pfcKcal = macroKcal({ protein: p, fat: f, carbs: c });
   const balance = pfcBalance({ protein: p, fat: f, carbs: c });
 
+  const fatLow = target !== null && target > 0 && isFatBelowMin(f, target);
+  const chosen = goalTemplate(template);
+  const proResult = mode === "pro" && target && weight ? applyTemplate(chosen, target, weight) : null;
+
+  /** プロモード: テンプレートとカロリー・体重から P・F・C を入れる */
+  const applyPro = (next: { template?: GoalTemplateId; kcal?: string; weight?: string }) => {
+    const t = goalTemplate(next.template ?? template);
+    const k = toNumber(next.kcal ?? draft.kcal);
+    const w = toNumber(next.weight ?? draft.weight);
+    const updated = { ...draft, ...(next.kcal !== undefined ? { kcal: next.kcal } : {}), ...(next.weight !== undefined ? { weight: next.weight } : {}) };
+    if (k && w) {
+      const r = applyTemplate(t, k, w);
+      setDraft({ ...updated, protein: String(r.protein), fat: String(r.fat), carbs: String(r.carbs) });
+    } else setDraft(updated);
+    if (next.template) setTemplate(next.template);
+    setPerKg(t.proteinPerKg);
+  };
+
   const save = async () => {
     setBusy(true);
     try {
@@ -65,9 +93,11 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
         method: "PUT",
         body: JSON.stringify({
           personId,
+          mode,
+          template: mode === "pro" ? template : null,
           weight,
           bodyFatTarget: toNumber(draft.bodyFatTarget),
-          proteinPerKg: perKg,
+          proteinPerKg: mode === "pro" ? chosen.proteinPerKg : perKg,
           kcal: target,
           protein: p,
           fat: f,
@@ -83,19 +113,44 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
 
   return (
     <div className="meal-screen">
-      <button type="button" className="button--secondary button--small meal-back" onClick={() => navigate(back)}>
-        ‹ もどる
-      </button>
       <section className="panel meal-form">
-        <h2 className="meal-label">目標(自由に設定)</h2>
+        <h2 className="meal-label">目標</h2>
+        <div className="meal-segment" role="tablist" aria-label="設定のしかた">
+          {(
+            [
+              ["free", "自由に設定"],
+              ["pro", "プロモード"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={mode === id}
+              className={mode === id ? "meal-segment__item meal-segment__item--on" : "meal-segment__item"}
+              onClick={() => {
+                setMode(id);
+                if (id === "pro") applyPro({});
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <p className="note">保存すると、今日から有効になります。過去の日は、その日に有効だった目標で判定します。</p>
         <div className="meal-field-row">
           <label className="meal-field">
             <span>体重</span>
             <span className="meal-field__unit">
-              <input type="number" inputMode="decimal" value={draft.weight} onChange={set("weight")} />
+              <input
+                type="number"
+                inputMode="decimal"
+                value={draft.weight}
+                onChange={(e) => (mode === "pro" ? applyPro({ weight: e.target.value }) : set("weight")(e))}
+              />
               kg
             </span>
+            {latest && <span className="meal-field__hint">記録 {Number(latest.date.slice(5, 7))}/{Number(latest.date.slice(8, 10))} の {latest.kg} kg</span>}
           </label>
           <label className="meal-field">
             <span>目標体脂肪率</span>
@@ -107,32 +162,67 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
         <label className="meal-field">
           <span>基準摂取カロリー</span>
           <span className="meal-field__unit">
-            <input type="number" inputMode="decimal" value={draft.kcal} onChange={set("kcal")} />
+            <input
+              type="number"
+              inputMode="decimal"
+              value={draft.kcal}
+              onChange={(e) => (mode === "pro" ? applyPro({ kcal: e.target.value }) : set("kcal")(e))}
+            />
             kcal
           </span>
         </label>
 
-        <h3 className="meal-label">PFC</h3>
-        <div className="meal-field-row">
-          <label className="meal-field">
-            <span>タンパク質の倍率(体重あたり)</span>
-            <select value={perKg} onChange={(e) => setPerKg(Number(e.target.value))}>
-              {[...new Set([...PROTEIN_PER_KG_CHOICES, perKg])].map((v) => (
-                <option key={v} value={v}>
-                  {v} 倍
-                </option>
+        {mode === "pro" && (
+          <>
+            <h3 className="meal-label">テンプレート</h3>
+            <div className="meal-templates" role="radiogroup" aria-label="テンプレート">
+              {GOAL_TEMPLATES.map((t) => (
+                <label key={t.id} className={template === t.id ? "meal-template meal-template--on" : "meal-template"}>
+                  <input type="radio" name="goal-template" checked={template === t.id} onChange={() => applyPro({ template: t.id })} />
+                  <span className="meal-template__name">{t.label}</span>
+                  <span className="meal-template__rule">
+                    P 体重×{t.proteinPerKg.toFixed(1)}g ・ F {t.fatPercent}% ・ C 残り
+                  </span>
+                </label>
               ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            className="button--secondary button--small meal-form__assist"
-            disabled={!weight}
-            onClick={() => weight && setDraft({ ...draft, protein: String(proteinFromWeight(weight, perKg)) })}
-          >
-            体重 × 倍率を P に入れる
-          </button>
-        </div>
+            </div>
+            {!weight || !target ? (
+              <p className="note">体重と基準摂取カロリーを入れると、P・F・C が決まります。</p>
+            ) : (
+              proResult &&
+              proResult.shortKcal > 0 && (
+                <p className="message message--error">
+                  タンパク質と脂質だけでカロリーを {kcal(proResult.shortKcal)} kcal 超えます。基準摂取カロリーを見直してください。
+                </p>
+              )
+            )}
+            <p className="note">P・F・C は、下で個別に直すこともできます。</p>
+          </>
+        )}
+
+        <h3 className="meal-label">PFC</h3>
+        {mode === "free" && (
+          <div className="meal-field-row">
+            <label className="meal-field">
+              <span>タンパク質の倍率(体重あたり)</span>
+              <select value={perKg} onChange={(e) => setPerKg(Number(e.target.value))}>
+                {[...new Set([...PROTEIN_PER_KG_CHOICES, perKg])].map((v) => (
+                  <option key={v} value={v}>
+                    {v} 倍
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="button--secondary button--small meal-form__assist"
+              disabled={!weight}
+              onClick={() => weight && setDraft({ ...draft, protein: String(proteinFromWeight(weight, perKg)) })}
+            >
+              体重 × 倍率を P に入れる
+            </button>
+          </div>
+        )}
         <div className="meal-field-grid">
           {(
             [
@@ -149,21 +239,32 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
             </label>
           ))}
         </div>
-        <div className="buttons">
-          <button
-            type="button"
-            className="button--secondary button--small"
-            disabled={!target}
-            onClick={() => target && setDraft({ ...draft, carbs: String(carbsFromRemainder(target, p, f)) })}
-          >
-            残りのカロリーを C に入れる
-          </button>
-        </div>
+        {mode === "free" && (
+          <div className="buttons">
+            <button
+              type="button"
+              className="button--secondary button--small"
+              disabled={!target}
+              onClick={() => target && setDraft({ ...draft, carbs: String(carbsFromRemainder(target, p, f)) })}
+            >
+              残りのカロリーを C に入れる
+            </button>
+          </div>
+        )}
         <p className="note">
           PFC から計算したカロリー: {kcal(pfcKcal)} kcal
           {target ? `(基準摂取カロリーとの差 ${pfcKcal - target >= 0 ? "+" : "−"}${kcal(Math.abs(pfcKcal - target))} kcal)` : ""}
           {balance && ` ・ P ${Math.round(balance.protein)}% F ${Math.round(balance.fat)}% C ${Math.round(balance.carbs)}%`}
         </p>
+        {fatLow && (
+          <p className="meal-warning" role="status">
+            脂質が基準摂取カロリーの {FAT_MIN_PERCENT}% を下回っています。{FAT_SOURCE}では、脂質の目標量は {FAT_MIN_PERCENT}〜{FAT_MAX_PERCENT}%(エネルギー比)です(
+            <a href={FAT_SOURCE_URL} target="_blank" rel="noopener noreferrer">
+              厚生労働省
+            </a>
+            )。このままでも保存できます。
+          </p>
+        )}
         {error && <p className="message message--error">{error}</p>}
         <div className="buttons">
           <button type="button" disabled={busy || !target} onClick={() => void save()}>

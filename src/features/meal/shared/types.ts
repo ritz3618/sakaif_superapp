@@ -1,4 +1,5 @@
 /** 食事記録の画面とサーバーで共通の型(引き継ぎメモ 13 節) */
+import type { GoalTemplateId } from "./goal";
 
 /** 食事区分。am_snack(朝食と昼食の間)と pm_snack(昼食と夕食の間)は、人ごとにオンオフできる */
 export type SlotId = "breakfast" | "am_snack" | "lunch" | "pm_snack" | "dinner" | "snack";
@@ -79,6 +80,8 @@ export interface Goal extends Nutrients {
   personId: number;
   effectiveFrom: string;
   mode: GoalMode;
+  /** プロモードで選んだテンプレート(自由に設定するモードでは null。手順6) */
+  template?: GoalTemplateId | null;
   weight: number | null;
   bodyFatTarget: number | null;
   proteinPerKg: number | null;
@@ -202,4 +205,30 @@ export interface BarcodeResult {
   code: string;
   foods: Food[];
   off: OffLookup | null;
+}
+
+/** 体重の記録(手順5)。time は日本時間の HH:MM */
+export interface WeightRecord {
+  id: number;
+  personId: number;
+  date: string;
+  time: string;
+  kg: number;
+  bodyFat: number | null;
+  source: "shortcut" | "manual";
+}
+
+/** グラフ用の1日分(摂取カロリーの合計と、その日いちばん早い時刻の体重)。記録の無い値は null */
+export interface TrendDay {
+  date: string;
+  kcal: number | null;
+  /** その日の記録の件数(少ない日は、カロリーが実際より少ない可能性がある) */
+  entries: number;
+  weight: number | null;
+}
+
+/** 記録する人と、その人の食べた量(家族の分をまとめて記録する。13-15) */
+export interface PersonPortion {
+  personId: number;
+  ratio: number;
 }

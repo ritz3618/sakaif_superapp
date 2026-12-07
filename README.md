@@ -26,7 +26,7 @@ src/
     registry*.ts       機能のフォルダを自動で集める
     piyolog/           育児ログ。feature.ts(宣言)/ server.ts / web.tsx / migrations/*.sql
     weather/           さぶーる(天気・気圧。取得部分は server/provider.ts の形で差し替えられる)
-    meal/              食事記録(β版。カロミル風。食品は家族で共有、食べた記録・目標は記録する人ごと。食品成分表と Kalori で探せる。マイメニュー・レシピ・メニューグループ・家族へのコピー・バーコード(家族の食品に無ければ Open Food Facts))
+    meal/              食事記録(β版。カロミル風。食品は家族で共有、食べた記録・目標は記録する人ごと。食品成分表と Kalori で探せる。マイメニュー・レシピ・メニューグループ・家族へのコピー・バーコード(家族の食品に無ければ Open Food Facts)・家族の分をまとめて記録・体重とグラフ・プロモード。Access の外の口 /api/open/meal/ で、体重のショートカットと Claude のコネクタ(写真登録)を受ける)
     stock/             ストック管理(外部のWebアプリを開くカード。行き先を押した人の設定から組み立てる)
     dummy/             ダミー1〜5(ホームのカードを9枚にするための仮の機能)
 src/core/server/widget/scriptable-widget.js   iPhone のウィジェット(Scriptable)の本体。/api/widget/script.js で配信する

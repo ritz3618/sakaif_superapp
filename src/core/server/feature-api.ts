@@ -64,6 +64,14 @@ export interface FeatureServer {
    */
   routes?: (app: Hono<AppBindings>, feature: FeatureMeta) => void;
   /**
+   * /api/open/<機能ID>/ の下に、Cloudflare Access の外に置く口を追加する(ログイン確認を通らない。iPhone のショートカットや
+   * Claude のコネクタなど、ログイン画面を通れないところから呼ぶため)。
+   * 共通部分は、だれからのリクエストかを確かめない。機能が自分で、長い合言葉などで確かめること。
+   * 確かめた人の情報は openFeatureContext(c, userId) で取る。返す値は最小限にする。
+   * Access の設定で、パス api/open/* を対象から外す必要がある(手順は docs/cloudflare-setup.md)。
+   */
+  publicRoutes?: (app: Hono<AppBindings>, feature: FeatureMeta) => void;
+  /**
    * iPhone のウィジェットに載せる値(feature.ts の widget で宣言した項目とグラフ)。
    * ウィジェットが更新するたびに呼ばれる(1人あたり1時間に数回)。ctx.user は、ウィジェットの合言葉の持ち主。
    * 返す値は最小限にする(合言葉で守っているが、Cloudflare Access の外にある口から返すため)。
@@ -100,6 +108,16 @@ export async function listFamilyUsers(db: D1Database): Promise<FamilyUser[]> {
 /** 機能のAPIのハンドラーの中で、ログイン中のユーザー・設定などをまとめて取り出す。 */
 export function featureContext(c: Context<AppBindings>): FeatureRequestContext {
   return c.get("featureContext") as FeatureRequestContext;
+}
+
+/**
+ * Access の外の口(publicRoutes)のハンドラーの中で、機能が確かめた人(userId)として、設定などをまとめて取り出す。
+ * その人がいなければ null。
+ */
+export async function openFeatureContext(c: Context<AppBindings>, userId: number): Promise<FeatureRequestContext | null> {
+  const make = c.get("openContext") as ((userId: number) => Promise<FeatureRequestContext | null>) | undefined;
+  if (!make) throw new Error("openFeatureContext は publicRoutes の中だけで使えます");
+  return make(userId);
 }
 
 /** 機能のサーバー側の宣言を書くための関数(型を付けるだけ)。 */

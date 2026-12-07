@@ -2,6 +2,7 @@
  * 食事記録の設定画面に足す欄: 記録する人(13-2)。
  * - ログインする家族は自動で並ぶ。子などログインしない人は、ここで追加する(権限の差は無い)。
  * - 名前の変更と、間食の枠(朝食と昼食の間・昼食と夕食の間)のオンオフは人ごと(13-10)。
+ * ほかのアプリから使う合言葉(体重のショートカット・Claude のコネクタ。手順5・6)。
  * あわせて、使っている外部のデータの出典を並べる(Open Food Facts は、設定などの画面にも出典とライセンスのリンクを求めている)。
  */
 import { useCallback, useEffect, useState } from "react";
@@ -10,8 +11,9 @@ import type { Person } from "../shared/types";
 import { KALORI_SOURCE, MEXT_SOURCE } from "../shared/sources";
 import { errorText } from "./format";
 import { OffSourceLine } from "./SourceNote";
+import { AccessKeys } from "./AccessKeys";
 
-export function SettingsPanel({ apiFetch }: FeatureScreenProps) {
+export function SettingsPanel({ apiFetch, feature }: FeatureScreenProps) {
   const [people, setPeople] = useState<Person[] | null>(null);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [name, setName] = useState("");
@@ -107,6 +109,7 @@ export function SettingsPanel({ apiFetch }: FeatureScreenProps) {
         </button>
       </div>
       {error && <p className="message message--error">{error}</p>}
+      <AccessKeys apiFetch={apiFetch} featureId={feature.id} />
       <h3 className="settings-group">データの出典</h3>
       <div className="meal-sources">
         <p>

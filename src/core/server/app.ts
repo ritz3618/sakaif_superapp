@@ -3,6 +3,7 @@
  *
  * - /pwa/<対象>/...     manifest とアイコン(ログイン確認なし。秘密情報は含まない)
  * - /api/widget/...     iPhone のウィジェット(Access の外。合言葉で守る。routes/widget-routes.ts)
+ * - /api/open/<機能ID>/... 各機能の Access の外の口(機能が自分で合言葉などで守る。FeatureServer.publicRoutes)
  * - /api/core/...       共通部分のAPI
  * - /api/f/<機能ID>/... 各機能のAPI
  * - それ以外             画面(index.html の先頭部分を、開いた画面用に書き換えて返す)
@@ -110,6 +111,34 @@ export function createApp(deps: AppDependencies): Hono<AppBindings> {
 
   // ---- iPhone のウィジェット(Access の外に置く口。合言葉で守る。ログイン確認より前に置く) ----
   registerWidgetPublicRoutes(app, { features: deps.features, servers: deps.servers, registry: deps.registry });
+
+  // ---- 各機能の Access の外の口(ログイン確認より前に置く。機能が自分で合言葉などで確かめる) ----
+  for (const { meta, server } of deps.servers) {
+    if (!server.publicRoutes) continue;
+    const sub = new Hono<AppBindings>();
+    sub.use("*", async (c, next) => {
+      c.set("openContext", async (userId: number) => {
+        const row = await c.env.DB.prepare("SELECT id, email, display_name FROM core_users WHERE id = ?")
+          .bind(userId)
+          .first<{ id: number; email: string; display_name: string | null }>();
+        if (!row) return null;
+        return {
+          env: c.env,
+          db: c.env.DB,
+          user: { id: row.id, email: row.email, displayName: row.display_name },
+          feature: meta,
+          settings: featureSettings(c.env.DB, deps.registry, meta.id),
+          data: sharedData(c.env.DB, ownedSources(meta)),
+        };
+      });
+      await next();
+    });
+    server.publicRoutes(sub, meta);
+    sub.all("*", (c) => c.json({ error: "見つかりません" }, 404));
+    app.route(`/api/open/${meta.id}`, sub);
+  }
+  // 口を持たない機能の /api/open/... も、ログイン確認の前に「見つかりません」で返す(ログイン画面を出さない)
+  app.all("/api/open/*", (c) => c.json({ error: "見つかりません" }, 404));
 
   // ---- ログイン確認(ここから下はログイン済みのみ) ----
   app.use("*", async (c, next) => {

@@ -25,5 +25,7 @@ export interface AppBindings {
     user: User;
     /** 機能のAPI(/api/f/<機能ID>/...)の中だけで使う。feature-api の featureContext(c) で取り出す。 */
     featureContext: unknown;
+    /** Access の外の口(/api/open/<機能ID>/...)の中だけで使う。feature-api の openFeatureContext(c, userId) で使う。 */
+    openContext: unknown;
   };
 }
