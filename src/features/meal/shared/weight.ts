@@ -24,7 +24,7 @@ export interface WeightSample {
 }
 
 const DATE_TIME =
-  /(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?(?:[T\s]+(\d{1,2})[:時](\d{2})(?::(\d{2})(?:\.\d+)?)?分?)?\s*(Z|[+-]\d{2}:?\d{2})?/;
+  /(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?(?:[T\s]+(午前|午後|AM\s*|PM\s*)?(\d{1,2})[:時](\d{2})(?::(\d{2})(?:\.\d+)?)?分?(\s*[AP]M)?)?\s*(Z|[+-]\d{2}:?\d{2})?/i;
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -32,8 +32,15 @@ const pad = (n: number) => String(n).padStart(2, "0");
 export function toJstMinute(text: string): string | null {
   const m = DATE_TIME.exec(text);
   if (!m) return null;
-  const [, y, mo, d, h = "0", mi = "0", s = "0", zone] = m;
-  const fields = [Number(y), Number(mo), Number(d), Number(h), Number(mi), Number(s)] as const;
+  const [, y, mo, d, before, rawH = "0", mi = "0", s = "0", after, rawZone] = m;
+  const zone = rawZone?.toUpperCase();
+  // 12時間表示の iPhone は「午前7:12」「7:12 PM」の形で送るので、24時間に直す
+  const half = (before ?? after ?? "").trim().toUpperCase();
+  let h = Number(rawH);
+  if (half && h > 12) return null;
+  if (half === "午後" || half === "PM") h = (h % 12) + 12;
+  else if (half === "午前" || half === "AM") h = h % 12;
+  const fields = [Number(y), Number(mo), Number(d), h, Number(mi), Number(s)] as const;
   if (fields[1] < 1 || fields[1] > 12 || fields[2] < 1 || fields[2] > 31 || fields[3] > 23 || fields[4] > 59) return null;
   // いったん「その時刻を UTC とみなした値」を作り、時差を引いて本当の UTC にしてから、日本時間(+9時間)に直す
   let offsetMin = JST_OFFSET_MIN;
