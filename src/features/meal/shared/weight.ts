@@ -73,6 +73,12 @@ export function toKg(value: unknown): number | null {
   return kg >= WEIGHT_MIN && kg <= WEIGHT_MAX ? kg : null;
 }
 
+/** 1行を「日時の部分」と「そのあと」に分ける(歩数などの読み取りでも使う)。日時が無ければ null */
+export function splitDateLine(line: string): { at: string; rest: string } | null {
+  const m = DATE_TIME.exec(line);
+  return m ? { at: m[0], rest: line.slice(m.index + m[0].length) } : null;
+}
+
 function sampleOf(at: unknown, kg: unknown): WeightSample | null {
   const measuredAt = typeof at === "string" ? toJstMinute(at) : null;
   const value = toKg(kg);

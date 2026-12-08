@@ -656,10 +656,20 @@
 }
 
 .meal-food__kcal {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
   font-size: var(--font-sm);
   font-weight: 700;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+/* 履歴: 「＋」で記録する量(前回の量) */
+.meal-food__ratio {
+  color: var(--muted);
+  font-size: var(--font-xs);
+  font-weight: 400;
 }
 
 /* ---- 追加・詳細・目標 ---- */
@@ -1915,4 +1925,130 @@
 .meal-field__error {
   color: var(--danger);
   font-size: var(--font-sm);
+}
+
+/* ---- 食品を探す画面: 一覧の右の「＋」(押すとすぐ記録する) と、記録したことを知らせる帯 ---- */
+[data-feature="meal"] .meal-add-button {
+  position: relative;
+  flex: none;
+  align-self: center;
+  width: 36px;
+  height: 36px;
+  min-height: 0;
+  margin-left: 8px;
+  padding: 0;
+  border: 2px solid var(--feature-color);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--feature-color);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+[data-feature="meal"] .meal-add-button--done {
+  border-color: var(--meal-ok);
+  background: var(--meal-ok);
+  color: var(--surface);
+}
+
+[data-feature="meal"] .meal-add-button:disabled {
+  opacity: 0.4;
+}
+
+.meal-add-button__count {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: var(--feature-color);
+  color: var(--surface);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.meal-food-row--edit .meal-add-button + .meal-food-row__edit {
+  margin-left: 0;
+}
+
+.meal-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  z-index: 20;
+  max-width: calc(100% - 32px);
+  margin: 0;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: var(--font-sm);
+  transform: translateX(-50%);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+}
+
+/* ---- 1日の画面: 消費カロリーの目安 ---- */
+[data-feature="meal"] .meal-energy {
+  margin-top: 12px;
+}
+
+.meal-energy--loading {
+  min-height: 160px;
+}
+
+[data-feature="meal"] .meal-energy__title {
+  margin: 0 0 8px;
+  font-size: var(--font-md);
+}
+
+.meal-energy__list {
+  margin: 0;
+}
+
+.meal-energy__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.meal-energy__row dt {
+  font-size: var(--font-sm);
+  font-weight: 700;
+}
+
+/* 値は見出しと同じ行の右、説明はその下の行に幅いっぱいで出す */
+.meal-energy__row dd {
+  display: contents;
+  margin: 0;
+}
+
+.meal-energy__row small {
+  flex-basis: 100%;
+  margin-top: 2px;
+}
+
+.meal-energy__row strong {
+  font-size: var(--font-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-energy__row small {
+  color: var(--muted);
+  font-size: var(--font-xs);
+}
+
+.meal-energy__row--missing small {
+  margin-top: 4px;
+}
+
+[data-feature="meal"] .meal-energy__foot {
+  margin: 8px 0 0;
+  font-size: var(--font-xs);
 }

@@ -4,7 +4,10 @@
  * バーコード(13-14): 検索の横のボタンでカメラを開き、読めたら自前の食品から探す。1件ならそのまま選ぶ。
  * 家族の食品に無ければ、サーバーが Open Food Facts も探す。見つかれば、値を確かめて直してから食品として登録する画面を開く。
  * それでも無ければ、そのあと選んだ食品(検索・手入力・Kalori)にバーコードを結びつける(次からはすぐ出る)。
- * タブ: マイメニュー(家族が作った食品とメニューグループ。13-13)/ 検索(家族の食品と食品成分表。あわせて kalori の外食・コンビニの商品も毎回自動で探して下に並べる)/ 履歴(その人が記録した食品。新しい順・同じ食品は最新の1件)。
+ * タブ: マイメニュー(家族が作った食品とメニューグループ。13-13)/ 履歴(その人が記録した食品。新しい順・同じ食品は最新の1件)/ 検索(家族の食品と食品成分表。あわせて kalori の外食・コンビニの商品も毎回自動で探して下に並べる)。
+ * カロミルに合わせて(ユーザー指定 2026-12-09): タブの並びは マイメニュー・履歴・検索 で、初めは「履歴」。探す欄は履歴と検索で共通で、履歴では履歴の中を名前で絞る。
+ * 一覧の右の「＋」を押すと、その量(履歴は前回の量、ほかは基準量)ですぐ記録し、この画面に残る(続けて記録できる)。
+ * 記録する人は、上の「記録する人」で選ぶ(初めは開いていた人だけ。家族を選ぶと、＋1回で全員の分を記録する)。行そのものを押すと、量を決める画面を開く。
  * kalori の結果は保存しない。記録したときだけ記録として保存する(サーバーが kalori から読み直す。規約 第4条の2)。
  * 自分(ログインしている人)が記録したことのある kalori の商品は、自前の検索にも「記録したことあり」の印を付けて出す
  * (規約 第4条の2第2項の「本人が同じ商品を再び記録するための候補」。13-12)。同じ商品は kalori の段には重ねて出さない。
@@ -32,7 +35,7 @@ import type {
 } from "../shared/types";
 import { dayHref } from "./DayView";
 import { FoodForm } from "./FoodForm";
-import { FoodRow } from "./FoodRow";
+import { FoodRow, AddButton, type AddState } from "./FoodRow";
 import { MyMenuTab } from "./MyMenu";
 import { baseText, errorText, grams, kcal, KIND_LABELS, queryId, queryParam, shortDate, slotForNow } from "./format";
 import { BarcodeScanner } from "./BarcodeScanner";
@@ -69,7 +72,7 @@ function kaloriNutrients(item: KaloriItem): Nutrients {
   return { kcal: item.kcal ?? 0, protein: item.protein ?? 0, fat: item.fat ?? 0, carbs: item.carbs ?? 0 };
 }
 
-function KaloriRow({ item, onPick }: { item: KaloriItem; onPick(): void }) {
+function KaloriRow({ item, onPick, onAdd, addState }: { item: KaloriItem; onPick(): void; onAdd?(): void; addState?: AddState }) {
   const unknown = item.kcal === null || item.protein === null || item.fat === null || item.carbs === null;
   const n = kaloriNutrients(item);
   return (
@@ -91,9 +94,13 @@ function KaloriRow({ item, onPick }: { item: KaloriItem; onPick(): void }) {
       <a className="meal-kalori-row__link" href={item.url} target="_blank" rel="noopener noreferrer" aria-label={`${item.name}の Kalori のページ`}>
         Kalori
       </a>
+      {onAdd && <AddButton name={item.name} state={addState} onAdd={onAdd} />}
     </li>
   );
 }
+
+/** 記録したことを知らせる帯の表示時間 */
+const TOAST_MS = 2500;
 
 /** 何品かを並べる画面の出典(画面に1か所。食品成分表と kalori) */
 export function PortionSources({ items }: { items: readonly Pick<Food, "kind">[] }) {
@@ -144,7 +151,13 @@ export function AddFood({
   const date = picker ? "" : (queryParam("date") ?? "");
   const slotParam = queryParam("slot");
   const [slot, setSlot] = useState<SlotId>(isSlotId(slotParam) ? slotParam : slotForNow());
-  const [tab, setTab] = useState<Tab>(() => (!picker && queryParam("tab") === "my" ? "my" : "search"));
+  const [tab, setTab] = useState<Tab>(() => {
+    const asked = queryParam("tab");
+    if (!picker && asked === "my") return "my";
+    if (asked === "search") return "search";
+    // 初めは履歴(カロミルと同じ)。履歴の無い開き方(材料を選ぶ部品で人がいない)は検索
+    return personId ? "history" : "search";
+  });
   const [group, setGroup] = useState<{ group: MenuGroup; checked: boolean[] } | null>(null);
   const [historyTab, setHistoryTab] = useState("all");
   const [history, setHistory] = useState<HistoryItem[] | null>(null);
@@ -164,6 +177,11 @@ export function AddFood({
   // 家族の分をまとめて記録する(13-15)。初めは開いていた人だけ
   const [people, setPeople] = useState<Person[]>([]);
   const [choice, setChoice] = useState<PeopleChoice>(() => initialChoice(picker ? null : personId));
+  // 「＋」ですぐ記録したもの(行ごとの回数)と、記録中の行、知らせる帯
+  const [added, setAdded] = useState<ReadonlyMap<string, number>>(new Map());
+  const [adding, setAdding] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
   // この画面を開いている間だけ、kalori の結果を覚えておく(同じ語で何度も呼ばないように。規約で認められた一時的な保持)
   const kaloriCache = useRef(new Map<string, KaloriState>());
 
@@ -183,10 +201,10 @@ export function AddFood({
     };
   }, [apiFetch, picker]);
 
-  // 入力が止まってから、自前の食品を探す
+  // 入力が止まってから、自前の食品を探す(検索のタブのときだけ。履歴のタブでは履歴の中を絞る)
   useEffect(() => {
     const query = q.trim();
-    if (!query) {
+    if (!query || tab !== "search") {
       setFoods(null);
       setKalori(null);
       return;
@@ -208,7 +226,7 @@ export function AddFood({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [apiFetch, q]);
+  }, [apiFetch, q, tab]);
 
   const searchKalori = async (query: string, more = false) => {
     const cached = kaloriCache.current.get(query);
@@ -253,31 +271,43 @@ export function AddFood({
   // 入力が止まったら、自前の検索とあわせて kalori も毎回自動で探す(同じ語は画面を開いている間の覚えから出す)
   useEffect(() => {
     const query = q.trim();
-    if (!isKaloriQuery(query) || kalori?.query === query) return;
+    if (tab !== "search" || !isKaloriQuery(query) || kalori?.query === query) return;
     const timer = window.setTimeout(() => void searchKalori(query), KALORI_DELAY_MS);
     return () => window.clearTimeout(timer);
-    // searchKalori は毎回作り直すので、依存に入れない(入力が変わったときだけ動く)
-  }, [q]);
+    // searchKalori は毎回作り直すので、依存に入れない(入力かタブが変わったときだけ動く)
+  }, [q, tab]);
 
-  // 履歴
+  // 履歴(探す欄に入れた語で、履歴の中を絞る。入力が止まってから読む)
+  const historyQuery = tab === "history" ? q.trim() : "";
   useEffect(() => {
     if (tab !== "history" || !personId) return;
     let cancelled = false;
-    setHistory(null);
     const slots = HISTORY_TABS.find((t) => t.id === historyTab)?.slots ?? [];
-    void (async () => {
-      try {
-        const response = await apiFetch(`/history?person=${personId}${slots.length ? `&slots=${slots.join(",")}` : ""}`);
-        const result = (await response.json()) as { items: HistoryItem[] };
-        if (!cancelled) setHistory(result.items);
-      } catch (e) {
-        if (!cancelled) setError(errorText(e));
-      }
-    })();
+    const params = new URLSearchParams({ person: String(personId) });
+    if (slots.length) params.set("slots", slots.join(","));
+    if (historyQuery) params.set("q", historyQuery);
+    const timer = window.setTimeout(
+      async () => {
+        try {
+          const response = await apiFetch(`/history?${params}`);
+          const result = (await response.json()) as { items: HistoryItem[] };
+          if (!cancelled) {
+            setHistory(result.items);
+            setError(null);
+          }
+        } catch (e) {
+          if (!cancelled) setError(errorText(e));
+        }
+      },
+      historyQuery ? 300 : 0,
+    );
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [apiFetch, historyTab, personId, tab]);
+  }, [apiFetch, historyTab, personId, tab, historyQuery]);
+
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
   const back = picker || !personId || !date ? "" : dayHref(featureId, date, personId);
   // 左上の戻るボタンは、開いていた日の画面へ(部品として置かれたときは、外側の画面に任せる)
@@ -363,6 +393,48 @@ export function AddFood({
     setError(null);
     setPicked(next);
   };
+
+  // 「＋」で記録する人(画面の人の並びの順)。家族がいなければ、開いていた人だけ(空の並び)
+  const quickPeople = people.length > 1 ? people.filter((p) => choice.has(p.id)) : [];
+  const noOneChosen = people.length > 1 && quickPeople.length === 0;
+  const addState = (key: string): AddState => ({ busy: adding === key, count: added.get(key) ?? 0, disabled: noOneChosen || (adding !== null && adding !== key) });
+
+  /** 「＋」: この量ですぐ記録して、この画面に残る */
+  const quickAdd = async (key: string, target: { foodId: number } | { kaloriId: number }, name: string, rowRatio: number) => {
+    if (!personId || noOneChosen) return;
+    setAdding(key);
+    setError(null);
+    try {
+      const ids = quickPeople.map((p) => p.id);
+      const view = ids.length === 0 || ids.includes(personId) ? personId : ids[0]!;
+      const response = await apiFetch("/entries", {
+        method: "POST",
+        body: JSON.stringify({
+          personId: view,
+          date,
+          slot,
+          ratio: rowRatio,
+          ...target,
+          barcode: pendingBarcode,
+          ...(ids.length > 0 ? { people: ids.map((id) => ({ personId: id, ratio: rowRatio })) } : {}),
+        }),
+      });
+      const next = (await response.json()) as DayState;
+      // 開いていた人の日の画面の覚えを新しくする(ほかの人の分だけなら、覚えは変えない)
+      if (view === personId) onAdded?.(next);
+      if (pendingBarcode) setBarcode(null);
+      setAdded((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1));
+      const who = quickPeople.length > 1 ? `(${quickPeople.map((p) => (p.isSelf ? "自分" : p.name)).join("・")})` : "";
+      setToast(`${name}を${slotName}に記録しました${who}`);
+      window.clearTimeout(toastTimer.current);
+      toastTimer.current = window.setTimeout(() => setToast(null), TOAST_MS);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setAdding(null);
+    }
+  };
+  const canQuickAdd = !picker && !!personId;
 
   if (picked) {
     const base = picked.type === "food" ? picked.food : kaloriNutrients(picked.item);
@@ -564,12 +636,13 @@ export function AddFood({
         </h2>
         )}
       </div>
+      {!picker && <PeoplePicker people={people} choice={choice} onChange={setChoice} />}
       <nav className="meal-segment" aria-label="探し方">
         {(
           [
-            ["search", "検索"],
-            ["history", "履歴"],
             ["my", "マイメニュー"],
+            ["history", "履歴"],
+            ["search", "検索"],
           ] as const
         )
           .filter(([id]) => id !== "history" || personId)
@@ -585,6 +658,30 @@ export function AddFood({
           </button>
         ))}
       </nav>
+
+      {(tab === "history" || (tab === "search" && !manual && !offProduct)) && (
+        <div className="meal-search-row">
+          <input
+            type="search"
+            className="meal-search"
+            placeholder={tab === "history" ? "履歴から探す(例: ごはん)" : "食品名で探す(例: ごはん、サラダチキン)"}
+            value={q}
+            enterKeyHint="search"
+            aria-label={tab === "history" ? "履歴から探す" : "食品名で探す"}
+            onChange={(e) => setQ(e.target.value)}
+          />
+          <button
+            type="button"
+            className="button--secondary meal-search-row__scan"
+            onClick={() => {
+              setTab("search");
+              setScanning(true);
+            }}
+          >
+            バーコード
+          </button>
+        </div>
+      )}
 
       {tab === "my" && (
         <MyMenuTab
@@ -614,15 +711,20 @@ export function AddFood({
           </nav>
           {error && <p className="message message--error">{error}</p>}
           {!history && !error && <p className="note">読み込み中…</p>}
-          {history && history.length === 0 && <p className="note">まだ記録がありません。</p>}
+          {history && history.length === 0 && (
+            <p className="note">{historyQuery ? `履歴に「${historyQuery}」はありません。「検索」のタブで探せます。` : "まだ記録がありません。"}</p>
+          )}
           {history && history.length > 0 && (
             <ul className="meal-foods">
               {history.map((h) => (
                 <FoodRow
                   key={h.food.id}
                   food={h.food}
-                  note={`前回 ${shortDate(h.date)} ${h.ratio}%`}
+                  note={`前回 ${shortDate(h.date)}`}
+                  ratio={h.ratio}
                   onPick={() => pick({ type: "food", food: h.food }, h.ratio)}
+                  onAdd={canQuickAdd ? () => void quickAdd(`f${h.food.id}`, { foodId: h.food.id }, h.food.name, h.ratio) : undefined}
+                  addState={addState(`f${h.food.id}`)}
                 />
               ))}
             </ul>
@@ -658,20 +760,6 @@ export function AddFood({
       )}
       {tab === "search" && !manual && !offProduct && (
         <>
-          <div className="meal-search-row">
-            <input
-              type="text"
-              className="meal-search"
-              placeholder="食品名で探す(例: ごはん、サラダチキン)"
-              value={q}
-              enterKeyHint="search"
-              autoFocus={!barcode}
-              onChange={(e) => setQ(e.target.value)}
-            />
-            <button type="button" className="button--secondary meal-search-row__scan" onClick={() => setScanning(true)}>
-              バーコード
-            </button>
-          </div>
           {barcode && (
             <div className="panel meal-barcode" role="status">
               {barcode.foods === null && <p className="note">バーコード {barcode.code} を探しています…</p>}
@@ -680,7 +768,13 @@ export function AddFood({
                   <h3 className="meal-label">バーコード {barcode.code} の商品(選んでください)</h3>
                   <ul className="meal-foods">
                     {barcode.foods.map((f) => (
-                      <FoodRow key={f.id} food={f} onPick={() => pick({ type: "food", food: f })} />
+                      <FoodRow
+                        key={f.id}
+                        food={f}
+                        onPick={() => pick({ type: "food", food: f })}
+                        onAdd={canQuickAdd ? () => void quickAdd(`f${f.id}`, { foodId: f.id }, f.name, 100) : undefined}
+                        addState={addState(`f${f.id}`)}
+                      />
                     ))}
                   </ul>
                 </>
@@ -715,7 +809,14 @@ export function AddFood({
           {foods && foods.query === query && foods.foods.length > 0 && (
             <ul className="meal-foods">
               {foods.foods.map((f) => (
-                <FoodRow key={f.id} food={f} recorded={f.kind === "kalori"} onPick={() => pick({ type: "food", food: f })} />
+                <FoodRow
+                  key={f.id}
+                  food={f}
+                  recorded={f.kind === "kalori"}
+                  onPick={() => pick({ type: "food", food: f })}
+                  onAdd={canQuickAdd ? () => void quickAdd(`f${f.id}`, { foodId: f.id }, f.name, 100) : undefined}
+                  addState={addState(`f${f.id}`)}
+                />
               ))}
             </ul>
           )}
@@ -739,7 +840,13 @@ export function AddFood({
               {kaloriItems.length > 0 && (
                 <ul className="meal-foods">
                   {kaloriItems.map((item) => (
-                    <KaloriRow key={item.id} item={item} onPick={() => pick({ type: "kalori", item })} />
+                    <KaloriRow
+                      key={item.id}
+                      item={item}
+                      onPick={() => pick({ type: "kalori", item })}
+                      onAdd={canQuickAdd ? () => void quickAdd(`k${item.id}`, { kaloriId: item.id }, item.name, 100) : undefined}
+                      addState={addState(`k${item.id}`)}
+                    />
                   ))}
                 </ul>
               )}
@@ -797,6 +904,11 @@ export function AddFood({
             pick({ type: "food", food });
           }}
         />
+      )}
+      {toast && (
+        <p className="meal-toast" role="status">
+          {toast}
+        </p>
       )}
     </div>
   );

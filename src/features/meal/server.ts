@@ -4,7 +4,7 @@
  *   GET /day?date=&person=(1日の状態)
  *   POST /entries・GET /entries/:id・PATCH /entries/:id・DELETE /entries/:id(食べた記録)
  *   GET /foods/search?q=・POST /foods・GET /foods/:id・PATCH /foods/:id(食品。家族で共有。食品成分表を含む)
- *   GET /history?person=&slots=(その人の履歴。同じ食品は最新の1件)
+ *   GET /history?person=&slots=&q=(その人の履歴。同じ食品は最新の1件。q で名前を絞る)
  *   GET /kalori/search?q=&offset=&release=(kalori の外食・コンビニの検索。食品の検索のたびに画面が自動で呼ぶ。結果は保存しない)
  *   GET /goal?person=・PUT /goal(目標)
  *   GET /people・POST /people・PATCH /people/:id・DELETE /people/:id(記録する人。タブは本人が先頭)
@@ -21,6 +21,7 @@
  *   手順6: PUT /goal は mode(free / pro)と template(プロモードのテンプレート)も受け取る。
  * Access の外の口(/api/open/<機能ID>/。合言葉を Authorization: Bearer で送る):
  *   POST /weights(iPhone のショートカットが、ヘルスケアの体重を送る)
+ *   POST /activity?type=steps|distance|active(同じく、歩数・歩行の距離・アクティブエネルギーの1日の合計を送る。合言葉は体重と同じ)
  *   POST /mcp(Claude のコネクタ。栄養成分表示の写真から読んだ値を、家族の食品に登録する)
  * 権限の差は設けない(13-2): 家族のだれの記録でも、ログインしている人が読み書きできる。
  */
@@ -33,7 +34,9 @@ import { BODY_FAT_MAX, BODY_FAT_MIN, parseWeightSamples, toKg, WEIGHT_SAMPLES_MA
 import { isGoalTemplateId } from "./shared/goal";
 import { CHEAT_CARBS_PER_KG_MAX, CHEAT_CARBS_PER_KG_MIN, commonGoalOn, DEFAULT_CHEAT_CARBS_PER_KG, WEEKDAY_LABELS } from "./shared/plan";
 import { DEFAULT_TDEE_PERIOD, TDEE_PERIODS } from "./shared/analysis";
-import { bodyProfileOf, buildAnalysis, dayGoal } from "./server/analysis";
+import { bodyProfileOf, buildAnalysis, buildEnergy, dayGoal } from "./server/analysis";
+import { saveActivity } from "./server/activity";
+import { ACTIVITY_SAMPLES_MAX, isActivityLevel, isActivityType, parseActivitySamples } from "./shared/activity";
 import { accessKeyStatus, bearerKey, isKeyPurpose, issueAccessKey, revokeAccessKey, userForAccessKey } from "./server/keys";
 import { handleMcpRequest } from "./server/mcp";
 import { mealMcpTools, MCP_INSTRUCTIONS } from "./server/mcp-tools";
@@ -394,7 +397,9 @@ export default defineFeatureServer({
       const personId = await personOr404(ctx, c.req.query("person"));
       if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
       const slots = (c.req.query("slots") ?? "").split(",").filter(isSlotId) as SlotId[];
-      return c.json({ items: await listHistory(ctx.db, personId, slots.length > 0 ? slots : null) });
+      // q があれば、履歴の中を名前で絞る(検索のタブと同じ決まり)
+      const q = (c.req.query("q") ?? "").trim().slice(0, 100);
+      return c.json({ items: await listHistory(ctx.db, personId, slots.length > 0 ? slots : null, 50, q) });
     });
 
     // kalori の外食・コンビニの検索。結果は保存しない(規約)。キーが無ければ configured: false を返す(画面が登録の案内を出す)
@@ -676,6 +681,18 @@ export default defineFeatureServer({
       return c.json(await buildAnalysis(ctx.db, person, period, jstDate(new Date())));
     });
 
+    // 1日の画面の「消費カロリーの目安」(推定基礎代謝・推定維持カロリー・歩行・実測)
+    app.get("/energy", async (c) => {
+      const ctx = featureContext(c);
+      const personId = await personOr404(ctx, c.req.query("person"));
+      const person = personId === null ? null : await getPerson(ctx.db, personId);
+      if (!person) return c.json({ error: "記録する人が見つかりません" }, 404);
+      const today = jstDate(new Date());
+      const date = c.req.query("date") ?? today;
+      if (!isDate(date)) return c.json({ error: "日付が正しくありません" }, 400);
+      return c.json(await buildEnergy(ctx.db, person, date, today));
+    });
+
     // ---- 体重(手順5) ----
 
     app.get("/weights", async (c) => {
@@ -768,7 +785,16 @@ export default defineFeatureServer({
       const ctx = featureContext(c);
       const id = idParam(c.req.param("id"));
       if (id === null || !(await getPerson(ctx.db, id))) return c.json({ error: "記録する人が見つかりません" }, 404);
-      const input = await body<{ name: string; snackAm: boolean; snackPm: boolean; sex: unknown; birthDate: unknown; heightCm: unknown; bmrFormula: unknown }>(c);
+      const input = await body<{
+        name: string;
+        snackAm: boolean;
+        snackPm: boolean;
+        sex: unknown;
+        birthDate: unknown;
+        heightCm: unknown;
+        bmrFormula: unknown;
+        activityLevel: unknown;
+      }>(c);
       let name: string | undefined;
       if (input.name !== undefined) {
         const clean = cleanText(input.name, MAX_PERSON_NAME);
@@ -777,7 +803,7 @@ export default defineFeatureServer({
       }
       const flag = (v: unknown) => (typeof v === "boolean" ? v : undefined);
       // 基礎代謝の計算に使う体のデータ(空にもできる。第二段階)
-      const body2: { sex?: string | null; birthDate?: string | null; heightCm?: number | null; bmrFormula?: string | null } = {};
+      const body2: { sex?: string | null; birthDate?: string | null; heightCm?: number | null; bmrFormula?: string | null; activityLevel?: string | null } = {};
       if (input.sex !== undefined) {
         if (input.sex !== null && input.sex !== "male" && input.sex !== "female") return c.json({ error: "性別が正しくありません" }, 400);
         body2.sex = input.sex;
@@ -796,6 +822,10 @@ export default defineFeatureServer({
       if (input.bmrFormula !== undefined) {
         if (input.bmrFormula !== "mifflin" && input.bmrFormula !== "katch") return c.json({ error: "基礎代謝の式が正しくありません" }, 400);
         body2.bmrFormula = input.bmrFormula;
+      }
+      if (input.activityLevel !== undefined) {
+        if (!isActivityLevel(input.activityLevel)) return c.json({ error: "身体活動レベルが正しくありません" }, 400);
+        body2.activityLevel = input.activityLevel;
       }
       await updatePerson(ctx.db, id, { name, snackAm: flag(input.snackAm), snackPm: flag(input.snackPm), ...body2 });
       return c.json(await peopleFor(ctx));
@@ -836,6 +866,32 @@ export default defineFeatureServer({
           samples.length === 0
             ? "体重が見つかりませんでした(日時と kg の値を、1行に1件で送ってください)"
             : `${samples.length}件を受け取りました${latest ? `(いちばん新しい値: ${latest.measuredAt.replace("T", " ")} ${latest.kg} kg)` : ""}`,
+      });
+    });
+
+    // 同じショートカットが、ヘルスケアの歩数などを送る(1日ごとの合計。体重と同じ合言葉)
+    app.post("/activity", async (c) => {
+      const userId = await userForAccessKey(c.env.DB, "weight", bearerKey(c.req.header("Authorization")));
+      const ctx = userId === null ? null : await openFeatureContext(c, userId);
+      if (!ctx) return c.json({ error: "合言葉が正しくありません" }, 401);
+      const type = c.req.query("type") ?? "steps";
+      if (!isActivityType(type)) return c.json({ error: "type は steps・distance・active のどれかにしてください" }, 400);
+      const contentType = c.req.header("Content-Type") ?? "";
+      const raw = contentType.includes("application/json") ? await c.req.json().catch(() => null) : await c.req.text();
+      const { samples, skipped } = parseActivitySamples(type, raw);
+      if (samples.length > ACTIVITY_SAMPLES_MAX) return c.json({ error: `1回に送れるのは ${ACTIVITY_SAMPLES_MAX} 日分までです` }, 400);
+      const self = (await peopleFor(ctx)).find((p) => p.isSelf);
+      if (!self) return c.json({ error: "記録する人が見つかりません" }, 404);
+      await saveActivity(ctx.db, self.id, type, samples, "shortcut", ctx.user.id);
+      const latest = samples.at(-1);
+      const unit = type === "steps" ? "歩" : type === "distance" ? " km" : " kcal";
+      return c.json({
+        saved: samples.length,
+        skipped,
+        message:
+          samples.length === 0
+            ? "値が見つかりませんでした(日付と値を、1行に1日で送ってください)"
+            : `${samples.length}日分を受け取りました${latest ? `(${latest.date}: ${latest.value.toLocaleString("ja-JP")}${unit})` : ""}`,
       });
     });
 

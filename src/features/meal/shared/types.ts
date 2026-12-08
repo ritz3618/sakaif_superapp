@@ -1,5 +1,6 @@
 /** 食事記録の画面とサーバーで共通の型(引き継ぎメモ 13 節) */
 import type { GoalTemplateId } from "./goal";
+import type { ActivityLevel } from "./activity";
 
 /** 食事区分。am_snack(朝食と昼食の間)と pm_snack(昼食と夕食の間)は、人ごとにオンオフできる */
 export type SlotId = "breakfast" | "am_snack" | "lunch" | "pm_snack" | "dinner" | "snack";
@@ -125,6 +126,43 @@ export interface BodyProfile {
   birthDate: string | null;
   heightCm: number | null;
   bmrFormula: BmrFormula;
+  /** 推定維持カロリーに使う身体活動レベル */
+  activityLevel: ActivityLevel;
+}
+
+/** その日の歩数など(ヘルスケアから受け取った、1日の合計) */
+export interface ActivityDay {
+  date: string;
+  steps: number | null;
+  distanceKm: number | null;
+  activeKcal: number | null;
+  /** 最後に受け取った時刻(ISO) */
+  updatedAt: string;
+}
+
+/** 1日の画面の「消費カロリーの目安」(GET /energy) */
+export interface EnergyState {
+  personId: number;
+  date: string;
+  /** 歩数を受け取れる人(合言葉の持ち主 = 自分)か */
+  receivesSteps: boolean;
+  weight: number | null;
+  age: number | null;
+  bmr: BmrResult;
+  activityLevel: ActivityLevel;
+  /** 身体活動レベルの値(18歳未満は null) */
+  activityFactor: number | null;
+  /** 推定維持カロリー(基礎代謝 × 身体活動レベル) */
+  maintenance: number | null;
+  activity: ActivityDay | null;
+  /** 歩行による推定消費カロリー(その日の歩数から) */
+  walking: { minutes: number; kcal: number } | null;
+  /** その日より前の7日の平均歩数(歩数のある日だけ) */
+  stepsAvg7: number | null;
+  /** 記録からの実測(推定消費カロリー。昨日までの4週) */
+  measured: TdeeResult;
+  /** その日の目標カロリー */
+  goalKcal: number | null;
 }
 
 export interface SlotInfo {

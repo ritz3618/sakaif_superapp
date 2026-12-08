@@ -1,0 +1,150 @@
+/**
+ * 食事記録: 歩数の受け取り・消費カロリーの目安・履歴の中の検索(2026-12-09)のテスト。架空のデータだけを使う。
+ */
+import { describe, expect, it } from "vitest";
+import { createCore } from "../src/core/server";
+import type { Env } from "../src/core/server/env";
+import { features } from "../src/features/registry";
+import { featureMigrations } from "../src/features/registry.migrations";
+import { featureServers } from "../src/features/registry.server";
+import { activityFactor, parseActivitySamples, toActivityValue, walkingKcal, walkingMinutes } from "../src/features/meal/shared/activity";
+import type { EnergyState, HistoryItem, Person } from "../src/features/meal/shared/types";
+import { createFakeD1 } from "./helpers/fake-d1";
+import { coreMigrations } from "../src/core/server/db/core-migrations";
+import { applyMigrations } from "../src/core/server/db/migrate";
+
+describe("歩数などの読み取り", () => {
+  it("「日付 値」の行を、日ごとの合計にする", () => {
+    const text = [
+      "2026-12-07T00:00:00+09:00 8,532",
+      "2026-12-08T00:00:00+09:00 1200",
+      "2026-12-08T09:00:00+09:00 300",
+      "日付のない行 500",
+      "2026-12-06T00:00:00+09:00 -",
+    ].join("\n");
+    const { samples, skipped } = parseActivitySamples("steps", text);
+    expect(samples).toEqual([
+      { date: "2026-12-07", value: 8532 },
+      { date: "2026-12-08", value: 1500 },
+    ]);
+    expect(skipped).toBe(2);
+    expect(parseActivitySamples("steps", { text: "2026/12/08 0:00 4000" }).samples).toEqual([{ date: "2026-12-08", value: 4000 }]);
+  });
+
+  it("距離は m・mi を km に直す。範囲の外は読まない", () => {
+    expect(toActivityValue("distance", "6.1 km")).toBe(6.1);
+    expect(toActivityValue("distance", "6100 m")).toBe(6.1);
+    expect(toActivityValue("distance", "1 mi")).toBe(1.61);
+    expect(toActivityValue("active", "420.5 kcal")).toBe(420.5);
+    expect(toActivityValue("steps", "300000")).toBeNull();
+  });
+});
+
+describe("消費カロリーの目安", () => {
+  it("身体活動レベルは食事摂取基準の値。65歳以上は低め、18歳未満は出さない", () => {
+    expect(activityFactor("normal", 40)).toBe(1.75);
+    expect(activityFactor("low", null)).toBe(1.5);
+    expect(activityFactor("high", 30)).toBe(2.0);
+    expect(activityFactor("normal", 70)).toBe(1.7);
+    expect(activityFactor("high", 80)).toBe(1.65);
+    expect(activityFactor("normal", 15)).toBeNull();
+  });
+
+  it("歩行は 3 メッツ・1,000 歩 ≒ 10 分で、メッツ × 時間 × 体重", () => {
+    expect(walkingMinutes(8532)).toBe(85);
+    expect(walkingKcal(8000, 72)).toBe(288);
+  });
+});
+
+let setupCount = 0;
+
+async function setup() {
+  setupCount += 1;
+  const A = `stage3-a-${setupCount}@example.invalid`;
+  const db = createFakeD1();
+  await applyMigrations(db, [...coreMigrations, ...featureMigrations]);
+  const core = createCore({ features, servers: featureServers, featureMigrations });
+  const assets = { fetch: async () => new Response("") } as unknown as Fetcher;
+  const devEnv = { DB: db, ASSETS: assets, AUTH_MODE: "dev", DEV_USER_EMAIL: A } as Env;
+  const accessEnv = { DB: db, ASSETS: assets, AUTH_MODE: "access" } as Env;
+  const call = (env: Env, path: string, init?: RequestInit) =>
+    core.fetch!(
+      new Request(`${env.AUTH_MODE === "dev" ? "http://localhost" : "https://sabu6.example.invalid"}${path}`, init) as never,
+      env,
+      {} as ExecutionContext,
+    ) as Promise<Response>;
+  const api = async <T>(path: string, method = "GET", body?: unknown): Promise<T> => {
+    const response = await call(devEnv, `/api/f/meal${path}`, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const json = (await response.json()) as T & { error?: string };
+    if (!response.ok) throw new Error(`${response.status} ${json.error}`);
+    return json;
+  };
+  const people = await api<Person[]>("/people", "POST", { name: "テスト子" });
+  const self = people.find((p) => p.isSelf)!;
+  const child = people.find((p) => !p.hasLogin)!;
+  return { call, api, accessEnv, self, child };
+}
+
+const jstToday = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(new Date());
+
+describe("歩数の受け取りと、消費カロリーの目安の API", () => {
+  it("体重と同じ合言葉で歩数を受け取り、1日の目安に出す", async () => {
+    const { call, api, accessEnv, self, child } = await setup();
+    const today = jstToday();
+    const { key } = await api<{ key: string }>("/keys/weight", "POST");
+    const send = (type: string, body: string, auth = `Bearer ${key}`) =>
+      call(accessEnv, `/api/open/meal/activity?type=${type}`, { method: "POST", headers: { "Content-Type": "text/plain", Authorization: auth }, body });
+    expect((await send("steps", `${today}T00:00:00+09:00 100`, "Bearer sabu6_wrong")).status).toBe(401);
+    expect((await send("weight", `${today}T00:00:00+09:00 100`)).status).toBe(400);
+    const ok = await send("steps", `${today}T00:00:00+09:00 3000`);
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { saved: number }).saved).toBe(1);
+    // 同じ日は新しい合計で上書き。距離は別の列に入る
+    await send("steps", `${today}T00:00:00+09:00 8000`);
+    await send("distance", `${today}T00:00:00+09:00 5600 m`);
+
+    await api(`/people/${self.id}`, "PATCH", { sex: "male", birthDate: "1990-01-01", heightCm: 172, activityLevel: "low" });
+    await expect(api(`/people/${self.id}`, "PATCH", { activityLevel: "x" })).rejects.toThrow("400");
+    await api("/weights", "POST", { personId: self.id, date: today, time: "07:00", kg: 72 });
+    await api("/goal", "PUT", { personId: self.id, mode: "free", kcal: 1800, protein: 140, fat: 50, carbs: 197 });
+
+    const energy = await api<EnergyState>(`/energy?person=${self.id}&date=${today}`);
+    const age = Number(today.slice(0, 4)) - 1990 - (today.slice(5) < "01-01" ? 1 : 0);
+    const bmr = Math.round(10 * 72 + 6.25 * 172 - 5 * age + 5);
+    expect(energy).toMatchObject({
+      receivesSteps: true,
+      weight: 72,
+      activityLevel: "low",
+      activityFactor: 1.5,
+      bmr: { kcal: bmr },
+      maintenance: Math.round(bmr * 1.5),
+      activity: { steps: 8000, distanceKm: 5.6, activeKcal: null },
+      walking: { minutes: 80, kcal: 288 },
+      goalKcal: 1800,
+      measured: { status: "too_few_records" },
+    });
+    // ログインのない家族は歩数を受け取れない。体のデータが無ければ、足りないものを返す
+    const other = await api<EnergyState>(`/energy?person=${child.id}&date=${today}`);
+    expect(other).toMatchObject({ receivesSteps: false, activity: null, walking: null, maintenance: null });
+    expect(other.bmr.missing).toContain("性別");
+  });
+
+  it("履歴の中を名前で絞る", async () => {
+    const { api, self } = await setup();
+    const make = (name: string) =>
+      api<{ id: number }>("/foods", "POST", { name, brand: "", baseLabel: "1杯", baseGrams: 100, kcal: 100, protein: 1, fat: 1, carbs: 20 });
+    const rice = await make("テスト白米ごはん");
+    const soup = await make("テストみそ汁");
+    for (const food of [rice, soup]) await api("/entries", "POST", { personId: self.id, date: "2026-12-05", slot: "breakfast", foodId: food.id, ratio: 100 });
+    const all = await api<{ items: HistoryItem[] }>(`/history?person=${self.id}`);
+    expect(all.items.map((h) => h.food.name).sort()).toEqual(["テストみそ汁", "テスト白米ごはん"]);
+    const some = await api<{ items: HistoryItem[] }>(`/history?person=${self.id}&q=${encodeURIComponent("ご飯")}`);
+    expect(some.items.map((h) => h.food.name)).toEqual(["テスト白米ごはん"]);
+    const none = await api<{ items: HistoryItem[] }>(`/history?person=${self.id}&q=${encodeURIComponent("カレー")}`);
+    expect(none.items).toEqual([]);
+  });
+});
