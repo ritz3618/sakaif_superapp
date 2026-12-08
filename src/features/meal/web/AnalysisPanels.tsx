@@ -56,7 +56,7 @@ function PredictionView({ prediction, goalHref }: { prediction: Prediction; goal
   return (
     <>
       <p className="note">
-        直近7日の平均摂取 {kcal(prediction.recentIntake)} kcal のまま続けると、1週間で {signed(prediction.kgPerDay * 7, 2)} kg。
+        昨日までの7日の平均摂取 {kcal(prediction.recentIntake)} kcal のまま続けると、1週間で {signed(prediction.kgPerDay * 7, 2)} kg。
         90日後は {kg1(last.kg)} kg の目安です。
       </p>
       {target ? (
@@ -117,7 +117,7 @@ function WeekTable({ weeks }: { weeks: readonly WeekSummary[] }) {
           ))}
         </tbody>
       </table>
-      <p className="note">平均は、記録のあった日だけの平均です。PFC達成は、P・F・C がすべて達成の日数(切れ食いの日は数えません)。体重は1週間あたりの変化。</p>
+      <p className="note">平均は、記録のあった日だけの平均です(今日はまだ途中なので数えません)。PFC達成は、P・F・C がすべて達成の日数(切れ食いの日は数えません)。体重は1週間あたりの変化。</p>
     </div>
   );
 }

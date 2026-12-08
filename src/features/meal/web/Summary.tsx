@@ -1,9 +1,9 @@
 /**
  * 栄養サマリー(カロミルのメイン画面に合わせる。13-3)。
- * カロリーは大きく「1,112 / 2,800kcal」と「あと 1,688kcal」。PFC は2列で「あと ○g」「93.8 / 182.0g」。
+ * カロリーは大きく「1,112 / 2,800kcal」と「あと 1,688kcal」。PFC は3列(P・F・C を横に並べる)で「93.8 / 182.0g」、棒、「あと ○g」。
  * 棒は目標(100%)の位置に区切りを入れ、その先(125% まで)に食べ過ぎの分を出す。右上の鉛筆で目標の画面を開く。
  * 達成の判定は 13-5(確定): タンパク質は目標以上、脂質と炭水化物は目標の ±10% 以内。
- * PFC バランス(いま・目標)は、別の段に出す。
+ * PFC バランス(いま・目標)は、同じカードの下に出す(2026-12-08 に別のカードからまとめた。2列だと炭水化物の右が空いていたため)。
  * 第二段階: 目標の出どころ(曜日別・チートデイ・切れ食い)を見出しの横に出す。切れ食いの日は、超えても警告の色にしない(relaxed)。
  */
 import { Link } from "../../../core/web/feature-api";
@@ -22,7 +22,7 @@ const BAR_MAX = 1.25;
 
 function statusText(status: Achievement, intake: number, target: number): string {
   const diff = Math.abs(intake - target);
-  if (status === "ok") return intake < target ? `達成(あと${grams(diff)}g)` : "達成";
+  if (status === "ok") return intake < target ? `あと${grams(diff)}g` : "達成";
   return status === "under" ? `あと${grams(diff)}g` : `${grams(diff)}g 多い`;
 }
 
@@ -99,27 +99,30 @@ export function Summary({
           const status = relaxed && raw === "over" ? "free" : raw;
           return (
             <li key={m.key} className="meal-macro">
-              <div className="meal-macro__head">
-                <span className="meal-macro__name">
-                  <b className={`meal-macro__badge meal-macro__badge--${m.key}`}>{m.label}</b>
-                  {m.name}
-                </span>
-                {goal && status && (
-                  <span className={`meal-macro__status meal-macro__status--${status}`}>
-                    {status === "ok" ? "✓ " : ""}
-                    {status === "free" ? `${grams(intake[m.key] - goal[m.key])}g 多め` : statusText(status, intake[m.key], goal[m.key])}
-                  </span>
-                )}
-              </div>
+              <span className="meal-macro__name">
+                <b className={`meal-macro__badge meal-macro__badge--${m.key}`}>{m.label}</b>
+                {m.name}
+              </span>
               <div className="meal-macro__value">
                 <strong>{grams(intake[m.key])}</strong>
-                {goal ? ` / ${grams(goal[m.key])}g` : "g"}
+                <span>{goal ? ` / ${grams(goal[m.key])}g` : "g"}</span>
               </div>
               {goal && <Bar value={intake[m.key]} max={goal[m.key]} tone={m.key} />}
+              {goal && status && (
+                <span className={`meal-macro__status meal-macro__status--${status}`}>
+                  {status === "ok" ? "✓ " : ""}
+                  {status === "free" ? `${grams(intake[m.key] - goal[m.key])}g 多め` : statusText(status, intake[m.key], goal[m.key])}
+                </span>
+              )}
             </li>
           );
         })}
       </ul>
+      <div className="meal-balance">
+        <h3 className="meal-balance__title">PFCバランス</h3>
+        <BalanceBar label="いま" value={intake.kcal > 0 || intake.protein + intake.fat + intake.carbs > 0 ? intake : null} />
+        {goal && <BalanceBar label="目標" value={goal} />}
+      </div>
     </section>
   );
 }
@@ -145,16 +148,5 @@ function BalanceBar({ label, value }: { label: string; value: Nutrients | null }
         <span className="meal-balance__empty">まだ記録がありません</span>
       )}
     </div>
-  );
-}
-
-/** PFC バランス(カロリーの割合)。いま と 目標 を並べる */
-export function PfcBalance({ intake, goal }: { intake: Nutrients; goal: Goal | null }) {
-  return (
-    <section className="panel meal-balance">
-      <h2 className="meal-balance__title">PFCバランス</h2>
-      <BalanceBar label="いま" value={intake.kcal > 0 || intake.protein + intake.fat + intake.carbs > 0 ? intake : null} />
-      {goal && <BalanceBar label="目標" value={goal} />}
-    </section>
   );
 }

@@ -11,6 +11,7 @@ import { featureServers } from "../src/features/registry.server";
 import { addDays, ageOn, bmr, estimateTdee, mondayOf, predictWeight, summarizeWeek } from "../src/features/meal/shared/analysis";
 import { mealComment, mealSituation, MEAL_COMMENT_LINES, weeklyReviewLines } from "../src/features/meal/shared/comments";
 import { applyDayMode, resolveGoal, weekdayOf, type GoalRecord } from "../src/features/meal/shared/plan";
+import { applyTemplate, goalTemplate, templateNeedsWeight, templateRule } from "../src/features/meal/shared/goal";
 import type { Analysis, DayIntake, DayState, Goal, Person } from "../src/features/meal/shared/types";
 import { createFakeD1 } from "./helpers/fake-d1";
 import { coreMigrations } from "../src/core/server/db/core-migrations";
@@ -149,6 +150,24 @@ describe("週平均", () => {
     expect(lines.join("\n")).toContain("ぜんぶ達成は1日");
     expect(weeklyReviewLines({ ...w, recordedDays: 0 })).toHaveLength(1);
   });
+
+  it("今週は、食べ終わっていない今日を数えない(体重は今日も使う)", () => {
+    const start = "2026-12-07";
+    const days = fakeDays(start, 2, 1800, 72, -0.1).map((d, i) => (i === 1 ? { ...d, intake: { kcal: 300, protein: 20, fat: 10, carbs: 30 } } : { ...d, intake: { kcal: 1800, protein: 140, fat: 50, carbs: 197 } }));
+    expect(summarizeWeek(days, start, "2026-12-08")).toMatchObject({ recordedDays: 1, judgedDays: 1, achievedDays: 1, avgIntake: { kcal: 1800 } });
+    expect(summarizeWeek(days, start)).toMatchObject({ recordedDays: 2, judgedDays: 2 });
+  });
+});
+
+describe("WHO基準のテンプレート", () => {
+  it("P 15%・F 25%・C 残り(60%)で、体重は要らない", () => {
+    const who = goalTemplate("who");
+    expect(templateNeedsWeight(who)).toBe(false);
+    expect(templateNeedsWeight(goalTemplate("cut"))).toBe(true);
+    expect(templateRule(who)).toBe("P 15% ・ F 25% ・ C 残り(60%)");
+    expect(templateRule(goalTemplate("cut"))).toBe("P 体重×2.0g ・ F 20% ・ C 残り");
+    expect(applyTemplate(who, 2000, null)).toEqual({ protein: 75, fat: 55.6, carbs: 299.9, shortKcal: 0 });
+  });
 });
 
 describe("さぶろーのひとこと", () => {
@@ -216,6 +235,15 @@ describe("第二段階の API", () => {
     const day = weekdayOf(today);
     await api("/goal", "PUT", { personId: self.id, mode: "free", kcal: 1800, protein: 140, fat: 50, carbs: 197, targetWeight: 68 });
     await api("/goal", "PUT", { personId: self.id, weekday: day, mode: "free", kcal: 2300, protein: 140, fat: 60, carbs: 300 });
+    // タンパク質の倍率は数字で入れられる(0.5〜4)。範囲の外は倍率を保存しない(ほかの任意の項目と同じ)
+    const perKg = await api<{ goal: Goal }>("/goal", "PUT", { personId: self.id, weekday: day, mode: "free", proteinPerKg: 1.7, kcal: 2300, protein: 140, fat: 60, carbs: 300 });
+    expect(perKg.goal.proteinPerKg).toBe(1.7);
+    const outside = await api<{ goal: Goal }>("/goal", "PUT", { personId: self.id, weekday: day, mode: "free", proteinPerKg: 5, kcal: 2300, protein: 140, fat: 60, carbs: 300 });
+    expect(outside.goal.proteinPerKg).toBeNull();
+    // WHO基準のテンプレートで保存できる(倍率は無い)
+    const who = await api<{ goal: Goal }>("/goal", "PUT", { personId: self.id, weekday: (day + 1) % 7, mode: "pro", template: "who", proteinPerKg: null, kcal: 2000, protein: 75, fat: 55.6, carbs: 299.9 });
+    expect(who.goal).toMatchObject({ mode: "pro", template: "who", proteinPerKg: null });
+    await api(`/goal/weekday/${(day + 1) % 7}?person=${self.id}`, "DELETE");
     const g = await api<{ goal: Goal; weekdays: (Goal | null)[] }>(`/goal?person=${self.id}`);
     expect(g.goal).toMatchObject({ kcal: 1800, targetWeight: 68 });
     expect(g.weekdays[day]).toMatchObject({ kcal: 2300 });

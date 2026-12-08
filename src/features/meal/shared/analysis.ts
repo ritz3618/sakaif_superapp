@@ -117,8 +117,9 @@ export function predictWeight(input: {
 }): Prediction | null {
   const line = weightLine(input.days);
   if (!line) return null;
-  const recentFrom = addDays(input.today, -(RECENT_DAYS - 1));
-  const recent = input.days.filter((d) => d.date >= recentFrom && d.date <= input.today && d.entries > 0);
+  // 直近7日は、食べ終わっていない今日を除いた昨日までの7日
+  const recentFrom = addDays(input.today, -RECENT_DAYS);
+  const recent = input.days.filter((d) => d.date >= recentFrom && d.date < input.today && d.entries > 0);
   if (recent.length === 0) return null;
   const recentIntake = recent.reduce((s, d) => s + d.intake.kcal, 0) / recent.length;
   const kgPerDay = (recentIntake - input.tdee) / KCAL_PER_KG;
@@ -168,10 +169,11 @@ const avg = (list: readonly Nutrients[]): Nutrients | null => {
 };
 
 /** 1週間(start = 月曜)のまとめ */
-export function summarizeWeek(days: readonly DayIntake[], start: string): WeekSummary {
+export function summarizeWeek(days: readonly DayIntake[], start: string, today: string | null = null): WeekSummary {
   const end = addDays(start, 6);
   const week = days.filter((d) => d.date >= start && d.date <= end);
-  const recorded = week.filter((d) => d.entries > 0);
+  // 食事は、食べ終わっていない今日(と先の日)を数えない。体重の変化は今日の記録も使う
+  const recorded = week.filter((d) => d.entries > 0 && (today === null || d.date < today));
   const judged = recorded.filter((d) => d.goal && d.dayMode !== "free");
   let achievedDays = 0;
   const overDays = { kcal: 0, fat: 0, carbs: 0 };
@@ -198,5 +200,5 @@ export function summarizeWeek(days: readonly DayIntake[], start: string): WeekSu
 /** 新しい週から count 週分(今週を含む) */
 export function recentWeeks(days: readonly DayIntake[], today: string, count: number): WeekSummary[] {
   const monday = mondayOf(today);
-  return Array.from({ length: count }, (_, i) => summarizeWeek(days, addDays(monday, -7 * i)));
+  return Array.from({ length: count }, (_, i) => summarizeWeek(days, addDays(monday, -7 * i), today));
 }

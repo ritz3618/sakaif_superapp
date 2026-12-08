@@ -64,9 +64,11 @@ export async function buildAnalysis(db: D1Database, person: PersonRow, period: n
   const records = await goalRecords(db, person.id);
   // 推定消費カロリーの期間と、週平均(8週)・直近7日の、いちばん長い範囲を1回で読む
   const weeksFrom = addDays(mondayOf(today), -7 * (WEEKS_SHOWN - 1));
-  const from = addDays(today, -(period - 1));
-  const earliest = [from, weeksFrom, addDays(today, -(RECENT_DAYS - 1))].sort()[0]!;
-  const [all, latest, bodyFat] = await Promise.all([loadDays(db, person.id, earliest, today, records), latestWeight(db, person.id), latestBodyFat(db, person.id)]);
+  // 食事は、食べ終わっていない今日を数えない(昨日までの period 日)。体重は今日の記録も使う
+  const from = addDays(today, -period);
+  const earliest = [from, weeksFrom, addDays(today, -RECENT_DAYS)].sort()[0]!;
+  const [loaded, latest, bodyFat] = await Promise.all([loadDays(db, person.id, earliest, today, records), latestWeight(db, person.id), latestBodyFat(db, person.id)]);
+  const all = loaded.map((d) => (d.date < today ? d : { ...d, entries: 0, intake: { kcal: 0, protein: 0, fat: 0, carbs: 0 } }));
   const periodDays = all.filter((d) => d.date >= from);
   const tdee = estimateTdee(periodDays, period);
   const profile = bodyProfileOf(person);
