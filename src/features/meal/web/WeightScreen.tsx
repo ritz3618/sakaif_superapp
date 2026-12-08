@@ -4,6 +4,7 @@
  *   1週間・1か月・3か月・6か月に切り替える。体重は、その日いちばん早い時刻の値(ユーザー決定 2026-12-05)。
  * - 体重の手入力と、記録の一覧(1日に複数あれば全部出す。消せる)。
  * iPhone のショートカットから送る設定は、食事記録の設定画面にある。
+ * 第二段階: グラフの下に、先週のふりかえり・推定消費カロリー・基礎代謝・体重予測・週平均(AnalysisPanels)。
  */
 import { useCallback, useEffect, useState } from "react";
 import { featureSettingsPath } from "../../../core/shared/feature";
@@ -11,6 +12,7 @@ import { BarChart, LineChart, Link, useBackLink, type FeatureScreenProps } from 
 import { BODY_FAT_MAX, BODY_FAT_MIN, WEIGHT_MAX, WEIGHT_MIN } from "../shared/weight";
 import type { Person, TrendDay, WeightRecord } from "../shared/types";
 import { errorText, kcal, queryId, queryParam } from "./format";
+import { AnalysisPanels } from "./AnalysisPanels";
 
 const PERIODS = [
   { days: 7, label: "1週間" },
@@ -64,6 +66,8 @@ export function WeightScreen({ apiFetch, featureId }: Pick<FeatureScreenProps, "
   const [draft, setDraft] = useState(() => ({ ...nowJst(), kg: "", bodyFat: "" }));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 体重を入れたり消したりしたら、分析も読み直す */
+  const [reloads, setReloads] = useState(0);
 
   const load = useCallback(async () => {
     if (!personId) return;
@@ -108,6 +112,7 @@ export function WeightScreen({ apiFetch, featureId }: Pick<FeatureScreenProps, "
       await response.json();
       setDraft({ ...nowJst(), kg: "", bodyFat: "" });
       await load();
+      setReloads((n) => n + 1);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -120,6 +125,7 @@ export function WeightScreen({ apiFetch, featureId }: Pick<FeatureScreenProps, "
     try {
       await apiFetch(`/weights/${w.id}`, { method: "DELETE" });
       await load();
+      setReloads((n) => n + 1);
     } catch (e) {
       setError(errorText(e));
     }
@@ -191,6 +197,8 @@ export function WeightScreen({ apiFetch, featureId }: Pick<FeatureScreenProps, "
           </>
         )}
       </section>
+
+      <AnalysisPanels key={reloads} apiFetch={apiFetch} personId={personId} goalHref={`/${featureId}/goal/?person=${personId}&back=${encodeURIComponent(window.location.pathname + window.location.search)}`} />
 
       <section className="panel meal-form">
         <h2 className="meal-label">体重を入れる</h2>

@@ -28,9 +28,12 @@ import { defineFeatureServer, featureContext, jstDate, openFeatureContext, type 
 import { isSlotId, isValidRatio, PORTIONS_MAX, SERVINGS_MAX, SERVINGS_MIN, sumEntries } from "./shared/nutrition";
 import { normalizeBarcode } from "./shared/barcode";
 import { isKaloriQuery } from "./shared/search";
-import type { BarcodeResult, Food, Goal, KaloriSearchResult, Nutrients, OffLookup, PersonPortion, PortionItem, SlotId } from "./shared/types";
+import type { BarcodeResult, DayMode, Food, Goal, KaloriSearchResult, Nutrients, OffLookup, PersonPortion, PortionItem, SlotId } from "./shared/types";
 import { BODY_FAT_MAX, BODY_FAT_MIN, parseWeightSamples, toKg, WEIGHT_SAMPLES_MAX } from "./shared/weight";
 import { isGoalTemplateId } from "./shared/goal";
+import { CHEAT_CARBS_PER_KG_MAX, CHEAT_CARBS_PER_KG_MIN, commonGoalOn, DEFAULT_CHEAT_CARBS_PER_KG, WEEKDAY_LABELS } from "./shared/plan";
+import { DEFAULT_TDEE_PERIOD, TDEE_PERIODS } from "./shared/analysis";
+import { bodyProfileOf, buildAnalysis, dayGoal } from "./server/analysis";
 import { accessKeyStatus, bearerKey, isKeyPurpose, issueAccessKey, revokeAccessKey, userForAccessKey } from "./server/keys";
 import { handleMcpRequest } from "./server/mcp";
 import { mealMcpTools, MCP_INSTRUCTIONS } from "./server/mcp-tools";
@@ -71,7 +74,9 @@ import {
   updateEntry,
   updateFood,
   updatePerson,
-  goalOn,
+  goalRecords,
+  resetWeekdayGoal,
+  saveDayMode,
   type FoodInput,
 } from "./server/repo";
 import { buildDay, isDate, peopleFor } from "./server/service";
@@ -586,12 +591,18 @@ export default defineFeatureServer({
 
     // ---- 目標 ----
 
+    // 共通の目標と、曜日別の目標(今日の時点で有効なもの)・体のデータ
     app.get("/goal", async (c) => {
       const ctx = featureContext(c);
       const personId = await personOr404(ctx, c.req.query("person"));
       if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
-      const [goal, weight] = await Promise.all([goalOn(ctx.db, personId, jstDate(new Date())), latestWeight(ctx.db, personId)]);
-      return c.json({ goal, latestWeight: weight });
+      const today = jstDate(new Date());
+      const [records, weight, person] = await Promise.all([goalRecords(ctx.db, personId), latestWeight(ctx.db, personId), getPerson(ctx.db, personId)]);
+      const weekdays = WEEKDAY_LABELS.map((_, day) => {
+        const found = records.filter((r) => r.weekday === day && r.effectiveFrom <= today).at(-1);
+        return found && !found.inherit ? found : null;
+      });
+      return c.json({ goal: commonGoalOn(records, today), weekdays, latestWeight: weight, body: person ? bodyProfileOf(person) : null });
     });
 
     app.put("/goal", async (c) => {
@@ -601,19 +612,68 @@ export default defineFeatureServer({
       if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
       const nutrients = nutrientsOf(input);
       if (!nutrients || nutrients.kcal <= 0) return c.json({ error: "目標のカロリーと PFC を数字で入れてください" }, 400);
+      const weekday = input.weekday === undefined || input.weekday === null ? -1 : Number(input.weekday);
+      if (!Number.isInteger(weekday) || weekday < -1 || weekday > 6) return c.json({ error: "曜日が正しくありません" }, 400);
       const optional = (value: unknown, min: number, max: number) => (value === null || value === undefined || value === "" ? null : num(value, min, max));
       const goal: Goal = {
         personId,
+        weekday,
         effectiveFrom: jstDate(new Date()),
         mode: input.mode === "pro" ? "pro" : "free",
         template: input.mode === "pro" && isGoalTemplateId(input.template) ? input.template : null,
         weight: optional(input.weight, 10, 300),
         bodyFatTarget: optional(input.bodyFatTarget, 1, 70),
         proteinPerKg: optional(input.proteinPerKg, 0.5, 4),
+        // 目標体重は共通の目標だけが持つ(曜日別では使わない)
+        targetWeight: weekday === -1 ? optional(input.targetWeight, 10, 300) : null,
         ...nutrients,
       };
       await saveGoal(ctx.db, goal, ctx.user.id);
-      return c.json({ goal: await goalOn(ctx.db, personId, goal.effectiveFrom) });
+      const saved = (await goalRecords(ctx.db, personId)).find((r) => r.weekday === weekday && r.effectiveFrom === goal.effectiveFrom) ?? null;
+      return c.json({ goal: saved });
+    });
+
+    // 曜日別の目標を「共通に戻す」(今日から)
+    app.delete("/goal/weekday/:day", async (c) => {
+      const ctx = featureContext(c);
+      const personId = await personOr404(ctx, c.req.query("person"));
+      if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
+      const day = Number(c.req.param("day"));
+      if (!Number.isInteger(day) || day < 0 || day > 6) return c.json({ error: "曜日が正しくありません" }, 400);
+      await resetWeekdayGoal(ctx.db, personId, day, jstDate(new Date()), ctx.user.id);
+      return c.json({ ok: true });
+    });
+
+    // その日だけの目標の変更(チートデイ・切れ食い。mode が null なら元に戻す)。新しい1日の状態を返す
+    app.put("/day-mode", async (c) => {
+      const ctx = featureContext(c);
+      const input = await body<{ personId: number; date: string; mode: string | null; carbsPerKg: unknown }>(c);
+      const personId = await personOr404(ctx, input.personId);
+      if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
+      if (!isDate(input.date)) return c.json({ error: "日付の形式が正しくありません" }, 400);
+      let mode: DayMode | null = null;
+      if (input.mode === "free") mode = { mode: "free", carbsPerKg: null, weight: null };
+      else if (input.mode === "cheat") {
+        const carbsPerKg = num(input.carbsPerKg ?? DEFAULT_CHEAT_CARBS_PER_KG, CHEAT_CARBS_PER_KG_MIN, CHEAT_CARBS_PER_KG_MAX);
+        if (carbsPerKg === null) return c.json({ error: `炭水化物は体重1kgあたり ${CHEAT_CARBS_PER_KG_MIN}〜${CHEAT_CARBS_PER_KG_MAX}g で入れてください` }, 400);
+        const plan = await dayGoal(ctx.db, personId, input.date);
+        const weight = (await latestWeight(ctx.db, personId))?.kg ?? plan.base?.weight ?? null;
+        if (weight === null) return c.json({ error: "チートデイには体重が要ります。体重を記録するか、目標の画面で体重を入れてください" }, 400);
+        mode = { mode: "cheat", carbsPerKg, weight };
+      } else if (input.mode !== null) return c.json({ error: "その日の目標の種類が正しくありません" }, 400);
+      await saveDayMode(ctx.db, personId, input.date, mode, ctx.user.id);
+      return c.json(await buildDay(ctx, input.date, personId));
+    });
+
+    // 分析: 推定消費カロリー・基礎代謝・体重予測・週平均・先週のふりかえり(第二段階)
+    app.get("/analysis", async (c) => {
+      const ctx = featureContext(c);
+      const personId = await personOr404(ctx, c.req.query("person"));
+      const person = personId === null ? null : await getPerson(ctx.db, personId);
+      if (!person) return c.json({ error: "記録する人が見つかりません" }, 404);
+      const period = Number(c.req.query("period") ?? DEFAULT_TDEE_PERIOD);
+      if (!(TDEE_PERIODS as readonly number[]).includes(period)) return c.json({ error: "期間が正しくありません" }, 400);
+      return c.json(await buildAnalysis(ctx.db, person, period, jstDate(new Date())));
     });
 
     // ---- 体重(手順5) ----
@@ -663,8 +723,8 @@ export default defineFeatureServer({
       if (days === null || !Number.isInteger(days)) return c.json({ error: "日数は 1〜400 で指定してください" }, 400);
       const to = jstDate(new Date());
       const from = jstDate(new Date(Date.parse(`${to}T00:00:00+09:00`) - (days - 1) * 86_400_000));
-      const [trend, goal] = await Promise.all([trendDays(ctx.db, personId, from, to), goalOn(ctx.db, personId, to)]);
-      return c.json({ from, to, days: trend, goalKcal: goal?.kcal ?? null });
+      const [trend, plan] = await Promise.all([trendDays(ctx.db, personId, from, to), dayGoal(ctx.db, personId, to)]);
+      return c.json({ from, to, days: trend, goalKcal: plan.goal?.kcal ?? null });
     });
 
     // ---- Access の外の口の合言葉(人ごと。作った直後に1回だけ返す) ----
@@ -708,7 +768,7 @@ export default defineFeatureServer({
       const ctx = featureContext(c);
       const id = idParam(c.req.param("id"));
       if (id === null || !(await getPerson(ctx.db, id))) return c.json({ error: "記録する人が見つかりません" }, 404);
-      const input = await body<{ name: string; snackAm: boolean; snackPm: boolean }>(c);
+      const input = await body<{ name: string; snackAm: boolean; snackPm: boolean; sex: unknown; birthDate: unknown; heightCm: unknown; bmrFormula: unknown }>(c);
       let name: string | undefined;
       if (input.name !== undefined) {
         const clean = cleanText(input.name, MAX_PERSON_NAME);
@@ -716,7 +776,28 @@ export default defineFeatureServer({
         name = clean;
       }
       const flag = (v: unknown) => (typeof v === "boolean" ? v : undefined);
-      await updatePerson(ctx.db, id, { name, snackAm: flag(input.snackAm), snackPm: flag(input.snackPm) });
+      // 基礎代謝の計算に使う体のデータ(空にもできる。第二段階)
+      const body2: { sex?: string | null; birthDate?: string | null; heightCm?: number | null; bmrFormula?: string | null } = {};
+      if (input.sex !== undefined) {
+        if (input.sex !== null && input.sex !== "male" && input.sex !== "female") return c.json({ error: "性別が正しくありません" }, 400);
+        body2.sex = input.sex;
+      }
+      if (input.birthDate !== undefined) {
+        if (input.birthDate !== null && input.birthDate !== "" && (!isDate(input.birthDate) || input.birthDate > jstDate(new Date()) || input.birthDate < "1900-01-01")) {
+          return c.json({ error: "生年月日が正しくありません" }, 400);
+        }
+        body2.birthDate = input.birthDate || null;
+      }
+      if (input.heightCm !== undefined) {
+        const height = input.heightCm === null || input.heightCm === "" ? null : num(input.heightCm, 40, 250);
+        if (height === null && input.heightCm !== null && input.heightCm !== "") return c.json({ error: "身長は 40〜250 cm で入れてください" }, 400);
+        body2.heightCm = height;
+      }
+      if (input.bmrFormula !== undefined) {
+        if (input.bmrFormula !== "mifflin" && input.bmrFormula !== "katch") return c.json({ error: "基礎代謝の式が正しくありません" }, 400);
+        body2.bmrFormula = input.bmrFormula;
+      }
+      await updatePerson(ctx.db, id, { name, snackAm: flag(input.snackAm), snackPm: flag(input.snackPm), ...body2 });
       return c.json(await peopleFor(ctx));
     });
 

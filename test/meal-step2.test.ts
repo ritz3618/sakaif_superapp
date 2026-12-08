@@ -1,5 +1,5 @@
 /** 食事記録の第一段階の手順2(食品成分表・履歴・kalori)のテスト。架空のデータと、公開されている食品成分表を使う */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { applyMigrations } from "../src/core/server/db/migrate";
 import { MEXT_TSV } from "../src/features/meal/server/mext-data";
@@ -22,7 +22,7 @@ import { createFakeD1 } from "./helpers/fake-d1";
 
 async function freshDb(): Promise<D1Database> {
   const db = createFakeD1();
-  const migrations = ["0001_init.sql", "0002_imports.sql", "0003_recipes.sql"].map((name) => ({
+  const migrations = readdirSync(new URL("../src/features/meal/migrations/", import.meta.url)).filter((f) => f.endsWith(".sql")).sort().map((name) => ({
     id: `meal/${name}`,
     sql: readFileSync(new URL(`../src/features/meal/migrations/${name}`, import.meta.url), "utf8"),
   }));

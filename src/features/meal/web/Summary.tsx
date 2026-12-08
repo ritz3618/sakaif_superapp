@@ -4,6 +4,7 @@
  * 棒は目標(100%)の位置に区切りを入れ、その先(125% まで)に食べ過ぎの分を出す。右上の鉛筆で目標の画面を開く。
  * 達成の判定は 13-5(確定): タンパク質は目標以上、脂質と炭水化物は目標の ±10% 以内。
  * PFC バランス(いま・目標)は、別の段に出す。
+ * 第二段階: 目標の出どころ(曜日別・チートデイ・切れ食い)を見出しの横に出す。切れ食いの日は、超えても警告の色にしない(relaxed)。
  */
 import { Link } from "../../../core/web/feature-api";
 import { pfcAchievement, pfcBalance } from "../shared/nutrition";
@@ -48,13 +49,26 @@ function EditIcon() {
   );
 }
 
-export function Summary({ intake, goal, goalHref }: { intake: Nutrients; goal: Goal | null; goalHref: string }) {
+export function Summary({
+  intake,
+  goal,
+  goalHref,
+  badge = null,
+  relaxed = false,
+}: {
+  intake: Nutrients;
+  goal: Goal | null;
+  goalHref: string;
+  badge?: string | null;
+  relaxed?: boolean;
+}) {
   const left = goal ? goal.kcal - intake.kcal : 0;
   const achievement = goal ? pfcAchievement(intake, goal) : null;
   return (
     <section className="panel meal-summary">
       <div className="meal-summary__title">
         <h2>栄養サマリー</h2>
+        {badge && <span className="meal-summary__badge">{badge}</span>}
         <Link className="meal-summary__edit" href={goalHref} aria-label="目標を変える">
           <EditIcon />
         </Link>
@@ -66,7 +80,7 @@ export function Summary({ intake, goal, goalHref }: { intake: Nutrients; goal: G
           <span className="meal-summary__unit">kcal</span>
         </div>
         {goal && (
-          <span className={left < 0 ? "meal-summary__left meal-summary__left--over" : "meal-summary__left"}>
+          <span className={left < 0 && !relaxed ? "meal-summary__left meal-summary__left--over" : "meal-summary__left"}>
             {left < 0 ? `${kcal(-left)}kcal オーバー` : `あと${kcal(left)}kcal`}
           </span>
         )}
@@ -80,7 +94,9 @@ export function Summary({ intake, goal, goalHref }: { intake: Nutrients; goal: G
       )}
       <ul className="meal-macros">
         {MACROS.map((m) => {
-          const status = achievement?.[m.key];
+          const raw = achievement?.[m.key];
+          // 切れ食いの日は、超えても警告の色にしない
+          const status = relaxed && raw === "over" ? "free" : raw;
           return (
             <li key={m.key} className="meal-macro">
               <div className="meal-macro__head">
@@ -91,7 +107,7 @@ export function Summary({ intake, goal, goalHref }: { intake: Nutrients; goal: G
                 {goal && status && (
                   <span className={`meal-macro__status meal-macro__status--${status}`}>
                     {status === "ok" ? "✓ " : ""}
-                    {statusText(status, intake[m.key], goal[m.key])}
+                    {status === "free" ? `${grams(intake[m.key] - goal[m.key])}g 多め` : statusText(status, intake[m.key], goal[m.key])}
                   </span>
                 )}
               </div>

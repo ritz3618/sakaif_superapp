@@ -1,0 +1,106 @@
+/**
+ * 第二段階のサーバー側の組み立て: その日の目標(優先順の判定)・日ごとの摂取量・分析・週のふりかえり。
+ * 計算は shared/plan.ts と shared/analysis.ts(純粋な関数)。ここは D1 から読んで渡すだけ。
+ */
+import { addDays, bmr, ageOn, DEFAULT_TDEE_PERIOD, estimateTdee, mondayOf, predictWeight, recentWeeks, summarizeWeek, RECENT_DAYS } from "../shared/analysis";
+import { weeklyReviewLines } from "../shared/comments";
+import { commonGoalOn, resolveGoal, type GoalRecord } from "../shared/plan";
+import type { Analysis, BodyProfile, DayGoal, DayIntake, WeeklyReview } from "../shared/types";
+import { dailyIntake, dayModesBetween, goalRecords, type PersonRow } from "./repo";
+import { firstWeights, latestBodyFat, latestWeight } from "./weights";
+
+const ZERO = { kcal: 0, protein: 0, fat: 0, carbs: 0 };
+
+export function bodyProfileOf(row: Pick<PersonRow, "sex" | "birth_date" | "height_cm" | "bmr_formula">): BodyProfile {
+  return {
+    sex: row.sex === "male" || row.sex === "female" ? row.sex : null,
+    birthDate: row.birth_date,
+    heightCm: row.height_cm,
+    bmrFormula: row.bmr_formula === "katch" ? "katch" : "mifflin",
+  };
+}
+
+/** その日の目標(その日だけの変更 > 曜日別 > 共通) */
+export async function dayGoal(db: D1Database, personId: number, date: string): Promise<DayGoal> {
+  const [records, modes] = await Promise.all([goalRecords(db, personId), dayModesBetween(db, personId, date, date)]);
+  return resolveGoal(records, date, modes.get(date) ?? null);
+}
+
+/** from〜to の毎日(記録の無い日も含む)の摂取量・目標・体重 */
+export async function loadDays(db: D1Database, personId: number, from: string, to: string, records?: GoalRecord[]): Promise<DayIntake[]> {
+  const [goals, modes, intake, weights] = await Promise.all([
+    records ? Promise.resolve(records) : goalRecords(db, personId),
+    dayModesBetween(db, personId, from, to),
+    dailyIntake(db, personId, from, to),
+    firstWeights(db, personId, from, to),
+  ]);
+  const days: DayIntake[] = [];
+  for (let date = from; date <= to; date = addDays(date, 1)) {
+    const mode = modes.get(date) ?? null;
+    const day = intake.get(date);
+    days.push({
+      date,
+      intake: day?.intake ?? ZERO,
+      entries: day?.entries ?? 0,
+      goal: resolveGoal(goals, date, mode).goal,
+      dayMode: mode?.mode ?? null,
+      weight: weights.get(date) ?? null,
+    });
+  }
+  return days;
+}
+
+/** 先週(月〜日)のふりかえり */
+export async function lastWeekReview(db: D1Database, personId: number, today: string): Promise<WeeklyReview> {
+  const start = addDays(mondayOf(today), -7);
+  const week = summarizeWeek(await loadDays(db, personId, start, addDays(start, 6)), start);
+  return { week, lines: weeklyReviewLines(week) };
+}
+
+export const WEEKS_SHOWN = 8;
+
+/** 分析(GET /analysis) */
+export async function buildAnalysis(db: D1Database, person: PersonRow, period: number, today: string): Promise<Analysis> {
+  const records = await goalRecords(db, person.id);
+  // 推定消費カロリーの期間と、週平均(8週)・直近7日の、いちばん長い範囲を1回で読む
+  const weeksFrom = addDays(mondayOf(today), -7 * (WEEKS_SHOWN - 1));
+  const from = addDays(today, -(period - 1));
+  const earliest = [from, weeksFrom, addDays(today, -(RECENT_DAYS - 1))].sort()[0]!;
+  const [all, latest, bodyFat] = await Promise.all([loadDays(db, person.id, earliest, today, records), latestWeight(db, person.id), latestBodyFat(db, person.id)]);
+  const periodDays = all.filter((d) => d.date >= from);
+  const tdee = estimateTdee(periodDays, period);
+  const profile = bodyProfileOf(person);
+  const common = commonGoalOn(records, today);
+  const result = bmr(profile.bmrFormula, {
+    sex: profile.sex,
+    age: profile.birthDate ? ageOn(profile.birthDate, today) : null,
+    heightCm: profile.heightCm,
+    weight: latest?.kg ?? common?.weight ?? null,
+    bodyFat: bodyFat?.percent ?? null,
+  });
+  const prediction =
+    tdee.status === "ok"
+      ? predictWeight({
+          days: periodDays,
+          today,
+          tdee: tdee.kcal,
+          targetWeight: common?.targetWeight ?? null,
+          bodyFat: bodyFat ? { percent: bodyFat.percent, weight: bodyFat.weight } : null,
+          bodyFatTarget: common?.bodyFatTarget ?? null,
+        })
+      : null;
+  const weeks = recentWeeks(all, today, WEEKS_SHOWN);
+  const lastWeek = weeks[1] ?? null;
+  return {
+    period,
+    from,
+    to: today,
+    tdee,
+    bmr: result,
+    prediction,
+    weeks,
+    review: lastWeek ? { week: lastWeek, lines: weeklyReviewLines(lastWeek) } : null,
+  };
+}
+
+export { DEFAULT_TDEE_PERIOD };

@@ -4,6 +4,7 @@
  * 右下に「食事を記録」のボタン(今の時刻に合う食事区分で開く)。各区分の帯の「記録」は、その区分で開く。
  * kalori と食品成分表のデータを含む日は、画面の下に出典を1か所だけ出す(kalori の規約で、記録の一覧は画面に1か所で足りる)。
  * 「まとめて操作」(13-13): 記録を選んで(1品ずつ、または食事区分ごとに全部)、家族にコピー・メニューグループに保存・削除する。
+ * 第二段階: 月曜は上に先週のふりかえり、サマリーの下にさぶろーのひとこと、PFC バランスの下にチートデイ・切れ食いの切り替え。
  */
 import { useState } from "react";
 import { Link, navigate, type FeatureScreenProps } from "../../../core/web/feature-api";
@@ -15,6 +16,7 @@ import { BulkBar } from "./BulkBar";
 import { addDays, dayTitle, grams, kcal, slotForNow } from "./format";
 import { PfcBalance, Summary } from "./Summary";
 import { SlotIcon } from "./SlotIcon";
+import { DayModePanel, goalBadge, Saburo, WeeklyReviewPanel } from "./DayPlan";
 
 export function dayHref(featureId: string, date: string, personId: number): string {
   return `/${featureId}/?date=${date}&person=${personId}`;
@@ -199,8 +201,11 @@ export function DayView({
       <DateBar state={state} onDate={onDate} />
       {error && <p className="meal-error">最新の状態を読み込めませんでした: {error}</p>}
       {state.date > state.today && <p className="note meal-future">先取りの記録です({person?.isSelf ? "自分" : person?.name})</p>}
-      <Summary intake={intake} goal={state.goal} goalHref={goalHref} />
+      {state.review && <WeeklyReviewPanel lines={state.review.lines} />}
+      <Summary intake={intake} goal={state.goal} goalHref={goalHref} badge={goalBadge(state)} relaxed={state.dayMode?.mode === "free"} />
+      <Saburo state={state} />
       <PfcBalance intake={intake} goal={state.goal} />
+      <DayModePanel key={`${state.date}-${state.personId}-${state.dayMode?.mode ?? ""}`} apiFetch={apiFetch} state={state} onChanged={onChanged} />
       <Link className="panel meal-weight-link" href={`/${featureId}/weight/?person=${state.personId}&back=${back}`}>
         <span>体重とグラフ</span>
         <span aria-hidden="true">›</span>

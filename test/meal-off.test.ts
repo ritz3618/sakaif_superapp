@@ -1,5 +1,5 @@
 /** 食事記録の手順4の Open Food Facts(バーコードの商品)のテスト。架空の商品とバーコードを使い、外部には接続しない */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { applyMigrations } from "../src/core/server/db/migrate";
 import { getOffProduct, OffError, offUserAgent, toOffProduct } from "../src/features/meal/server/off";
@@ -11,7 +11,7 @@ const CODE = "4900000000009";
 
 async function setup() {
   const db = createFakeD1();
-  const migrations = ["0001_init.sql", "0002_imports.sql", "0003_recipes.sql"].map((name) => ({
+  const migrations = readdirSync(new URL("../src/features/meal/migrations/", import.meta.url)).filter((f) => f.endsWith(".sql")).sort().map((name) => ({
     id: `meal/${name}`,
     sql: readFileSync(new URL(`../src/features/meal/migrations/${name}`, import.meta.url), "utf8"),
   }));

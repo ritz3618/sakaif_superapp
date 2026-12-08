@@ -1,5 +1,5 @@
 /** 食事記録の、計算と保存のテスト(架空のデータ。引き継ぎメモ 13 節) */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { applyMigrations } from "../src/core/server/db/migrate";
 import {
@@ -113,7 +113,7 @@ describe("検索用の文字列", () => {
 
 async function freshDb(): Promise<D1Database> {
   const db = createFakeD1();
-  const migrations = ["0001_init.sql", "0002_imports.sql", "0003_recipes.sql"].map((name) => ({
+  const migrations = readdirSync(new URL("../src/features/meal/migrations/", import.meta.url)).filter((f) => f.endsWith(".sql")).sort().map((name) => ({
     id: `meal/${name}`,
     sql: readFileSync(new URL(`../src/features/meal/migrations/${name}`, import.meta.url), "utf8"),
   }));

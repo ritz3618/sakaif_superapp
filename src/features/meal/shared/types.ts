@@ -85,6 +85,46 @@ export interface Goal extends Nutrients {
   weight: number | null;
   bodyFatTarget: number | null;
   proteinPerKg: number | null;
+  /** 目標体重(第二段階の体重予測に使う。共通の目標だけが持つ) */
+  targetWeight?: number | null;
+  /** -1 は全曜日共通、0(日)〜6(土)は曜日別(第二段階)。省略は共通 */
+  weekday?: number;
+}
+
+/** その日だけの目標の変更(第二段階。13-5)。cheat = チートデイ、free = 切れ食い */
+export type DayModeId = "cheat" | "free";
+
+export interface DayMode {
+  mode: DayModeId;
+  /** チートデイの炭水化物(体重1kgあたりの g) */
+  carbsPerKg: number | null;
+  /** チートデイにしたときの体重(kg) */
+  weight: number | null;
+}
+
+/** その日の目標がどこから来たか */
+export type GoalSource = "common" | "weekday";
+
+/** その日の目標(優先順: その日だけの変更 > 曜日別 > 共通。13-5 で確定) */
+export interface DayGoal {
+  /** 判定に使う目標(その日だけの変更を反映したもの) */
+  goal: Goal | null;
+  /** その日だけの変更の前の目標 */
+  base: Goal | null;
+  source: GoalSource | null;
+  dayMode: DayMode | null;
+}
+
+export type BmrFormula = "mifflin" | "katch";
+export type Sex = "male" | "female";
+
+/** 基礎代謝の計算に使う、体のデータ(人ごと。空でもよい) */
+export interface BodyProfile {
+  sex: Sex | null;
+  /** YYYY-MM-DD */
+  birthDate: string | null;
+  heightCm: number | null;
+  bmrFormula: BmrFormula;
 }
 
 export interface SlotInfo {
@@ -101,7 +141,15 @@ export interface DayState {
   personId: number;
   slots: SlotInfo[];
   goal: Goal | null;
+  /** その日だけの変更の前の目標・目標の出どころ・その日だけの変更(第二段階) */
+  base: Goal | null;
+  goalSource: GoalSource | null;
+  dayMode: DayMode | null;
+  /** 体重(チートデイの炭水化物の計算に使う。いちばん新しい記録か、目標の体重) */
+  latestWeight: number | null;
   entries: Entry[];
+  /** 週のふりかえり(今日の画面で、月曜だけ) */
+  review: WeeklyReview | null;
 }
 
 /** 栄養素ごとの達成の状態 */
@@ -231,4 +279,86 @@ export interface TrendDay {
 export interface PersonPortion {
   personId: number;
   ratio: number;
+}
+
+/** 1日分の摂取量と、その日の目標(週平均・ふりかえり・推定消費カロリーに使う) */
+export interface DayIntake {
+  date: string;
+  intake: Nutrients;
+  entries: number;
+  goal: Goal | null;
+  dayMode: DayModeId | null;
+  /** その日いちばん早い時刻の体重 */
+  weight: number | null;
+}
+
+/** 1週間(月〜日)のまとめ */
+export interface WeekSummary {
+  /** 月曜の日付 */
+  start: string;
+  /** 記録のあった日数 */
+  recordedDays: number;
+  /** 記録のあった日の平均(kcal・g) */
+  avgIntake: Nutrients | null;
+  /** 記録のあった日の、目標の平均 */
+  avgGoal: Nutrients | null;
+  /** P・F・C がすべて達成の日数(切れ食いの日は数えない) */
+  achievedDays: number;
+  /** 判定した日数(記録があり、目標があり、切れ食いでない日) */
+  judgedDays: number;
+  /** 目標を超えた日数(カロリー・脂質・炭水化物) */
+  overDays: { kcal: number; fat: number; carbs: number };
+  /** その週の体重の変化(kg。直線の傾き × 7。記録が足りなければ null) */
+  weightChange: number | null;
+}
+
+/** 週のふりかえり(さぶろーの口調。先週の分) */
+export interface WeeklyReview {
+  week: WeekSummary;
+  lines: string[];
+}
+
+/** 推定消費カロリー(実測ベース。13-6) */
+export type TdeeResult =
+  | { status: "ok"; kcal: number; avgIntake: number; kgPerWeek: number; coverage: number; lowAccuracy: boolean }
+  | { status: "too_few_records"; recordedDays: number; needed: number }
+  | { status: "too_few_weights" };
+
+export interface BmrResult {
+  formula: BmrFormula;
+  kcal: number | null;
+  /** 計算に足りないもの(画面で知らせる) */
+  missing: string[];
+}
+
+/** 体重予測(今の食べ方のまま。13-6) */
+export interface Prediction {
+  /** 直近7日の平均摂取カロリー */
+  recentIntake: number;
+  /** 1日あたりの体重の変化(kg) */
+  kgPerDay: number;
+  /** 今日の体重(直線の今日の値) */
+  today: number;
+  /** 7日ごとの予測(90日先まで) */
+  points: { date: string; kg: number }[];
+  targetWeight: number | null;
+  /** 目標体重に届く日(届かない向きなら null) */
+  targetDate: string | null;
+  /** toward = 近づく、away = 離れる、flat = ほとんど変わらない、reached = もう届いている */
+  direction: "toward" | "away" | "flat" | "reached" | null;
+  /** 目標体脂肪率に届く日(手入力の体脂肪率と目標体脂肪率があるときだけ) */
+  bodyFat: { current: number; target: number; date: string | null } | null;
+}
+
+/** 分析(GET /analysis) */
+export interface Analysis {
+  period: number;
+  from: string;
+  to: string;
+  tdee: TdeeResult;
+  bmr: BmrResult;
+  prediction: Prediction | null;
+  /** 新しい週が先頭。今週(途中)を含む */
+  weeks: WeekSummary[];
+  review: WeeklyReview | null;
 }

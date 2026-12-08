@@ -5,15 +5,29 @@
  * - 脂質がカロリーの 20% を下回ると注意を出す(保存はできる。基準は shared/goal.ts)。
  * - 体重は「今の体重」。体重の記録があれば、いちばん新しい値を自動で入れる(ユーザー決定 2026-12-05)。
  * 保存した目標は、今日から有効(過去の日は、その日に有効だった目標で判定する)。
+ * 第二段階(ユーザー決定 2026-12-08):
+ * - 上の「共通・日〜土」で曜日別の目標を切り替える。自分の値を持つ曜日に印。曜日ごとに「共通に戻す」。
+ * - 共通の目標に、目標体重(体重予測に使う)。基礎代謝の計算に使う体のデータ(性別・生年月日・身長・式)も、ここで入れる。
  */
 import { useEffect, useState } from "react";
 import { navigate, useBackLink, type FeatureScreenProps } from "../../../core/web/feature-api";
 import { carbsFromRemainder, DEFAULT_PROTEIN_PER_KG, macroKcal, pfcBalance, PROTEIN_PER_KG_CHOICES, proteinFromWeight } from "../shared/nutrition";
 import { applyTemplate, FAT_MAX_PERCENT, FAT_MIN_PERCENT, FAT_SOURCE, FAT_SOURCE_URL, GOAL_TEMPLATES, goalTemplate, isFatBelowMin, type GoalTemplateId } from "../shared/goal";
-import type { Goal, GoalMode, WeightRecord } from "../shared/types";
+import { WEEKDAY_LABELS } from "../shared/plan";
+import type { BodyProfile, Goal, GoalMode, WeightRecord } from "../shared/types";
+import { BodyEditor } from "./BodyEditor";
 import { errorText, kcal, queryId, queryParam } from "./format";
 
-type Draft = Record<"weight" | "bodyFatTarget" | "kcal" | "protein" | "fat" | "carbs", string>;
+type Draft = Record<"weight" | "bodyFatTarget" | "targetWeight" | "kcal" | "protein" | "fat" | "carbs", string>;
+
+interface GoalResponse {
+  goal: Goal | null;
+  weekdays: (Goal | null)[];
+  latestWeight: WeightRecord | null;
+  body: BodyProfile | null;
+}
+
+const s = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(v));
 
 const toNumber = (text: string) => (text.trim() === "" ? null : Number(text));
 
@@ -29,31 +43,45 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
   const [latest, setLatest] = useState<WeightRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [data, setData] = useState<GoalResponse | null>(null);
+  /** -1 = 共通、0〜6 = 曜日別 */
+  const [weekday, setWeekday] = useState(-1);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  /** 共通か曜日の目標を、入力欄に入れる(曜日に自分の値が無ければ、共通の値から始める) */
+  const fill = (res: GoalResponse, day: number) => {
+    const goal = (day >= 0 ? res.weekdays[day] : null) ?? res.goal;
+    setMode(goal?.mode === "pro" ? "pro" : "free");
+    if (goal?.template) setTemplate(goal.template);
+    if (goal?.proteinPerKg) setPerKg(goal.proteinPerKg);
+    setDraft({
+      // 体重の記録があれば、いちばん新しい値(無ければ前に保存した体重)
+      weight: s(res.latestWeight?.kg ?? goal?.weight),
+      bodyFatTarget: s(res.goal?.bodyFatTarget),
+      targetWeight: s(res.goal?.targetWeight),
+      kcal: s(goal?.kcal),
+      protein: s(goal?.protein),
+      fat: s(goal?.fat),
+      carbs: s(goal?.carbs),
+    });
+  };
+
+  const load = async (day: number) => {
+    try {
+      const response = await apiFetch(`/goal?person=${personId}`);
+      const res = (await response.json()) as GoalResponse;
+      setData(res);
+      setLatest(res.latestWeight);
+      fill(res, day);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
 
   useEffect(() => {
     if (!personId) return;
-    void (async () => {
-      try {
-        const response = await apiFetch(`/goal?person=${personId}`);
-        const { goal, latestWeight } = (await response.json()) as { goal: Goal | null; latestWeight: WeightRecord | null };
-        const s = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(v));
-        setLatest(latestWeight);
-        if (goal?.mode === "pro") setMode("pro");
-        if (goal?.template) setTemplate(goal.template);
-        setDraft({
-          // 体重の記録があれば、いちばん新しい値(無ければ前に保存した体重)
-          weight: s(latestWeight?.kg ?? goal?.weight),
-          bodyFatTarget: s(goal?.bodyFatTarget),
-          kcal: s(goal?.kcal),
-          protein: s(goal?.protein),
-          fat: s(goal?.fat),
-          carbs: s(goal?.carbs),
-        });
-        if (goal?.proteinPerKg) setPerKg(goal.proteinPerKg);
-      } catch (e) {
-        setError(errorText(e));
-      }
-    })();
+    void load(-1);
+    // 最初の1回だけ読む(曜日の切り替えは、読み込んだ内容から入れ直す)
   }, [apiFetch, personId]);
 
   if (!personId) return <p className="message message--error">開き方が正しくありません。</p>;
@@ -86,6 +114,26 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
     setPerKg(t.proteinPerKg);
   };
 
+  const ownWeekday = weekday >= 0 && !!data?.weekdays[weekday];
+  const selectDay = (day: number) => {
+    setWeekday(day);
+    setNotice(null);
+    if (data) fill(data, day);
+  };
+  const resetWeekday = async () => {
+    if (weekday < 0 || !window.confirm(`${WEEKDAY_LABELS[weekday]}曜日の目標を、共通の目標に戻しますか?(今日から)`)) return;
+    setBusy(true);
+    try {
+      await apiFetch(`/goal/weekday/${weekday}?person=${personId}`, { method: "DELETE" });
+      await load(weekday);
+      setNotice(`${WEEKDAY_LABELS[weekday]}曜日は、共通の目標に戻しました。`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const save = async () => {
     setBusy(true);
     try {
@@ -93,10 +141,12 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
         method: "PUT",
         body: JSON.stringify({
           personId,
+          weekday,
+          targetWeight: weekday === -1 ? toNumber(draft.targetWeight) : null,
           mode,
           template: mode === "pro" ? template : null,
           weight,
-          bodyFatTarget: toNumber(draft.bodyFatTarget),
+          bodyFatTarget: weekday === -1 ? toNumber(draft.bodyFatTarget) : (data?.goal?.bodyFatTarget ?? null),
           proteinPerKg: mode === "pro" ? chosen.proteinPerKg : perKg,
           kcal: target,
           protein: p,
@@ -115,6 +165,43 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
     <div className="meal-screen">
       <section className="panel meal-form">
         <h2 className="meal-label">目標</h2>
+        <div className="meal-weekdays" role="tablist" aria-label="共通と曜日別">
+          {[-1, 0, 1, 2, 3, 4, 5, 6].map((day) => {
+            const own = day >= 0 && !!data?.weekdays[day];
+            return (
+              <button
+                key={day}
+                type="button"
+                role="tab"
+                aria-selected={weekday === day}
+                className={weekday === day ? "meal-weekdays__item meal-weekdays__item--on" : "meal-weekdays__item"}
+                onClick={() => selectDay(day)}
+              >
+                {day === -1 ? "共通" : WEEKDAY_LABELS[day]}
+                {own && <span className="meal-weekdays__dot" aria-label="(この曜日だけの目標あり)" />}
+              </button>
+            );
+          })}
+        </div>
+        {weekday >= 0 && (
+          <div className="meal-weekday-note">
+            <p className="note">
+              {ownWeekday
+                ? `${WEEKDAY_LABELS[weekday]}曜日だけの目標です。`
+                : `${WEEKDAY_LABELS[weekday]}曜日は、共通の目標と同じです。直して保存すると、${WEEKDAY_LABELS[weekday]}曜日だけの目標になります。`}
+            </p>
+            {ownWeekday && (
+              <button type="button" className="button--secondary button--small" disabled={busy} onClick={() => void resetWeekday()}>
+                共通に戻す
+              </button>
+            )}
+          </div>
+        )}
+        {notice && (
+          <p className="message" role="status">
+            {notice}
+          </p>
+        )}
         <div className="meal-segment" role="tablist" aria-label="設定のしかた">
           {(
             [
@@ -152,13 +239,25 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
             </span>
             {latest && <span className="meal-field__hint">記録 {Number(latest.date.slice(5, 7))}/{Number(latest.date.slice(8, 10))} の {latest.kg} kg</span>}
           </label>
+          {weekday === -1 && (
+            <label className="meal-field">
+              <span>目標体重</span>
+              <span className="meal-field__unit">
+                <input type="number" inputMode="decimal" value={draft.targetWeight} onChange={set("targetWeight")} />
+                kg
+              </span>
+              <span className="meal-field__hint">体重予測で、届く時期の目安を出します</span>
+            </label>
+          )}
+        </div>
+        {weekday === -1 && (
           <label className="meal-field">
             <span>目標体脂肪率</span>
             <span className="meal-field__unit">
               <input type="number" inputMode="decimal" value={draft.bodyFatTarget} onChange={set("bodyFatTarget")} />%
             </span>
           </label>
-        </div>
+        )}
         <label className="meal-field">
           <span>基準摂取カロリー</span>
           <span className="meal-field__unit">
@@ -268,10 +367,11 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
         {error && <p className="message message--error">{error}</p>}
         <div className="buttons">
           <button type="button" disabled={busy || !target} onClick={() => void save()}>
-            保存
+            {weekday === -1 ? "保存" : `${WEEKDAY_LABELS[weekday]}曜日の目標として保存`}
           </button>
         </div>
       </section>
+      {weekday === -1 && data?.body && <BodyEditor apiFetch={apiFetch} personId={personId} initial={data.body} />}
     </div>
   );
 }
