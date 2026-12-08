@@ -25,7 +25,7 @@
  * 権限の差は設けない(13-2): 家族のだれの記録でも、ログインしている人が読み書きできる。
  */
 import { defineFeatureServer, featureContext, jstDate, openFeatureContext, type FeatureRequestContext } from "../../core/server/feature-api";
-import { isSlotId, isValidRatio, PORTIONS_MAX, SERVINGS_MAX, SERVINGS_MIN, sumEntries } from "./shared/nutrition";
+import { isSlotId, isValidRatio, PORTIONS_MAX, PROTEIN_PER_KG_MAX, PROTEIN_PER_KG_MIN, SERVINGS_MAX, SERVINGS_MIN, sumEntries } from "./shared/nutrition";
 import { normalizeBarcode } from "./shared/barcode";
 import { isKaloriQuery } from "./shared/search";
 import type { BarcodeResult, DayMode, Food, Goal, KaloriSearchResult, Nutrients, OffLookup, PersonPortion, PortionItem, SlotId } from "./shared/types";
@@ -623,7 +623,7 @@ export default defineFeatureServer({
         template: input.mode === "pro" && isGoalTemplateId(input.template) ? input.template : null,
         weight: optional(input.weight, 10, 300),
         bodyFatTarget: optional(input.bodyFatTarget, 1, 70),
-        proteinPerKg: optional(input.proteinPerKg, 0.5, 4),
+        proteinPerKg: optional(input.proteinPerKg, PROTEIN_PER_KG_MIN, PROTEIN_PER_KG_MAX),
         // 目標体重は共通の目標だけが持つ(曜日別では使わない)
         targetWeight: weekday === -1 ? optional(input.targetWeight, 10, 300) : null,
         ...nutrients,

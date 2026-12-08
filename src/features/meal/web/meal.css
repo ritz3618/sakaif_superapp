@@ -125,9 +125,13 @@
   justify-content: space-between;
 }
 
-.meal-summary__title h2,
-.meal-balance__title {
+.meal-summary__title h2 {
   font-size: var(--font-md);
+  margin: 0;
+}
+
+[data-feature="meal"] .meal-balance__title {
+  font-size: var(--font-sm);
   margin: 0;
 }
 
@@ -243,16 +247,16 @@
   margin: 12px 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 14px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 12px;
 }
 
-.meal-macro__head {
+/* P・F・C を3列に並べる: 名前 → 値 → 棒 → あと○g */
+.meal-macro {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 4px;
-  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .meal-macro__name {
@@ -296,14 +300,18 @@
 }
 
 .meal-macro__value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 2px;
   font-size: var(--font-xs);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  margin-top: 2px;
 }
 
 .meal-macro__value strong {
-  font-size: var(--font-md);
+  font-size: var(--font-lg);
+  line-height: 1.2;
   color: var(--text);
 }
 
@@ -321,10 +329,13 @@
   color: var(--alert);
 }
 
-/* ---- PFC バランス ---- */
+/* ---- PFC バランス(栄養サマリーの下の段) ---- */
 .meal-balance {
   display: grid;
   gap: 6px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
 
 .meal-balance__row {
@@ -1458,6 +1469,8 @@
 
 /* ---- 体重とグラフ(手順5) ---- */
 [data-feature="meal"] .meal-weight-link {
+  /* 食事区分の帯のすぐ下に置くので、帯と間をあける */
+  margin-top: 12px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1896,4 +1909,10 @@
   display: block;
   color: var(--muted);
   font-size: var(--font-xs);
+}
+
+/* ---- 目標: 入力のまちがい ---- */
+.meal-field__error {
+  color: var(--danger);
+  font-size: var(--font-sm);
 }

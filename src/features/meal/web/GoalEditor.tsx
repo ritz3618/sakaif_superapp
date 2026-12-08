@@ -11,8 +11,22 @@
  */
 import { useEffect, useState } from "react";
 import { navigate, useBackLink, type FeatureScreenProps } from "../../../core/web/feature-api";
-import { carbsFromRemainder, DEFAULT_PROTEIN_PER_KG, macroKcal, pfcBalance, PROTEIN_PER_KG_CHOICES, proteinFromWeight } from "../shared/nutrition";
-import { applyTemplate, FAT_MAX_PERCENT, FAT_MIN_PERCENT, FAT_SOURCE, FAT_SOURCE_URL, GOAL_TEMPLATES, goalTemplate, isFatBelowMin, type GoalTemplateId } from "../shared/goal";
+import { carbsFromRemainder, DEFAULT_PROTEIN_PER_KG, macroKcal, pfcBalance, PROTEIN_PER_KG_MAX, PROTEIN_PER_KG_MIN, proteinFromWeight } from "../shared/nutrition";
+import {
+  applyTemplate,
+  FAT_MAX_PERCENT,
+  FAT_MIN_PERCENT,
+  FAT_SOURCE,
+  FAT_SOURCE_URL,
+  GOAL_TEMPLATES,
+  goalTemplate,
+  isFatBelowMin,
+  templateNeedsWeight,
+  templateRule,
+  WHO_RANGES,
+  WHO_SOURCE_URL,
+  type GoalTemplateId,
+} from "../shared/goal";
 import { WEEKDAY_LABELS } from "../shared/plan";
 import type { BodyProfile, Goal, GoalMode, WeightRecord } from "../shared/types";
 import { BodyEditor } from "./BodyEditor";
@@ -37,7 +51,8 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
   const back = backParam && backParam.startsWith(`/${featureId}/`) ? backParam : `/${featureId}/`;
   useBackLink({ href: back });
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [perKg, setPerKg] = useState(DEFAULT_PROTEIN_PER_KG);
+  /** タンパク質の倍率(自由に設定。数字で入れる) */
+  const [perKgText, setPerKgText] = useState(String(DEFAULT_PROTEIN_PER_KG));
   const [mode, setMode] = useState<GoalMode>("free");
   const [template, setTemplate] = useState<GoalTemplateId>("cut");
   const [latest, setLatest] = useState<WeightRecord | null>(null);
@@ -53,7 +68,7 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
     const goal = (day >= 0 ? res.weekdays[day] : null) ?? res.goal;
     setMode(goal?.mode === "pro" ? "pro" : "free");
     if (goal?.template) setTemplate(goal.template);
-    if (goal?.proteinPerKg) setPerKg(goal.proteinPerKg);
+    if (goal?.proteinPerKg) setPerKgText(String(goal.proteinPerKg));
     setDraft({
       // 体重の記録があれば、いちばん新しい値(無ければ前に保存した体重)
       weight: s(res.latestWeight?.kg ?? goal?.weight),
@@ -98,7 +113,10 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
 
   const fatLow = target !== null && target > 0 && isFatBelowMin(f, target);
   const chosen = goalTemplate(template);
-  const proResult = mode === "pro" && target && weight ? applyTemplate(chosen, target, weight) : null;
+  const proReady = !!target && (!!weight || !templateNeedsWeight(chosen));
+  const proResult = mode === "pro" && proReady ? applyTemplate(chosen, target, weight) : null;
+  const perKg = toNumber(perKgText);
+  const perKgValid = perKg !== null && Number.isFinite(perKg) && perKg >= PROTEIN_PER_KG_MIN && perKg <= PROTEIN_PER_KG_MAX;
 
   /** プロモード: テンプレートとカロリー・体重から P・F・C を入れる */
   const applyPro = (next: { template?: GoalTemplateId; kcal?: string; weight?: string }) => {
@@ -106,12 +124,12 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
     const k = toNumber(next.kcal ?? draft.kcal);
     const w = toNumber(next.weight ?? draft.weight);
     const updated = { ...draft, ...(next.kcal !== undefined ? { kcal: next.kcal } : {}), ...(next.weight !== undefined ? { weight: next.weight } : {}) };
-    if (k && w) {
+    if (k && (w || !templateNeedsWeight(t))) {
       const r = applyTemplate(t, k, w);
       setDraft({ ...updated, protein: String(r.protein), fat: String(r.fat), carbs: String(r.carbs) });
     } else setDraft(updated);
     if (next.template) setTemplate(next.template);
-    setPerKg(t.proteinPerKg);
+    if (t.proteinPerKg !== null) setPerKgText(String(t.proteinPerKg));
   };
 
   const ownWeekday = weekday >= 0 && !!data?.weekdays[weekday];
@@ -147,7 +165,7 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
           template: mode === "pro" ? template : null,
           weight,
           bodyFatTarget: weekday === -1 ? toNumber(draft.bodyFatTarget) : (data?.goal?.bodyFatTarget ?? null),
-          proteinPerKg: mode === "pro" ? chosen.proteinPerKg : perKg,
+          proteinPerKg: mode === "pro" ? chosen.proteinPerKg : perKgValid ? perKg : null,
           kcal: target,
           protein: p,
           fat: f,
@@ -279,14 +297,24 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
                 <label key={t.id} className={template === t.id ? "meal-template meal-template--on" : "meal-template"}>
                   <input type="radio" name="goal-template" checked={template === t.id} onChange={() => applyPro({ template: t.id })} />
                   <span className="meal-template__name">{t.label}</span>
-                  <span className="meal-template__rule">
-                    P 体重×{t.proteinPerKg.toFixed(1)}g ・ F {t.fatPercent}% ・ C 残り
-                  </span>
+                  <span className="meal-template__rule">{templateRule(t)}</span>
                 </label>
               ))}
             </div>
-            {!weight || !target ? (
-              <p className="note">体重と基準摂取カロリーを入れると、P・F・C が決まります。</p>
+            {chosen.id === "who" && (
+              <p className="note">
+                WHO/FAO の目標の範囲(カロリーに占める割合): たんぱく質 {WHO_RANGES.protein}・脂質 {WHO_RANGES.fat}・炭水化物 {WHO_RANGES.carbs}
+                。その中の値にしています。集団の平均としての目標なので、体重あたりのタンパク質はほかのテンプレートより少なめです(
+                <a href={WHO_SOURCE_URL} target="_blank" rel="noreferrer">
+                  出典
+                </a>
+                )。
+              </p>
+            )}
+            {!proReady ? (
+              <p className="note">
+                {templateNeedsWeight(chosen) ? "体重と基準摂取カロリーを入れると、P・F・C が決まります。" : "基準摂取カロリーを入れると、P・F・C が決まります。"}
+              </p>
             ) : (
               proResult &&
               proResult.shortKcal > 0 && (
@@ -304,19 +332,30 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
           <div className="meal-field-row">
             <label className="meal-field">
               <span>タンパク質の倍率(体重あたり)</span>
-              <select value={perKg} onChange={(e) => setPerKg(Number(e.target.value))}>
-                {[...new Set([...PROTEIN_PER_KG_CHOICES, perKg])].map((v) => (
-                  <option key={v} value={v}>
-                    {v} 倍
-                  </option>
-                ))}
-              </select>
+              <span className="meal-field__unit">
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.1"
+                  min={PROTEIN_PER_KG_MIN}
+                  max={PROTEIN_PER_KG_MAX}
+                  value={perKgText}
+                  aria-invalid={!perKgValid}
+                  onChange={(e) => setPerKgText(e.target.value)}
+                />
+                倍
+              </span>
+              {!perKgValid && (
+                <small className="meal-field__error">
+                  {PROTEIN_PER_KG_MIN}〜{PROTEIN_PER_KG_MAX} の数で入れてください
+                </small>
+              )}
             </label>
             <button
               type="button"
               className="button--secondary button--small meal-form__assist"
-              disabled={!weight}
-              onClick={() => weight && setDraft({ ...draft, protein: String(proteinFromWeight(weight, perKg)) })}
+              disabled={!weight || !perKgValid}
+              onClick={() => weight && perKg !== null && perKgValid && setDraft({ ...draft, protein: String(proteinFromWeight(weight, perKg)) })}
             >
               体重 × 倍率を P に入れる
             </button>

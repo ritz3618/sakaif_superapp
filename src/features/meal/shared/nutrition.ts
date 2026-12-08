@@ -101,7 +101,9 @@ export function pfcBalance(n: Pick<Nutrients, "protein" | "fat" | "carbs">): { p
 
 /** タンパク質の目標 = 体重 × 倍率(13-5 ①。既定は 2 倍) */
 export const DEFAULT_PROTEIN_PER_KG = 2;
-export const PROTEIN_PER_KG_CHOICES: readonly number[] = [2, 1.8, 1.5];
+/** 倍率として入れられる範囲(PUT /goal の検査と同じ) */
+export const PROTEIN_PER_KG_MIN = 0.5;
+export const PROTEIN_PER_KG_MAX = 4;
 
 export function proteinFromWeight(weightKg: number, perKg: number): number {
   return Math.round(weightKg * perKg);
