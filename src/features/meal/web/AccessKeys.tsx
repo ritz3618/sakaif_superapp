@@ -158,8 +158,12 @@ export function AccessKeys({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
         `${base}/mcp`,
         <ol className="meal-key__list">
           <li>上の「合言葉を作る」を押します。</li>
-          <li>Claude(claude.ai)の「カスタマイズ」→「コネクタ」→「+ 追加」→「カスタムコネクタを追加」を開き、上の URL を入れます。</li>
-          <li>サインインの方法(Sign-in method)は「API key」を選び、合言葉を貼り付け、送り方(Send as)は「Authorization: Bearer」にして追加します。</li>
+          <li>Claude の「カスタマイズ」→「コネクタ」→「+ 追加」→「カスタムコネクタを追加」を開き、上の URL を入れます。</li>
+          <li>
+            認証は「サインインなし」を選びます(「今すぐサインイン(検出済み)」は選ばない。SABU6 は OAuth のサインイン画面を持たないため)。
+            「リクエストヘッダー」の「+ ヘッダーを追加」で、名前に「Authorization」、値に「Bearer 合言葉」(Bearer と合言葉の間に空白1つ)を入れて追加します。
+            画面に「API key」を選ぶ欄がある版なら、それを選んで合言葉を貼り、送り方を「Authorization: Bearer」にしても同じです。
+          </li>
           <li>チャットの左下の「+」→「コネクタ」で、このコネクタをオンにします。</li>
           <li>栄養成分表示の写真を貼って「SABU6 に登録して」と頼みます。Claude が読んだ値を見せるので、確かめて OK と答えると登録されます。</li>
           <li>登録した食品は、食品を追加するときの検索とマイメニューに出ます(マイメニューで直せます)。</li>

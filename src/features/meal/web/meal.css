@@ -1615,3 +1615,285 @@
   color: var(--text);
   font-size: var(--font-sm);
 }
+
+/* ---- 第二段階: 目標の画面の「共通・日〜土」 ---- */
+.meal-weekdays {
+  display: grid;
+  grid-template-columns: 1.6fr repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0 0 10px;
+}
+
+[data-feature="meal"] .meal-weekdays__item {
+  position: relative;
+  min-height: 40px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-weight: 700;
+  font-size: var(--font-sm);
+}
+
+[data-feature="meal"] .meal-weekdays__item--on {
+  border-color: var(--feature-color);
+  background: var(--feature-color);
+  color: #fff;
+}
+
+/* 自分の値を持つ曜日の印 */
+.meal-weekdays__dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--feature-color);
+}
+
+.meal-weekdays__item--on .meal-weekdays__dot {
+  background: #fff;
+}
+
+.meal-weekday-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.meal-weekday-note .note {
+  margin: 0;
+}
+
+.meal-formula {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  border: none;
+}
+
+.meal-formula legend {
+  margin-bottom: 6px;
+  font-weight: 700;
+  font-size: var(--font-sm);
+}
+
+.meal-formula label {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: var(--font-sm);
+}
+
+.meal-formula input[type="radio"] {
+  flex: none;
+  width: auto;
+  min-height: 0;
+  margin: 3px 0 0;
+}
+
+.meal-formula label span {
+  flex: 1;
+  text-align: left;
+}
+
+/* ---- 第二段階: サマリーの目標の出どころ・切れ食い ---- */
+.meal-summary__badge {
+  margin-right: auto;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--feature-color) 16%, transparent);
+  color: var(--text);
+  font-size: var(--font-xs);
+  font-weight: 700;
+}
+
+.meal-macro__status--free {
+  color: var(--muted);
+}
+
+/* ---- 第二段階: チートデイ・切れ食い ---- */
+.meal-daymode__buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+[data-feature="meal"] .meal-daymode__button {
+  min-height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-weight: 700;
+  font-size: var(--font-sm);
+}
+
+[data-feature="meal"] .meal-daymode__button--on {
+  border-color: var(--feature-color);
+  background: var(--feature-color);
+  color: #fff;
+}
+
+.meal-daymode .note {
+  margin: 8px 0 0;
+}
+
+.meal-daymode__cheat {
+  margin-top: 10px;
+}
+
+/* ---- 第二段階: さぶろーの吹き出し(気圧の画面と同じ見せ方) ---- */
+.meal-talk {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 2px 12px;
+}
+
+.meal-character {
+  flex: none;
+  width: 56px;
+  height: 56px;
+}
+
+.meal-character img,
+.meal-character__default {
+  display: block;
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+
+.meal-character__body {
+  fill: #7cc47f;
+}
+
+.meal-character__horn {
+  fill: #f1e3c2;
+}
+
+.meal-character__eye {
+  fill: #1f2a1f;
+}
+
+.meal-character__mouth {
+  fill: none;
+  stroke: #1f2a1f;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.meal-talk__bubble {
+  position: relative;
+  flex: 1;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--font-sm);
+  line-height: 1.5;
+}
+
+.meal-talk__bubble p {
+  margin: 0;
+}
+
+.meal-talk__bubble p + p {
+  margin-top: 4px;
+}
+
+.meal-talk__bubble::before,
+.meal-talk__bubble::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  border-style: solid;
+  transform: translateY(-50%);
+}
+
+.meal-talk__bubble::before {
+  left: -9px;
+  border-width: 8px 9px 8px 0;
+  border-color: transparent var(--border) transparent transparent;
+}
+
+.meal-talk__bubble::after {
+  left: -7px;
+  border-width: 7px 8px 7px 0;
+  border-color: transparent var(--surface) transparent transparent;
+}
+
+.meal-talk--review {
+  align-items: flex-start;
+  margin: 0;
+}
+
+.meal-talk--review .meal-talk__bubble::before,
+.meal-talk--review .meal-talk__bubble::after {
+  top: 28px;
+}
+
+/* ---- 第二段階: 分析 ---- */
+.meal-analysis__big {
+  margin: 4px 0;
+  font-size: 1.6rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.meal-analysis__big span {
+  font-size: var(--font-sm);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.meal-analysis__target {
+  margin: 8px 0;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.meal-weeks {
+  overflow-x: auto;
+}
+
+.meal-weeks table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-sm);
+  color: var(--text);
+}
+
+.meal-weeks th,
+.meal-weeks td {
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.meal-weeks th[scope="row"],
+.meal-weeks thead th:first-child {
+  text-align: left;
+}
+
+.meal-weeks thead th {
+  color: var(--muted);
+  font-size: var(--font-xs);
+  font-weight: 700;
+}
+
+.meal-weeks__sub {
+  display: block;
+  color: var(--muted);
+  font-size: var(--font-xs);
+}

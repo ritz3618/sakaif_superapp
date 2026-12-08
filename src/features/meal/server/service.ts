@@ -2,7 +2,9 @@
 import { jstDate, listFamilyUsers, type FeatureRequestContext } from "../../../core/server/feature-api";
 import { slotsFor } from "../shared/nutrition";
 import type { DayState, Person } from "../shared/types";
-import { ensureLoginPeople, goalOn, listEntries, listPeople, type PersonRow } from "./repo";
+import { ensureLoginPeople, listEntries, listPeople, type PersonRow } from "./repo";
+import { dayGoal, lastWeekReview } from "./analysis";
+import { latestWeight } from "./weights";
 
 export const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -39,6 +41,26 @@ export async function buildDay(ctx: FeatureRequestContext, date: string | null, 
   const people = await peopleFor(ctx);
   const person = people.find((p) => p.id === personId) ?? people.find((p) => p.isSelf) ?? people[0];
   if (!person) throw new Error("記録する人がいません");
-  const [entries, goal] = await Promise.all([listEntries(ctx.db, person.id, day), goalOn(ctx.db, person.id, day)]);
-  return { today, date: day, people, personId: person.id, slots: slotsFor(person, entries), goal, entries };
+  // 週のふりかえりは、今日の画面で、月曜だけ出す(第二段階。ユーザー決定 2026-12-08)
+  const monday = day === today && new Date(`${today}T00:00:00Z`).getUTCDay() === 1;
+  const [entries, plan, weight, review] = await Promise.all([
+    listEntries(ctx.db, person.id, day),
+    dayGoal(ctx.db, person.id, day),
+    latestWeight(ctx.db, person.id),
+    monday ? lastWeekReview(ctx.db, person.id, today) : Promise.resolve(null),
+  ]);
+  return {
+    today,
+    date: day,
+    people,
+    personId: person.id,
+    slots: slotsFor(person, entries),
+    goal: plan.goal,
+    base: plan.base,
+    goalSource: plan.source,
+    dayMode: plan.dayMode,
+    latestWeight: weight?.kg ?? plan.base?.weight ?? null,
+    entries,
+    review,
+  };
 }

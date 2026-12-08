@@ -1,5 +1,5 @@
 /** 食事記録の第一段階の手順3(マイメニュー・レシピ・メニューグループ・家族へのコピー)のテスト。架空のデータを使う */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { applyMigrations } from "../src/core/server/db/migrate";
 import {
@@ -29,7 +29,7 @@ import { createFakeD1 } from "./helpers/fake-d1";
 
 async function setup() {
   const db = createFakeD1();
-  const migrations = ["0001_init.sql", "0002_imports.sql", "0003_recipes.sql"].map((name) => ({
+  const migrations = readdirSync(new URL("../src/features/meal/migrations/", import.meta.url)).filter((f) => f.endsWith(".sql")).sort().map((name) => ({
     id: `meal/${name}`,
     sql: readFileSync(new URL(`../src/features/meal/migrations/${name}`, import.meta.url), "utf8"),
   }));

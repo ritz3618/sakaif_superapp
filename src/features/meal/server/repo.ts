@@ -3,7 +3,8 @@ import { escapeLike, normalizeSearch, searchTokens, tokenAlternatives } from "..
 import { MEXT_POPULAR } from "./mext-popular";
 import { recipePerServing } from "../shared/nutrition";
 import { isGoalTemplateId } from "../shared/goal";
-import type { Entry, Food, FoodKind, Goal, GoalMode, HistoryItem, KaloriItem, MenuGroup, Nutrients, PortionItem, Provenance, RecipeDetail, SlotId } from "../shared/types";
+import type { GoalRecord } from "../shared/plan";
+import type { DayMode, Entry, Food, FoodKind, Goal, HistoryItem, KaloriItem, MenuGroup, Nutrients, PortionItem, Provenance, RecipeDetail, SlotId } from "../shared/types";
 
 const nowIso = () => new Date().toISOString();
 
@@ -16,18 +17,24 @@ export interface PersonRow {
   snack_am: number;
   snack_pm: number;
   sort: number;
+  sex: string | null;
+  birth_date: string | null;
+  height_cm: number | null;
+  bmr_formula: string | null;
 }
+
+const PERSON_COLUMNS = "id, user_id, name, snack_am, snack_pm, sort, sex, birth_date, height_cm, bmr_formula";
 
 export async function listPeople(db: D1Database): Promise<PersonRow[]> {
   const rows = await db
-    .prepare("SELECT id, user_id, name, snack_am, snack_pm, sort FROM meal_people WHERE deleted_at IS NULL ORDER BY sort, id")
+    .prepare(`SELECT ${PERSON_COLUMNS} FROM meal_people WHERE deleted_at IS NULL ORDER BY sort, id`)
     .all<PersonRow>();
   return rows.results;
 }
 
 export async function getPerson(db: D1Database, id: number): Promise<PersonRow | null> {
   return db
-    .prepare("SELECT id, user_id, name, snack_am, snack_pm, sort FROM meal_people WHERE id = ? AND deleted_at IS NULL")
+    .prepare(`SELECT ${PERSON_COLUMNS} FROM meal_people WHERE id = ? AND deleted_at IS NULL`)
     .bind(id)
     .first<PersonRow>();
 }
@@ -67,10 +74,29 @@ export async function insertPerson(db: D1Database, name: string): Promise<number
 export async function updatePerson(
   db: D1Database,
   id: number,
-  change: { name?: string; snackAm?: boolean; snackPm?: boolean },
+  change: {
+    name?: string;
+    snackAm?: boolean;
+    snackPm?: boolean;
+    sex?: string | null;
+    birthDate?: string | null;
+    heightCm?: number | null;
+    bmrFormula?: string | null;
+  },
 ): Promise<void> {
   const sets: string[] = [];
   const values: unknown[] = [];
+  const columns = [
+    ["sex", change.sex],
+    ["birth_date", change.birthDate],
+    ["height_cm", change.heightCm],
+    ["bmr_formula", change.bmrFormula],
+  ] as const;
+  for (const [column, value] of columns) {
+    if (value === undefined) continue;
+    sets.push(`${column} = ?`);
+    values.push(value);
+  }
   if (change.name !== undefined) {
     sets.push("name = ?");
     values.push(change.name);
@@ -526,8 +552,10 @@ export async function deleteEntry(db: D1Database, id: number): Promise<void> {
 
 interface GoalRow {
   person_id: number;
+  weekday: number;
+  target_weight: number | null;
   effective_from: string;
-  mode: GoalMode;
+  mode: string;
   template: string | null;
   weight: number | null;
   body_fat_target: number | null;
@@ -538,13 +566,15 @@ interface GoalRow {
   carbs: number;
 }
 
-const GOAL_COLUMNS = "person_id, effective_from, mode, template, weight, body_fat_target, protein_per_kg, kcal, protein, fat, carbs";
+const GOAL_COLUMNS = "person_id, weekday, effective_from, mode, template, weight, body_fat_target, protein_per_kg, target_weight, kcal, protein, fat, carbs";
 
 const toGoal = (r: GoalRow): Goal => ({
   personId: r.person_id,
   effectiveFrom: r.effective_from,
-  mode: r.mode,
+  mode: r.mode === "pro" ? "pro" : "free",
   template: isGoalTemplateId(r.template) ? r.template : null,
+  weekday: r.weekday,
+  targetWeight: r.target_weight,
   weight: r.weight,
   bodyFatTarget: r.body_fat_target,
   proteinPerKg: r.protein_per_kg,
@@ -571,25 +601,36 @@ export async function goalOn(db: D1Database, personId: number, date: string): Pr
   return row ? toGoal(row) : null;
 }
 
-/** 目標を保存する。同じ日に何度直しても1行(その日から有効) */
+/** その人の目標の行をすべて(共通・曜日別・「共通に戻す」。第二段階の判定に使う。行は人ごとに数十行まで) */
+export async function goalRecords(db: D1Database, personId: number): Promise<GoalRecord[]> {
+  const rows = await db.prepare(`SELECT ${GOAL_COLUMNS} FROM meal_goals WHERE person_id = ? ORDER BY effective_from`).bind(personId).all<GoalRow>();
+  return rows.results.map((r) => ({ ...toGoal(r), weekday: r.weekday, inherit: r.mode === INHERIT_MODE }));
+}
+
+/** 曜日別の「共通に戻す」を表す行の mode */
+const INHERIT_MODE = "common";
+
+/** 目標を保存する(weekday: -1 は共通、0〜6 は曜日別)。同じ日に何度直しても1行(その日から有効) */
 export async function saveGoal(db: D1Database, goal: Goal, userId: number): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO meal_goals (person_id, weekday, effective_from, mode, template, weight, body_fat_target, protein_per_kg, kcal, protein, fat, carbs, updated_by, updated_at)
-       VALUES (?, -1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO meal_goals (person_id, weekday, effective_from, mode, template, weight, body_fat_target, protein_per_kg, target_weight, kcal, protein, fat, carbs, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(person_id, weekday, effective_from) DO UPDATE SET
          mode = excluded.mode, template = excluded.template, weight = excluded.weight, body_fat_target = excluded.body_fat_target, protein_per_kg = excluded.protein_per_kg,
-         kcal = excluded.kcal, protein = excluded.protein, fat = excluded.fat, carbs = excluded.carbs,
+         target_weight = excluded.target_weight, kcal = excluded.kcal, protein = excluded.protein, fat = excluded.fat, carbs = excluded.carbs,
          updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     )
     .bind(
       goal.personId,
+      goal.weekday ?? -1,
       goal.effectiveFrom,
       goal.mode,
       goal.template ?? null,
       goal.weight,
       goal.bodyFatTarget,
       goal.proteinPerKg,
+      goal.targetWeight ?? null,
       goal.kcal,
       goal.protein,
       goal.fat,
@@ -598,6 +639,71 @@ export async function saveGoal(db: D1Database, goal: Goal, userId: number): Prom
       nowIso(),
     )
     .run();
+}
+
+/** 曜日別の目標を「共通に戻す」(その日から。過去の日は、その日に有効だった設定のまま) */
+export async function resetWeekdayGoal(db: D1Database, personId: number, weekday: number, from: string, userId: number): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO meal_goals (person_id, weekday, effective_from, mode, kcal, protein, fat, carbs, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, 0, 0, 0, 0, ?, ?)
+       ON CONFLICT(person_id, weekday, effective_from) DO UPDATE SET mode = excluded.mode, template = NULL,
+         kcal = 0, protein = 0, fat = 0, carbs = 0, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+    )
+    .bind(personId, weekday, from, INHERIT_MODE, userId, nowIso())
+    .run();
+}
+
+// ---- その日だけの目標の変更(チートデイ・切れ食い。第二段階) ----
+
+interface DayModeRow {
+  date: string;
+  mode: string;
+  carbs_per_kg: number | null;
+  weight: number | null;
+}
+
+const toDayMode = (r: DayModeRow): DayMode => ({ mode: r.mode === "cheat" ? "cheat" : "free", carbsPerKg: r.carbs_per_kg, weight: r.weight });
+
+export async function dayModesBetween(db: D1Database, personId: number, from: string, to: string): Promise<Map<string, DayMode>> {
+  const rows = await db
+    .prepare("SELECT date, mode, carbs_per_kg, weight FROM meal_day_modes WHERE person_id = ? AND date BETWEEN ? AND ?")
+    .bind(personId, from, to)
+    .all<DayModeRow>();
+  return new Map(rows.results.map((r) => [r.date, toDayMode(r)]));
+}
+
+export async function saveDayMode(db: D1Database, personId: number, date: string, mode: DayMode | null, userId: number): Promise<void> {
+  if (!mode) {
+    await db.prepare("DELETE FROM meal_day_modes WHERE person_id = ? AND date = ?").bind(personId, date).run();
+    return;
+  }
+  await db
+    .prepare(
+      `INSERT INTO meal_day_modes (person_id, date, mode, carbs_per_kg, weight, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(person_id, date) DO UPDATE SET mode = excluded.mode, carbs_per_kg = excluded.carbs_per_kg, weight = excluded.weight,
+         updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+    )
+    .bind(personId, date, mode.mode, mode.carbsPerKg, mode.weight, userId, nowIso())
+    .run();
+}
+
+/** from〜to の日ごとの摂取量の合計(記録の無い日は返さない) */
+export async function dailyIntake(
+  db: D1Database,
+  personId: number,
+  from: string,
+  to: string,
+): Promise<Map<string, { intake: Nutrients; entries: number }>> {
+  const rows = await db
+    .prepare(
+      `SELECT date, SUM(kcal * ratio / 100.0) AS kcal, SUM(protein * ratio / 100.0) AS protein, SUM(fat * ratio / 100.0) AS fat,
+              SUM(carbs * ratio / 100.0) AS carbs, COUNT(*) AS count
+       FROM meal_entries WHERE person_id = ? AND date BETWEEN ? AND ? GROUP BY date`,
+    )
+    .bind(personId, from, to)
+    .all<{ date: string; kcal: number; protein: number; fat: number; carbs: number; count: number }>();
+  return new Map(rows.results.map((r) => [r.date, { intake: { kcal: r.kcal, protein: r.protein, fat: r.fat, carbs: r.carbs }, entries: r.count }]));
 }
 
 // ---- マイメニュー・レシピ・メニューグループ(手順3。13-13) ----

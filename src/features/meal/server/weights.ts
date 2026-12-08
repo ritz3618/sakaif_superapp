@@ -106,3 +106,25 @@ export async function trendDays(db: D1Database, personId: number, from: string, 
   for (const r of weights.results) days.set(r.date, { ...day(r.date), weight: r.kg });
   return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
+
+/** from〜to の日ごとの、その日いちばん早い時刻の体重 */
+export async function firstWeights(db: D1Database, personId: number, from: string, to: string): Promise<Map<string, number>> {
+  const rows = await db
+    .prepare(
+      `SELECT w.date, w.kg FROM meal_weights w
+       WHERE w.person_id = ? AND w.date BETWEEN ? AND ?
+         AND w.measured_at = (SELECT MIN(m.measured_at) FROM meal_weights m WHERE m.person_id = w.person_id AND m.date = w.date)`,
+    )
+    .bind(personId, from, to)
+    .all<{ date: string; kg: number }>();
+  return new Map(rows.results.map((r) => [r.date, r.kg]));
+}
+
+/** いちばん新しい、体脂肪率の入った記録(手入力だけ。13-6: ヘルスケアからは取り込まない) */
+export async function latestBodyFat(db: D1Database, personId: number): Promise<{ percent: number; weight: number; date: string } | null> {
+  const row = await db
+    .prepare("SELECT date, kg, body_fat FROM meal_weights WHERE person_id = ? AND body_fat IS NOT NULL ORDER BY measured_at DESC LIMIT 1")
+    .bind(personId)
+    .first<{ date: string; kg: number; body_fat: number }>();
+  return row ? { percent: row.body_fat, weight: row.kg, date: row.date } : null;
+}
