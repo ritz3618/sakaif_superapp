@@ -5,9 +5,10 @@
  * kalori と食品成分表のデータを含む日は、画面の下に出典を1か所だけ出す(kalori の規約で、記録の一覧は画面に1か所で足りる)。
  * 「まとめて操作」(13-13): 記録を選んで(1品ずつ、または食事区分ごとに全部)、家族にコピー・メニューグループに保存・削除する。
  * 第二段階: 月曜は上に先週のふりかえり、サマリーの下にさぶろーのひとこと。
- * 食事区分の記録の下に「体重とグラフ」、さらにその下にチートデイ・切れ食いの切り替え(ユーザー指定 2026-12-08)。
+ * 食事区分の記録の下に「消費カロリーの目安」(2026-12-09)、「体重とグラフ」、さらにその下にチートデイ・切れ食いの切り替え(ユーザー指定 2026-12-08)。
+ * 左右にスワイプすると、前後の日に移る(左へ払うと次の日、右へ払うと前の日。カロミルと同じ向き。ユーザー指定 2026-12-09)。
  */
-import { useState } from "react";
+import { useRef, useState, type TouchEvent } from "react";
 import { Link, navigate, type FeatureScreenProps } from "../../../core/web/feature-api";
 import { MEXT_SOURCE, KALORI_SOURCE } from "../shared/sources";
 import { OffSourceLine } from "./SourceNote";
@@ -16,6 +17,7 @@ import type { DayState, Entry, SlotId } from "../shared/types";
 import { BulkBar } from "./BulkBar";
 import { addDays, dayTitle, grams, kcal, slotForNow } from "./format";
 import { Summary } from "./Summary";
+import { EnergyPanel } from "./EnergyPanel";
 import { SlotIcon } from "./SlotIcon";
 import { DayModePanel, goalBadge, Saburo, WeeklyReviewPanel } from "./DayPlan";
 
@@ -30,7 +32,7 @@ export function addHref(featureId: string, personId: number, date: string, slot:
 function PersonTabs({ state, onSelect }: { state: DayState; onSelect(id: number): void }) {
   if (state.people.length < 2) return null;
   return (
-    <nav className="meal-tabs" aria-label="記録する人">
+    <nav className="meal-tabs" aria-label="記録する人" data-noswipe>
       {state.people.map((p) => (
         <button
           key={p.id}
@@ -44,6 +46,44 @@ function PersonTabs({ state, onSelect }: { state: DayState; onSelect(id: number)
       ))}
     </nav>
   );
+}
+
+/** スワイプとみなす横の移動(px)。縦の移動の2倍より大きく、短い時間で払ったときだけ */
+const SWIPE_MIN_PX = 60;
+const SWIPE_MAX_MS = 800;
+/** 画面の端から始めたスワイプは、OS の操作(戻るなど)に任せる */
+const SWIPE_EDGE_PX = 24;
+
+/** 左右のスワイプで前後の日に移る。入力欄や、横に動く部品の上から始めたときは動かない */
+function useDaySwipe(date: string, onDate: (date: string) => void) {
+  const start = useRef<{ x: number; y: number; at: number } | null>(null);
+  return {
+    onTouchStart(e: TouchEvent<HTMLElement>) {
+      const t = e.touches[0];
+      const target = e.target as HTMLElement;
+      if (
+        !t ||
+        e.touches.length > 1 ||
+        t.clientX < SWIPE_EDGE_PX ||
+        t.clientX > window.innerWidth - SWIPE_EDGE_PX ||
+        target.closest("input, select, textarea, [data-noswipe]")
+      ) {
+        start.current = null;
+        return;
+      }
+      start.current = { x: t.clientX, y: t.clientY, at: Date.now() };
+    },
+    onTouchEnd(e: TouchEvent<HTMLElement>) {
+      const s = start.current;
+      start.current = null;
+      const t = e.changedTouches[0];
+      if (!s || !t || Date.now() - s.at > SWIPE_MAX_MS) return;
+      const dx = t.clientX - s.x;
+      const dy = t.clientY - s.y;
+      if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 2) return;
+      onDate(addDays(date, dx < 0 ? 1 : -1));
+    },
+  };
 }
 
 function DateBar({ state, onDate }: { state: DayState; onDate(date: string): void }) {
@@ -196,8 +236,9 @@ export function DayView({
   // 右下のボタン: 今の時刻に合う区分(その人が使っていない間食の区分なら「間食」)
   const nowSlot = slotForNow();
   const fabSlot = state.slots.some((s) => s.id === nowSlot) ? nowSlot : "snack";
+  const swipe = useDaySwipe(state.date, onDate);
   return (
-    <div className="meal-screen meal-screen--day">
+    <div className="meal-screen meal-screen--day" {...swipe}>
       <PersonTabs state={state} onSelect={onSelectPerson} />
       <DateBar state={state} onDate={onDate} />
       {error && <p className="meal-error">最新の状態を読み込めませんでした: {error}</p>}
@@ -282,6 +323,14 @@ export function DayView({
           </section>
         );
       })}
+      <EnergyPanel
+        apiFetch={apiFetch}
+        featureId={featureId}
+        personId={state.personId}
+        date={state.date}
+        goalHref={goalHref}
+        weightHref={`/${featureId}/weight/?person=${state.personId}&back=${back}`}
+      />
       <Link className="panel meal-weight-link" href={`/${featureId}/weight/?person=${state.personId}&back=${back}`}>
         <span>体重とグラフ</span>
         <span aria-hidden="true">›</span>

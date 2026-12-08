@@ -21,9 +21,10 @@ export interface PersonRow {
   birth_date: string | null;
   height_cm: number | null;
   bmr_formula: string | null;
+  activity_level: string | null;
 }
 
-const PERSON_COLUMNS = "id, user_id, name, snack_am, snack_pm, sort, sex, birth_date, height_cm, bmr_formula";
+const PERSON_COLUMNS = "id, user_id, name, snack_am, snack_pm, sort, sex, birth_date, height_cm, bmr_formula, activity_level";
 
 export async function listPeople(db: D1Database): Promise<PersonRow[]> {
   const rows = await db
@@ -82,6 +83,7 @@ export async function updatePerson(
     birthDate?: string | null;
     heightCm?: number | null;
     bmrFormula?: string | null;
+    activityLevel?: string | null;
   },
 ): Promise<void> {
   const sets: string[] = [];
@@ -91,6 +93,7 @@ export async function updatePerson(
     ["birth_date", change.birthDate],
     ["height_cm", change.heightCm],
     ["bmr_formula", change.bmrFormula],
+    ["activity_level", change.activityLevel],
   ] as const;
   for (const [column, value] of columns) {
     if (value === undefined) continue;
@@ -297,18 +300,31 @@ export async function saveOffFood(
  * 履歴: その人が記録した食品を、新しい順に(同じ食品は、いちばん新しい記録だけ)。
  * slots を渡すと、その食事区分の記録だけ。消した食品も出す(過去に食べたものを、もう一度記録できるように)。
  */
-export async function listHistory(db: D1Database, personId: number, slots: readonly SlotId[] | null, limit = 50): Promise<HistoryItem[]> {
+/**
+ * その人が記録した食品(新しい順・同じ食品は最新の1件)。query があれば、検索と同じ決まり(表記ゆれ・複数語)で名前を絞る。
+ */
+export async function listHistory(
+  db: D1Database,
+  personId: number,
+  slots: readonly SlotId[] | null,
+  limit = 50,
+  query = "",
+): Promise<HistoryItem[]> {
   const slotWhere = slots && slots.length > 0 ? ` AND slot IN (${slots.map(() => "?").join(", ")})` : "";
+  const groups = searchTokens(query).map(tokenAlternatives);
+  const like = "f.search_key LIKE ? ESCAPE '\\'";
+  const queryWhere = groups.length > 0 ? ` WHERE ${groups.map((alts) => `(${alts.map((all) => `(${all.map(() => like).join(" AND ")})`).join(" OR ")})`).join(" AND ")}` : "";
+  const queryValues = groups.flatMap((alts) => alts.flat().map((t) => `%${escapeLike(t)}%`));
   const rows = await db
     .prepare(
       `SELECT ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")}, e.ratio AS last_ratio, e.date AS last_date
        FROM (SELECT food_id, MAX(id) AS last_id FROM meal_entries WHERE person_id = ?${slotWhere} GROUP BY food_id) h
        JOIN meal_entries e ON e.id = h.last_id
-       JOIN meal_foods f ON f.id = h.food_id
+       JOIN meal_foods f ON f.id = h.food_id${queryWhere}
        ORDER BY e.date DESC, e.id DESC
        LIMIT ?`,
     )
-    .bind(personId, ...(slots ?? []), limit)
+    .bind(personId, ...(slots ?? []), ...queryValues, limit)
     .all<FoodRow & { last_ratio: number; last_date: string }>();
   return rows.results.map((r) => ({ food: toFood(r), ratio: r.last_ratio, date: r.last_date }));
 }

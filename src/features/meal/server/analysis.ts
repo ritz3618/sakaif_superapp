@@ -5,18 +5,21 @@
 import { addDays, bmr, ageOn, DEFAULT_TDEE_PERIOD, estimateTdee, mondayOf, predictWeight, recentWeeks, summarizeWeek, RECENT_DAYS } from "../shared/analysis";
 import { weeklyReviewLines } from "../shared/comments";
 import { commonGoalOn, resolveGoal, type GoalRecord } from "../shared/plan";
-import type { Analysis, BodyProfile, DayGoal, DayIntake, WeeklyReview } from "../shared/types";
+import { activityFactor, DEFAULT_ACTIVITY_LEVEL, isActivityLevel, walkingKcal, walkingMinutes } from "../shared/activity";
+import type { Analysis, BodyProfile, DayGoal, DayIntake, EnergyState, WeeklyReview } from "../shared/types";
+import { activityBetween } from "./activity";
 import { dailyIntake, dayModesBetween, goalRecords, type PersonRow } from "./repo";
 import { firstWeights, latestBodyFat, latestWeight } from "./weights";
 
 const ZERO = { kcal: 0, protein: 0, fat: 0, carbs: 0 };
 
-export function bodyProfileOf(row: Pick<PersonRow, "sex" | "birth_date" | "height_cm" | "bmr_formula">): BodyProfile {
+export function bodyProfileOf(row: Pick<PersonRow, "sex" | "birth_date" | "height_cm" | "bmr_formula" | "activity_level">): BodyProfile {
   return {
     sex: row.sex === "male" || row.sex === "female" ? row.sex : null,
     birthDate: row.birth_date,
     heightCm: row.height_cm,
     bmrFormula: row.bmr_formula === "katch" ? "katch" : "mifflin",
+    activityLevel: isActivityLevel(row.activity_level) ? row.activity_level : DEFAULT_ACTIVITY_LEVEL,
   };
 }
 
@@ -106,3 +109,53 @@ export async function buildAnalysis(db: D1Database, person: PersonRow, period: n
 }
 
 export { DEFAULT_TDEE_PERIOD };
+
+/** 平均歩数をとる日数(その日より前) */
+const STEPS_AVG_DAYS = 7;
+
+/**
+ * 1日の画面の「消費カロリーの目安」(GET /energy)。
+ * 推定基礎代謝(式から) × 身体活動レベル = 推定維持カロリー。歩数があれば、歩行による推定消費カロリー(内訳の目安)。
+ * あわせて、記録からの実測(推定消費カロリー。その日の前日までの4週)を並べる。
+ */
+export async function buildEnergy(db: D1Database, person: PersonRow, date: string, today: string): Promise<EnergyState> {
+  // 先の日を開いたときも、実測は今日までの記録で出す
+  const base = date < today ? date : today;
+  const from = addDays(base, -DEFAULT_TDEE_PERIOD);
+  const records = await goalRecords(db, person.id);
+  const [loaded, latest, bodyFat, activity, modes] = await Promise.all([
+    loadDays(db, person.id, from, base, records),
+    latestWeight(db, person.id),
+    latestBodyFat(db, person.id),
+    activityBetween(db, person.id, addDays(date, -STEPS_AVG_DAYS), date),
+    dayModesBetween(db, person.id, date, date),
+  ]);
+  // 食べ終わっていない日(base の日)の食事は数えない。体重はその日も使う
+  const days = loaded.map((d) => (d.date < base ? d : { ...d, entries: 0, intake: { kcal: 0, protein: 0, fat: 0, carbs: 0 } }));
+  const measured = estimateTdee(days.filter((d) => d.date >= from), DEFAULT_TDEE_PERIOD);
+  const profile = bodyProfileOf(person);
+  const age = profile.birthDate ? ageOn(profile.birthDate, date) : null;
+  // 体重: その日までのいちばん新しい記録(4週の中)→ いちばん新しい記録 → 目標の体重
+  const recent = [...days].reverse().find((d) => d.weight !== null)?.weight ?? null;
+  const weight = recent ?? latest?.kg ?? commonGoalOn(records, date)?.weight ?? null;
+  const result = bmr(profile.bmrFormula, { sex: profile.sex, age, heightCm: profile.heightCm, weight, bodyFat: bodyFat?.percent ?? null });
+  const factor = activityFactor(profile.activityLevel, age);
+  const day = activity.find((a) => a.date === date) ?? null;
+  const before = activity.filter((a) => a.date < date && a.steps !== null);
+  return {
+    personId: person.id,
+    date,
+    receivesSteps: person.user_id !== null,
+    weight,
+    age,
+    bmr: result,
+    activityLevel: profile.activityLevel,
+    activityFactor: factor,
+    maintenance: result.kcal !== null && factor !== null ? Math.round(result.kcal * factor) : null,
+    activity: day,
+    walking: day?.steps != null && weight !== null ? { minutes: walkingMinutes(day.steps), kcal: walkingKcal(day.steps, weight) } : null,
+    stepsAvg7: before.length > 0 ? Math.round(before.reduce((s, a) => s + a.steps!, 0) / before.length) : null,
+    measured,
+    goalKcal: resolveGoal(records, date, modes.get(date) ?? null).goal?.kcal ?? null,
+  };
+}
