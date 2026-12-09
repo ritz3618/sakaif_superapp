@@ -1,7 +1,7 @@
 /**
  * 体重とグラフの画面(/<機能ID>/weight/?person=&back=。手順5、引き継ぎメモ 13-6)。
  * - グラフ: 摂取カロリーの棒・体重の線・歩数の棒を、横軸(日付)をそろえて上下に並べる(13-10。1つのグラフに縦軸は1本)。
- *   期間の切り替えと、横にスクロールして過去にさかのぼるのは TrendPager(2026-12-10)。
+ *   期間の切り替えと、横にスクロールして地続きに過去にさかのぼるグラフは TrendTimeline(2026-12-10)。
  *   体重は、その日いちばん早い時刻の値(ユーザー決定 2026-12-05)。
  * - 体重の手入力と、グラフで見ている期間の記録の一覧(1日に複数あれば全部出す。消せる)。
  * iPhone のショートカットから送る設定は、食事記録の設定画面にある。
@@ -14,7 +14,7 @@ import { BODY_FAT_MAX, BODY_FAT_MIN, WEIGHT_MAX, WEIGHT_MIN } from "../shared/we
 import type { Person, WeightRecord } from "../shared/types";
 import { errorText, queryId, queryParam } from "./format";
 import { AnalysisPanels } from "./AnalysisPanels";
-import { TrendPager } from "./TrendPager";
+import { TrendTimeline } from "./TrendTimeline";
 
 const md = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
 const kg = (v: number) => (Math.round(v * 10) / 10).toFixed(1);
@@ -116,7 +116,7 @@ export function WeightScreen({ apiFetch, featureId }: Pick<FeatureScreenProps, "
     <div className="meal-screen">
       <section className="panel">
         <h2 className="meal-label">体重・カロリー・歩数{person ? `(${person.isSelf ? "自分" : person.name})` : ""}</h2>
-        <TrendPager apiFetch={apiFetch} featureId={featureId} personId={personId} isSelf={!!person?.isSelf} reloadKey={reloads} onRange={onRange} />
+        <TrendTimeline apiFetch={apiFetch} featureId={featureId} personId={personId} isSelf={!!person?.isSelf} reloadKey={reloads} onRange={onRange} />
       </section>
 
       <AnalysisPanels key={reloads} apiFetch={apiFetch} personId={personId} goalHref={`/${featureId}/goal/?person=${personId}&back=${encodeURIComponent(window.location.pathname + window.location.search)}`} />

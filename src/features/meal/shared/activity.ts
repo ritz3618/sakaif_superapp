@@ -5,15 +5,13 @@
  * 1日ごとの合計(「ヘルスケアサンプルを検索」のグループ化を「日」)にして「日付 値」の行で送る(体重と同じ合言葉)。
  * 同じ日を何度送っても、最新の合計で上書きする(朝に送った途中の値は、夜に送った値で置き換わる)。
  *
- * 標準的な維持カロリー = 推定基礎代謝 × 身体活動レベル(2026-12-09 に名前を変えた。記録から出す値を「推定維持カロリー」と呼ぶ)。
- *   身体活動レベル: 「日本人の食事摂取基準(2025年版)」策定検討会報告書の値(18〜64歳: 低い 1.50・ふつう 1.75・高い 2.00、
- *   65〜74歳: 1.45・1.70・1.95、75歳以上: 1.40・1.65(高いは無いので、ふつうの値を使う))。
- *   https://www.mhlw.go.jp/content/10904750/001316465.pdf
- *   18歳未満は、子どもの値と基礎代謝の式が別なので出さない。
+ * 標準的な維持カロリー = 推定基礎代謝 × 活動レベルの係数(5段階。下の ACTIVITY_LEVELS)。記録から出す値は「推定維持カロリー」。
+ *   公的な身体活動レベル(「日本人の食事摂取基準(2025年版)」、18〜64歳: 1.50・1.75・2.00 の 3 段階)は
+ *   https://www.mhlw.go.jp/content/10904750/001316465.pdf 。18歳未満は、子どもの値と基礎代謝の式が別なので出さない。
  * 歩行による推定消費カロリー = 3 メッツ ×(歩数 ÷ 1,000 × 10 分)× 体重。
  *   「健康づくりのための身体活動・運動ガイド2023」(厚生労働省): 歩行は 3 メッツ、10 分の歩行はおよそ 1,000 歩、
  *   身体活動のエネルギー消費量(kcal)は メッツ × 時間(h)× 体重(kg) で推定できる。 https://www.mhlw.go.jp/content/001194020.pdf
- *   この値は、安静にしていても使う分を含む。身体活動レベルの中にも歩行は含まれているので、維持カロリーに足さない(内訳の目安)。
+ *   この値は、安静にしていても使う分を含む。活動レベルの係数の中にも歩行は含まれているので、維持カロリーに足さない(内訳の目安)。
  */
 import { splitDateLine, toJstMinute } from "./weight";
 
@@ -98,24 +96,42 @@ export function parseActivitySamples(type: ActivityType, body: unknown): { sampl
   return { samples, skipped };
 }
 
-/** 身体活動レベル(食事摂取基準の区分) */
+/**
+ * 活動レベル(5段階。ユーザー指定 2026-12-09)。ミフリン・セント・ジョア式などの計算サイトで広く使われる係数
+ * (1.2・1.375・1.55・1.725・1.9)。2026-12-09 に調べた範囲では、この係数の元の文献は確かめられなかった
+ * (McArdle・Katch の運動生理学の教科書や FAO/WHO が元とする説明があるが、どれも出典の頁が示されていない)。
+ * 公的な値(食事摂取基準 2025 の身体活動レベル)は 3 段階で、いちばん低い段階でも 1.50(18〜64歳)。
+ * この係数の「ほとんど運動しない 1.2」は、それより低い。だから「標準的な維持カロリー」は参考値で、
+ * 記録から出す「推定維持カロリー」を主に見せる。年齢で係数は変えない(計算サイトの慣例)。
+ * 以前の 3 段階の値(low・normal・high)は、説明の近い段階として読む(保存されている値は書き換えない)。
+ */
 export const ACTIVITY_LEVELS = [
-  { id: "low", label: "低い", note: "生活の大部分が座っていて、静かな活動が中心" },
-  { id: "normal", label: "ふつう", note: "座り仕事が中心だが、職場での移動や立ち仕事・通勤や買い物での歩行・家事・軽いスポーツのどれかを含む" },
-  { id: "high", label: "高い", note: "移動や立ち仕事の多い仕事、または余暇に活発な運動の習慣がある" },
+  { id: "sedentary", label: "ほとんど運動しない", factor: 1.2, note: "座り仕事が中心で、運動の習慣はない" },
+  { id: "light", label: "軽い", factor: 1.375, note: "軽い運動を週1〜3日、または通勤や家事でよく歩く" },
+  { id: "moderate", label: "中くらい", factor: 1.55, note: "中くらいの運動を週3〜5日、または立ち仕事・移動の多い仕事" },
+  { id: "active", label: "高い", factor: 1.725, note: "激しい運動を週6〜7日" },
+  { id: "very_active", label: "とても高い", factor: 1.9, note: "毎日の激しい運動や、体を使う仕事" },
 ] as const;
 export type ActivityLevel = (typeof ACTIVITY_LEVELS)[number]["id"];
-export const DEFAULT_ACTIVITY_LEVEL: ActivityLevel = "normal";
+export const DEFAULT_ACTIVITY_LEVEL: ActivityLevel = "light";
+
+/** 以前の 3 段階(食事摂取基準の区分)の値を、説明の近い段階に読み替える */
+const LEGACY_LEVELS: Record<string, ActivityLevel> = { low: "sedentary", normal: "light", high: "moderate" };
 
 export function isActivityLevel(value: unknown): value is ActivityLevel {
   return ACTIVITY_LEVELS.some((l) => l.id === value);
 }
 
-/** 身体活動レベルの値。年齢が分からなければ 18〜64 歳の値。18 歳未満は null(子どもは出さない) */
+/** 保存されている値を、今の段階にする(以前の値は読み替え、分からなければ既定) */
+export function toActivityLevel(value: unknown): ActivityLevel {
+  if (isActivityLevel(value)) return value;
+  return (typeof value === "string" ? LEGACY_LEVELS[value] : undefined) ?? DEFAULT_ACTIVITY_LEVEL;
+}
+
+/** 活動レベルの係数。18 歳未満は null(子どもは基礎代謝の式も係数も別なので出さない) */
 export function activityFactor(level: ActivityLevel, age: number | null): number | null {
   if (age !== null && age < 18) return null;
-  const table = age === null || age < 65 ? [1.5, 1.75, 2.0] : age < 75 ? [1.45, 1.7, 1.95] : [1.4, 1.65, 1.65];
-  return table[ACTIVITY_LEVELS.findIndex((l) => l.id === level)]!;
+  return ACTIVITY_LEVELS.find((l) => l.id === level)!.factor;
 }
 
 /** 歩行の強度(メッツ)と、1,000 歩あたりの分 */

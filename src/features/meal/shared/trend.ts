@@ -1,12 +1,13 @@
 /**
- * 体重とグラフの画面の、期間とページ(2026-12-10)。
+ * 体重とグラフの画面の、期間と区切り(2026-12-10)。
  * - 期間: 1週間・1か月・3か月・6か月は1日ずつ、1年は1週ずつ(52週)、3年は1か月ずつ(36か月)の棒・点にする
- *   (1年・3年を1日ずつにすると、棒が細すぎて読めないため)。
- * - ページ: 0 が今日までの期間。横にスクロールすると 1, 2, … と、1期間ずつ過去にさかのぼる。
+ *   (1年・3年を1日ずつにすると、棒が細すぎて読めないため)。期間は「1画面に何区切り出すか」(拡大の度合い)。
+ * - グラフは、いちばん古い記録から今日までの区切りを1本につなげて、横にスクロールして見る(地続き。ユーザー指定 2026-12-10)。
+ *   区切りの位置は今日を右端にそろえる(1週ずつは今日で終わる7日、1か月ずつは暦の月)。
  * - まとめ方: 摂取カロリーは記録のある日の平均、体重はその日いちばん早い時刻の値の平均、歩数は届いた日の平均。
  *   今日は途中なので、今日を含む区切りは「途中」として薄く描き、平均には今日を入れない。
  */
-import { addDays } from "./analysis";
+import { addDays, dayNumber } from "./analysis";
 import type { TrendDay } from "./types";
 
 export type TrendPeriodId = "1w" | "1m" | "3m" | "6m" | "1y" | "3y";
@@ -53,32 +54,77 @@ const monthStart = (date: string, shift: number): string => {
 
 const md = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
 
-/** ページ page(0 = 今日まで)の区切り。古い順 */
-export function pageBuckets(period: TrendPeriod, today: string, page: number): TrendBucket[] {
+/** つなげるグラフの区切りの数の上限(1日ずつで約5年半) */
+export const TIMELINE_MAX_BUCKETS = 2000;
+
+/**
+ * いちばん古い記録(earliest)から今日までの区切り。古い順。少なくとも1画面分(period.count)は出す。
+ * 区切りの位置は、期間の中で今日を右端にそろえる(どこまでスクロールしても、同じ位置で区切る)。
+ */
+export function timelineBuckets(period: TrendPeriod, today: string, earliest: string | null): TrendBucket[] {
+  const fits = (b: TrendBucket, n: number) => n < period.count || (n < TIMELINE_MAX_BUCKETS && earliest !== null && b.to >= earliest);
+  const out: TrendBucket[] = [];
   if (period.unit === "month") {
-    const first = monthStart(today, -(page + 1) * period.count + 1);
-    return Array.from({ length: period.count }, (_, i) => {
-      const from = monthStart(first, i);
-      const to = addDays(monthStart(first, i + 1), -1);
-      return { from, to: to > today ? today : to, label: `${from.slice(2, 4)}/${Number(from.slice(5, 7))}` };
-    });
+    for (let i = 0; ; i++) {
+      const from = monthStart(today, -i);
+      const end = addDays(monthStart(from, 1), -1);
+      const b = { from, to: end > today ? today : end, label: `${from.slice(2, 4)}/${Number(from.slice(5, 7))}` };
+      if (!fits(b, i)) break;
+      out.push(b);
+    }
+  } else {
+    const size = period.unit === "week" ? 7 : 1;
+    for (let i = 0; ; i++) {
+      const to = addDays(today, -i * size);
+      const from = addDays(to, -(size - 1));
+      const b = { from, to, label: md(from) };
+      if (!fits(b, i)) break;
+      out.push(b);
+    }
   }
-  const size = period.unit === "week" ? 7 : 1;
-  const end = addDays(today, -page * period.count * size);
-  return Array.from({ length: period.count }, (_, i) => {
-    const to = addDays(end, -(period.count - 1 - i) * size);
-    const from = addDays(to, -(size - 1));
-    return { from, to, label: md(from) };
-  });
+  return out.reverse();
 }
 
-/** 今日から earliest までを見るのに要るページの数(1以上) */
-export function pageCount(period: TrendPeriod, today: string, earliest: string | null): number {
-  if (!earliest || earliest >= today) return 1;
-  let n = 1;
-  // 最大でも 200 ページ(1週間ずつで約4年)
-  while (n < 200 && pageBuckets(period, today, n - 1)[0]!.from > earliest) n += 1;
-  return n;
+/** 日付の目盛りを何区切りおきに出すか(右端の今日から数える) */
+export function tickStep(period: TrendPeriod): number {
+  switch (period.id) {
+    case "1w":
+      return 1;
+    case "1m":
+      return 7;
+    case "3m":
+      return 14;
+    case "6m":
+      return 30;
+    case "1y":
+      return 8;
+    case "3y":
+      return 6;
+  }
+}
+
+/** 読み込みの単位(サーバーが1回に返す日数)。0 が今日までの TREND_MAX_DAYS 日、1 がその前 */
+export function chunkRange(today: string, chunk: number): { from: string; to: string } {
+  const to = addDays(today, -chunk * TREND_MAX_DAYS);
+  return { from: addDays(to, -(TREND_MAX_DAYS - 1)), to };
+}
+
+/** from〜to の日を含む読み込みの単位 */
+export function chunksFor(today: string, from: string, to: string): number[] {
+  const index = (date: string) => Math.max(0, Math.floor((dayNumber(today) - dayNumber(date)) / TREND_MAX_DAYS));
+  const out: number[] = [];
+  for (let c = index(to < today ? to : today); c <= index(from); c++) out.push(c);
+  return out;
+}
+
+/** 日ごとの値(日付 → 値)から、1つの区切りの値を出す */
+export function bucketPoint(byDate: ReadonlyMap<string, TrendDay>, bucket: TrendBucket, today: string): TrendPoint {
+  const inside: TrendDay[] = [];
+  for (let d = bucket.from; d <= bucket.to; d = addDays(d, 1)) {
+    const day = byDate.get(d);
+    if (day) inside.push(day);
+  }
+  return bucketize(inside, [bucket], today)[0]!;
 }
 
 export interface TrendPoint {
@@ -123,11 +169,11 @@ export interface TrendSummary {
   kcalDays: number;
   stepsAvg: number | null;
   stepsDays: number;
-  /** ページの中の、最初と最後の体重の差 */
+  /** 範囲の中の、最初と最後の体重の差 */
   weightChange: { kg: number; from: string; to: string } | null;
 }
 
-/** ページのまとめ(期間の上の3つの数)。平均に今日は入れない */
+/** 見えている範囲のまとめ(グラフの上の3つの数)。平均に今日は入れない */
 export function summarize(days: readonly TrendDay[], from: string, to: string, today: string): TrendSummary {
   const inside = days.filter((d) => d.date >= from && d.date <= to);
   const done = inside.filter((d) => d.date !== today);

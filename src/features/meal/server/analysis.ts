@@ -5,7 +5,7 @@
 import { addDays, bmr, ageOn, DEFAULT_TDEE_PERIOD, estimateTdee, mondayOf, predictWeight, recentWeeks, summarizeWeek, RECENT_DAYS } from "../shared/analysis";
 import { weeklyReviewLines } from "../shared/comments";
 import { commonGoalOn, resolveGoal, type GoalRecord } from "../shared/plan";
-import { activityFactor, DEFAULT_ACTIVITY_LEVEL, isActivityLevel, walkingMinutes } from "../shared/activity";
+import { activityFactor, toActivityLevel, walkingMinutes } from "../shared/activity";
 import { estimateBase, estimateExercise, EXERCISE_PERIOD, walkingExtraKcal, type EnergyDay } from "../shared/energy";
 import type { Analysis, BodyProfile, DayGoal, DayIntake, EnergyState, WeeklyReview } from "../shared/types";
 import { activityBetween, exerciseDates } from "./activity";
@@ -20,7 +20,7 @@ export function bodyProfileOf(row: Pick<PersonRow, "sex" | "birth_date" | "heigh
     birthDate: row.birth_date,
     heightCm: row.height_cm,
     bmrFormula: row.bmr_formula === "katch" ? "katch" : "mifflin",
-    activityLevel: isActivityLevel(row.activity_level) ? row.activity_level : DEFAULT_ACTIVITY_LEVEL,
+    activityLevel: toActivityLevel(row.activity_level),
   };
 }
 
@@ -116,7 +116,7 @@ const STEPS_AVG_DAYS = 7;
 
 /**
  * 1日の画面の「消費カロリーの目安」(GET /energy)。
- * 推定基礎代謝(式から) × 身体活動レベル = 標準的な維持カロリー(参考)。歩数があれば、歩行による推定消費カロリー(内訳の目安)。
+ * 推定基礎代謝(式から) × 活動レベル = 標準的な維持カロリー(参考)。歩数があれば、歩行による推定消費カロリー(内訳の目安)。
  * あわせて、記録から出す推定維持カロリー(実測。その日の前日までの4週)を並べる。
  */
 export async function buildEnergy(db: D1Database, person: PersonRow, date: string, today: string): Promise<EnergyState> {
