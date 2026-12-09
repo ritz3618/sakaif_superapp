@@ -125,7 +125,7 @@ describe("歩数の受け取りと、消費カロリーの目安の API", () => 
       bmr: { kcal: bmr },
       maintenance: Math.round(bmr * 1.5),
       activity: { steps: 8000, distanceKm: 5.6, activeKcal: null },
-      walking: { minutes: 80, kcal: 288 },
+      walking: { minutes: 80, kcal: 192 },
       goalKcal: 1800,
       measured: { status: "too_few_records" },
     });

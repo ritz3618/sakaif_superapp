@@ -33,14 +33,15 @@ import type { BarcodeResult, DayMode, Food, Goal, KaloriSearchResult, Nutrients,
 import { BODY_FAT_MAX, BODY_FAT_MIN, parseWeightSamples, toKg, WEIGHT_SAMPLES_MAX } from "./shared/weight";
 import { isGoalTemplateId } from "./shared/goal";
 import { CHEAT_CARBS_PER_KG_MAX, CHEAT_CARBS_PER_KG_MIN, commonGoalOn, DEFAULT_CHEAT_CARBS_PER_KG, WEEKDAY_LABELS } from "./shared/plan";
-import { ageOn, DEFAULT_TDEE_PERIOD, TDEE_PERIODS } from "./shared/analysis";
+import { addDays, ageOn, DEFAULT_TDEE_PERIOD, TDEE_PERIODS } from "./shared/analysis";
+import { TREND_MAX_DAYS } from "./shared/trend";
 import { bodyProfileOf, buildAnalysis, buildEnergy, dayGoal } from "./server/analysis";
-import { saveActivity } from "./server/activity";
+import { saveActivity, setExercised } from "./server/activity";
 import { ACTIVITY_SAMPLES_MAX, isActivityLevel, isActivityType, parseActivitySamples, stepsGoal } from "./shared/activity";
 import { accessKeyStatus, bearerKey, isKeyPurpose, issueAccessKey, revokeAccessKey, userForAccessKey } from "./server/keys";
 import { handleMcpRequest } from "./server/mcp";
 import { mealMcpTools, MCP_INSTRUCTIONS } from "./server/mcp-tools";
-import { deleteWeight, getWeight, latestWeight, listWeights, saveWeights, trendDays } from "./server/weights";
+import { countWeights, deleteWeight, earliestRecordDate, getWeight, latestWeight, listWeights, saveWeights, trendDays } from "./server/weights";
 import { getKaloriProduct, KaloriError, KALORI_MAX_OFFSET, searchKalori } from "./server/kalori";
 import { runImports } from "./server/mext";
 import { getOffProduct, offProductUrl, OffError } from "./server/off";
@@ -693,6 +694,19 @@ export default defineFeatureServer({
       return c.json(await buildEnergy(ctx.db, person, date, today));
     });
 
+    // 「運動した」の印を付ける・外す(1日の画面の「消費カロリーの目安」のボタン)。新しい目安を返す
+    app.put("/exercise", async (c) => {
+      const ctx = featureContext(c);
+      const input = await body<{ personId: number; date: string; done: unknown }>(c);
+      const personId = await personOr404(ctx, input.personId);
+      const person = personId === null ? null : await getPerson(ctx.db, personId);
+      if (!person) return c.json({ error: "記録する人が見つかりません" }, 404);
+      if (!isDate(input.date)) return c.json({ error: "日付が正しくありません" }, 400);
+      if (typeof input.done !== "boolean") return c.json({ error: "done は true か false にしてください" }, 400);
+      await setExercised(ctx.db, person.id, input.date, input.done, ctx.user.id);
+      return c.json(await buildEnergy(ctx.db, person, input.date, jstDate(new Date())));
+    });
+
     // ---- 体重(手順5) ----
 
     app.get("/weights", async (c) => {
@@ -702,7 +716,9 @@ export default defineFeatureServer({
       const to = c.req.query("to") ?? jstDate(new Date());
       const from = c.req.query("from") ?? "0000-01-01";
       if (!isDate(to) || (from !== "0000-01-01" && !isDate(from))) return c.json({ error: "日付の形式が正しくありません" }, 400);
-      return c.json({ weights: await listWeights(ctx.db, personId, from, to) });
+      // いちばん新しい記録と件数も返す(期間の外に入っていても、届いているかがわかるように。2026-12-10)
+      const [weights, latest, total] = await Promise.all([listWeights(ctx.db, personId, from, to), latestWeight(ctx.db, personId), countWeights(ctx.db, personId)]);
+      return c.json({ weights, latest, total });
     });
 
     app.post("/weights", async (c) => {
@@ -736,13 +752,21 @@ export default defineFeatureServer({
       const ctx = featureContext(c);
       const personId = await personOr404(ctx, c.req.query("person"));
       if (personId === null) return c.json({ error: "記録する人が見つかりません" }, 404);
-      const days = num(c.req.query("days"), 1, 400);
-      if (days === null || !Number.isInteger(days)) return c.json({ error: "日数は 1〜400 で指定してください" }, 400);
-      const to = jstDate(new Date());
-      const from = jstDate(new Date(Date.parse(`${to}T00:00:00+09:00`) - (days - 1) * 86_400_000));
-      const [trend, plan, person] = await Promise.all([trendDays(ctx.db, personId, from, to), dayGoal(ctx.db, personId, to), getPerson(ctx.db, personId)]);
+      // 横にスクロールして過去にさかのぼるときは、to(その期間の最後の日)を渡す。3年分(1,100日)まで
+      const days = num(c.req.query("days"), 1, TREND_MAX_DAYS);
+      if (days === null || !Number.isInteger(days)) return c.json({ error: `日数は 1〜${TREND_MAX_DAYS} で指定してください` }, 400);
+      const today = jstDate(new Date());
+      const to = c.req.query("to") ?? today;
+      if (!isDate(to)) return c.json({ error: "日付の形式が正しくありません" }, 400);
+      const from = addDays(to, -(days - 1));
+      const [trend, plan, person, earliest] = await Promise.all([
+        trendDays(ctx.db, personId, from, to),
+        dayGoal(ctx.db, personId, to < today ? to : today),
+        getPerson(ctx.db, personId),
+        earliestRecordDate(ctx.db, personId),
+      ]);
       const birth = person?.birth_date ?? null;
-      return c.json({ from, to, days: trend, goalKcal: plan.goal?.kcal ?? null, stepsGoal: stepsGoal(birth ? ageOn(birth, to) : null) });
+      return c.json({ from, to, today, earliest, days: trend, goalKcal: plan.goal?.kcal ?? null, stepsGoal: stepsGoal(birth ? ageOn(birth, today) : null) });
     });
 
     // ---- Access の外の口の合言葉(人ごと。作った直後に1回だけ返す) ----

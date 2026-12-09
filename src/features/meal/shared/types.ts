@@ -1,4 +1,5 @@
 /** 食事記録の画面とサーバーで共通の型(引き継ぎメモ 13 節) */
+import type { BaseEstimate, ExerciseEstimate } from "./energy";
 import type { GoalTemplateId } from "./goal";
 import type { ActivityLevel } from "./activity";
 
@@ -155,7 +156,7 @@ export interface EnergyState {
   /** 標準的な維持カロリー(基礎代謝 × 身体活動レベル。参考) */
   maintenance: number | null;
   activity: ActivityDay | null;
-  /** 歩行による推定消費カロリー(その日の歩数から) */
+  /** 歩行で増えた分(その日の歩数から。安静の 1 メッツ分を除く。2026-12-10 から) */
   walking: { minutes: number; kcal: number } | null;
   /** その日より前の7日の平均歩数(歩数のある日だけ) */
   stepsAvg7: number | null;
@@ -163,6 +164,18 @@ export interface EnergyState {
   measured: TdeeResult;
   /** その日の目標カロリー */
   goalKcal: number | null;
+  /** その日に「運動した」の印があるか */
+  exercised: boolean;
+  /** 1回の運動の分(8週の記録から) */
+  exercise: ExerciseEstimate;
+  /** 歩行も運動もしない日の維持カロリー(4週の推定維持カロリーから) */
+  base: BaseEstimate;
+  /**
+   * その日の推定消費(歩行も運動もしない日 + その日の歩行 + 運動した日は運動の分)。
+   * exercise: 1回の運動の分がまだわからないとき。averaged = 運動の分を4週の平均で含めた、
+   * missing = その日の運動の分を含めていない(4週の間に運動した日が無く、1回の分もわからない)
+   */
+  dayEstimate: { kcal: number; exercise: "averaged" | "missing" | null } | null;
 }
 
 export interface SlotInfo {

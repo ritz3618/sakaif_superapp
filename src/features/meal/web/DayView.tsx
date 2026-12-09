@@ -552,6 +552,7 @@ export function DayView({
           featureId={featureId}
           personId={state.personId}
           date={state.date}
+          today={state.today}
           goalHref={goalHref}
           weightHref={`/${featureId}/weight/?person=${state.personId}&back=${back}`}
         />

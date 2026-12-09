@@ -1528,6 +1528,63 @@
   white-space: nowrap;
 }
 
+/* 体重の画面: 横にスクロールして過去の期間を見る(2026-12-10)。右端が今日までの期間 */
+.meal-pager {
+  display: flex;
+  direction: rtl;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.meal-pager::-webkit-scrollbar {
+  display: none;
+}
+
+.meal-pager__page {
+  direction: ltr;
+  flex: 0 0 100%;
+  min-width: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+.meal-pager__nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 2px 0 6px;
+}
+
+[data-feature="meal"] .meal-pager__step {
+  min-height: 36px;
+  min-width: 44px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 24px;
+  line-height: 1;
+}
+
+[data-feature="meal"] .meal-pager__step:disabled {
+  opacity: 0.25;
+}
+
+.meal-pager__range {
+  font-size: var(--font-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-stats--loading {
+  min-height: 74px;
+}
+
 [data-feature="meal"] .meal-steps-chart .ui-chart__bar {
   fill: var(--meal-ok);
 }
@@ -2087,6 +2144,140 @@
 
 .meal-energy__row--missing small {
   margin-top: 4px;
+}
+
+/* 消費カロリーの内訳(2026-12-10) */
+.meal-energy__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+[data-feature="meal"] .meal-energy__head .meal-energy__title {
+  margin: 0;
+}
+
+[data-feature="meal"] .meal-energy__exercise {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--font-sm);
+  font-weight: 600;
+}
+
+[data-feature="meal"] .meal-energy__exercise--on {
+  border-color: var(--meal-ok);
+  background: var(--meal-ok);
+  color: var(--surface);
+}
+
+.meal-energy__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 8px;
+}
+
+.meal-energy__top-label {
+  font-size: var(--font-sm);
+  font-weight: 700;
+}
+
+.meal-energy__top-value {
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-energy__top-value small {
+  font-size: var(--font-sm);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.meal-energy__top-note {
+  flex-basis: 100%;
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.meal-energy__breakdown {
+  margin: 8px 0 4px;
+}
+
+.meal-energy__bar {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.meal-energy__seg {
+  flex-basis: 0;
+  min-width: 4px;
+}
+
+.meal-energy__seg--bmr {
+  background: #8b95a5;
+}
+
+.meal-energy__seg--life {
+  background: #c3cad4;
+}
+
+.meal-energy__seg--walk {
+  background: var(--meal-ok);
+}
+
+.meal-energy__seg--exercise {
+  background: #e07a2e;
+}
+
+.meal-energy__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.meal-energy__legend strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-energy__dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+}
+
+[data-feature="meal"] .meal-energy__sub {
+  margin: 14px 0 2px;
+  font-size: var(--font-xs);
+  font-weight: 700;
+  color: var(--muted);
+}
+
+@media (prefers-color-scheme: dark) {
+  .meal-energy__seg--bmr {
+    background: #7c8696;
+  }
+
+  .meal-energy__seg--life {
+    background: #4a525e;
+  }
 }
 
 [data-feature="meal"] .meal-energy__foot {
