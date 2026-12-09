@@ -127,7 +127,7 @@ export interface BodyProfile {
   birthDate: string | null;
   heightCm: number | null;
   bmrFormula: BmrFormula;
-  /** 標準的な維持カロリーに使う身体活動レベル */
+  /** 標準的な維持カロリーに使う活動レベル */
   activityLevel: ActivityLevel;
 }
 
@@ -151,9 +151,9 @@ export interface EnergyState {
   age: number | null;
   bmr: BmrResult;
   activityLevel: ActivityLevel;
-  /** 身体活動レベルの値(18歳未満は null) */
+  /** 活動レベルの値(18歳未満は null) */
   activityFactor: number | null;
-  /** 標準的な維持カロリー(基礎代謝 × 身体活動レベル。参考) */
+  /** 標準的な維持カロリー(基礎代謝 × 活動レベル。参考) */
   maintenance: number | null;
   activity: ActivityDay | null;
   /** 歩行で増えた分(その日の歩数から。安静の 1 メッツ分を除く。2026-12-10 から) */

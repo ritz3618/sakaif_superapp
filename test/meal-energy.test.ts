@@ -12,7 +12,7 @@ import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 import { addDays, KCAL_PER_KG } from "../src/features/meal/shared/analysis";
 import { estimateBase, estimateExercise, walkingExtraKcal, type EnergyDay } from "../src/features/meal/shared/energy";
-import { bucketize, pageBuckets, pageCount, summarize, trendPeriod } from "../src/features/meal/shared/trend";
+import { bucketize, bucketPoint, chunkRange, chunksFor, summarize, TIMELINE_MAX_BUCKETS, timelineBuckets, TREND_MAX_DAYS, trendPeriod } from "../src/features/meal/shared/trend";
 import type { EnergyState, Person, TrendDay } from "../src/features/meal/shared/types";
 import { createFakeD1 } from "./helpers/fake-d1";
 
@@ -108,30 +108,59 @@ describe("消費カロリーの内訳", () => {
   });
 });
 
-describe("グラフの期間とページ", () => {
-  it("1日ずつ・1週ずつ・1か月ずつに区切り、ページを1期間ずつさかのぼる", () => {
+describe("地続きのグラフの区切り", () => {
+  it("1日ずつ・1週ずつ・1か月ずつに、今日を右端にそろえて区切る", () => {
     const today = "2026-12-10";
-    const month = pageBuckets(trendPeriod("1m"), today, 0);
+    const month = timelineBuckets(trendPeriod("1m"), today, null);
     expect(month).toHaveLength(30);
     expect(month.at(-1)).toEqual({ from: today, to: today, label: "12/10" });
-    expect(pageBuckets(trendPeriod("1m"), today, 1).at(-1)!.to).toBe(addDays(month[0]!.from, -1));
-    const year = pageBuckets(trendPeriod("1y"), today, 0);
+    expect(month[0]!.from).toBe(addDays(today, -29));
+    const year = timelineBuckets(trendPeriod("1y"), today, null);
     expect(year).toHaveLength(52);
     expect(year.at(-1)).toEqual({ from: "2026-12-04", to: today, label: "12/4" });
-    const three = pageBuckets(trendPeriod("3y"), today, 0);
+    expect(year.at(-2)!.to).toBe("2026-12-03");
+    const three = timelineBuckets(trendPeriod("3y"), today, null);
     expect(three).toHaveLength(36);
     expect(three[0]).toEqual({ from: "2024-01-01", to: "2024-01-31", label: "24/1" });
     expect(three.at(-1)).toEqual({ from: "2026-12-01", to: today, label: "26/12" });
-    expect(pageBuckets(trendPeriod("3y"), today, 1)[0]!.from).toBe("2021-01-01");
     expect(trendPeriod("x").id).toBe("1m");
   });
 
-  it("いちばん古い記録まで見られるだけのページ数", () => {
+  it("いちばん古い記録まで1本につなげる(少なくとも1画面分)", () => {
     const today = "2026-12-10";
-    expect(pageCount(trendPeriod("1w"), today, null)).toBe(1);
-    expect(pageCount(trendPeriod("1w"), today, "2026-12-04")).toBe(1);
-    expect(pageCount(trendPeriod("1w"), today, "2026-12-03")).toBe(2);
-    expect(pageCount(trendPeriod("3y"), today, "2023-12-31")).toBe(2);
+    expect(timelineBuckets(trendPeriod("1w"), today, "2026-12-08")).toHaveLength(7);
+    const week = timelineBuckets(trendPeriod("1w"), today, "2026-10-01");
+    expect(week[0]!.from).toBe("2026-10-01");
+    expect(week).toHaveLength(71);
+    // 1年(1週ずつ)は、古い記録を含む週から
+    const year = timelineBuckets(trendPeriod("1y"), today, "2024-06-01");
+    expect(year[0]!.from <= "2024-06-01" && "2024-06-01" <= year[0]!.to).toBe(true);
+    // 3年(1か月ずつ)は、古い記録の月から
+    expect(timelineBuckets(trendPeriod("3y"), today, "2020-05-20")[0]!.from).toBe("2020-05-01");
+    expect(timelineBuckets(trendPeriod("1w"), today, "2000-01-01")).toHaveLength(TIMELINE_MAX_BUCKETS);
+  });
+
+  it("要る分だけ、TREND_MAX_DAYS 日ずつ読む", () => {
+    const today = "2026-12-10";
+    expect(chunkRange(today, 0)).toEqual({ from: addDays(today, -(TREND_MAX_DAYS - 1)), to: today });
+    expect(chunkRange(today, 1).to).toBe(addDays(today, -TREND_MAX_DAYS));
+    expect(chunksFor(today, addDays(today, -10), today)).toEqual([0]);
+    expect(chunksFor(today, addDays(today, -TREND_MAX_DAYS - 5), addDays(today, -TREND_MAX_DAYS + 5))).toEqual([0, 1]);
+    expect(chunksFor(today, addDays(today, -2 * TREND_MAX_DAYS), addDays(today, -2 * TREND_MAX_DAYS))).toEqual([2]);
+  });
+
+  it("日ごとの値から、区切りの値を出す", () => {
+    const today = "2026-12-10";
+    const byDate = new Map(
+      [
+        { date: "2026-12-08", kcal: 1800, entries: 3, weight: 70, steps: 8000 },
+        { date: "2026-12-09", kcal: 2200, entries: 4, weight: 69.6, steps: 6000 },
+        { date: today, kcal: 500, entries: 1, weight: 69.4, steps: 2000 },
+      ].map((d) => [d.date, d]),
+    );
+    expect(bucketPoint(byDate, { from: "2026-12-09", to: "2026-12-09", label: "" }, today)).toMatchObject({ kcal: 2200, weight: 69.6, steps: 6000, partial: false });
+    // 何日かをまとめるときは、途中の今日を摂取と歩数の平均に入れない
+    expect(bucketPoint(byDate, { from: "2026-12-04", to: today, label: "" }, today)).toMatchObject({ kcal: 2000, entries: 2, steps: 7000, partial: true });
   });
 
   it("まとめるときは、途中の今日を平均に入れない(体重は朝の値なので入れる)", () => {

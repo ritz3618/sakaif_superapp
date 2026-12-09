@@ -7,7 +7,7 @@ import type { Env } from "../src/core/server/env";
 import { features } from "../src/features/registry";
 import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
-import { activityFactor, parseActivitySamples, stepsGoal, toActivityValue, walkingKcal, walkingMinutes } from "../src/features/meal/shared/activity";
+import { activityFactor, parseActivitySamples, toActivityLevel, stepsGoal, toActivityValue, walkingKcal, walkingMinutes } from "../src/features/meal/shared/activity";
 import { defaultPersonName } from "../src/features/meal/server/repo";
 import type { DayState, EnergyState, HistoryItem, Person, TrendDay } from "../src/features/meal/shared/types";
 import { addDays } from "../src/features/meal/shared/analysis";
@@ -44,12 +44,17 @@ describe("歩数などの読み取り", () => {
 
 describe("消費カロリーの目安", () => {
   it("身体活動レベルは食事摂取基準の値。65歳以上は低め、18歳未満は出さない", () => {
-    expect(activityFactor("normal", 40)).toBe(1.75);
-    expect(activityFactor("low", null)).toBe(1.5);
-    expect(activityFactor("high", 30)).toBe(2.0);
-    expect(activityFactor("normal", 70)).toBe(1.7);
-    expect(activityFactor("high", 80)).toBe(1.65);
-    expect(activityFactor("normal", 15)).toBeNull();
+    expect(activityFactor("sedentary", 40)).toBe(1.2);
+    expect(activityFactor("light", null)).toBe(1.375);
+    expect(activityFactor("moderate", 70)).toBe(1.55);
+    expect(activityFactor("active", 30)).toBe(1.725);
+    expect(activityFactor("very_active", 80)).toBe(1.9);
+    expect(activityFactor("light", 15)).toBeNull();
+    // 以前の 3 段階の値は、説明の近い段階に読み替える
+    expect(toActivityLevel("low")).toBe("sedentary");
+    expect(toActivityLevel("normal")).toBe("light");
+    expect(toActivityLevel("high")).toBe("moderate");
+    expect(toActivityLevel(null)).toBe("light");
   });
 
   it("歩行は 3 メッツ・1,000 歩 ≒ 10 分で、メッツ × 時間 × 体重", () => {
@@ -109,7 +114,7 @@ describe("歩数の受け取りと、消費カロリーの目安の API", () => 
     await send("steps", `${today}T00:00:00+09:00 8000`);
     await send("distance", `${today}T00:00:00+09:00 5600 m`);
 
-    await api(`/people/${self.id}`, "PATCH", { sex: "male", birthDate: "1990-01-01", heightCm: 172, activityLevel: "low" });
+    await api(`/people/${self.id}`, "PATCH", { sex: "male", birthDate: "1990-01-01", heightCm: 172, activityLevel: "moderate" });
     await expect(api(`/people/${self.id}`, "PATCH", { activityLevel: "x" })).rejects.toThrow("400");
     await api("/weights", "POST", { personId: self.id, date: today, time: "07:00", kg: 72 });
     await api("/goal", "PUT", { personId: self.id, mode: "free", kcal: 1800, protein: 140, fat: 50, carbs: 197 });
@@ -120,10 +125,10 @@ describe("歩数の受け取りと、消費カロリーの目安の API", () => 
     expect(energy).toMatchObject({
       receivesSteps: true,
       weight: 72,
-      activityLevel: "low",
-      activityFactor: 1.5,
+      activityLevel: "moderate",
+      activityFactor: 1.55,
       bmr: { kcal: bmr },
-      maintenance: Math.round(bmr * 1.5),
+      maintenance: Math.round(bmr * 1.55),
       activity: { steps: 8000, distanceKm: 5.6, activeKcal: null },
       walking: { minutes: 80, kcal: 192 },
       goalKcal: 1800,

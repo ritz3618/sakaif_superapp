@@ -38,7 +38,7 @@ import { FoodForm } from "./FoodForm";
 import { FoodRow, AddButton, type AddState } from "./FoodRow";
 import { MyMenuTab } from "./MyMenu";
 import { baseText, errorText, grams, kcal, KIND_LABELS, queryId, queryParam, shortDate, slotForNow } from "./format";
-import { BarcodeScanner } from "./BarcodeScanner";
+import { BarcodeScanner, barcodeMode, usePhotoBarcode } from "./BarcodeScanner";
 import { OffConfirm } from "./OffConfirm";
 import { initialChoice, PeoplePicker, portionsOf, type PeopleChoice } from "./PeoplePicker";
 import { amountText, RatioPicker } from "./RatioPicker";
@@ -168,6 +168,8 @@ export function AddFood({
   const [ratio, setRatio] = useState(100);
   const [manual, setManual] = useState(false);
   const [scanning, setScanning] = useState(false);
+  // 写真から読めなかったとき、読み取りの画面で出す知らせ
+  const [scanFailure, setScanFailure] = useState<string | null>(null);
   // 読んだバーコードと、その食品(探している間は foods が null)。家族の食品に無ければ、Open Food Facts の結果(off)
   const [barcode, setBarcode] = useState<{ code: string; foods: Food[] | null; off: OffLookup | null } | null>(null);
   // Open Food Facts の商品の値を確かめて登録する画面
@@ -312,6 +314,20 @@ export function AddFood({
   const back = picker || !personId || !date ? "" : dayHref(featureId, date, personId);
   // 左上の戻るボタンは、開いていた日の画面へ(部品として置かれたときは、外側の画面に任せる)
   useBackLink(back ? { href: back } : null);
+  // 写真で読む方を選んでいる端末では、「バーコード」のボタンで、すぐ端末のカメラを開く(ブラウザのカメラの許可が要らない)
+  const lookupRef = useRef<(code: string) => Promise<void>>(async () => {});
+  const photoBarcode = usePhotoBarcode(
+    (code) => {
+      setTab("search");
+      void lookupRef.current(code);
+    },
+    (message) => {
+      setTab("search");
+      setScanFailure(message);
+      setScanning(true);
+    },
+  );
+
   if (!picker && (!personId || !date)) return <p className="message message--error">開き方が正しくありません。</p>;
   const slotName = SLOTS.find((s) => s.id === slot)?.label ?? "";
   // レシピ・グループの画面から戻る先(この画面の、マイメニューのタブ)
@@ -327,6 +343,7 @@ export function AddFood({
 
   const lookupBarcode = async (code: string) => {
     setScanning(false);
+    setScanFailure(null);
     setBarcode({ code, foods: null, off: null });
     setOffProduct(null);
     setError(null);
@@ -345,6 +362,8 @@ export function AddFood({
       setError(errorText(e));
     }
   };
+
+  lookupRef.current = lookupBarcode;
 
   const add = async () => {
     if (!picked) return;
@@ -518,7 +537,14 @@ export function AddFood({
   if (scanning) {
     return (
       <div className="meal-screen">
-        <BarcodeScanner onCode={lookupBarcode} onCancel={() => setScanning(false)} />
+        <BarcodeScanner
+          onCode={lookupBarcode}
+          onCancel={() => {
+            setScanning(false);
+            setScanFailure(null);
+          }}
+          initialMessage={scanFailure ?? undefined}
+        />
       </div>
     );
   }
@@ -673,13 +699,20 @@ export function AddFood({
           <button
             type="button"
             className="button--secondary meal-search-row__scan"
+            disabled={photoBarcode.reading}
             onClick={() => {
-              setTab("search");
-              setScanning(true);
+              setScanFailure(null);
+              // 写真のときは、画面を変えずにカメラを開く(入力欄が作り直されると、撮った写真を受け取れないため)
+              if (barcodeMode() === "photo") photoBarcode.open();
+              else {
+                setTab("search");
+                setScanning(true);
+              }
             }}
           >
-            バーコード
+            {photoBarcode.reading ? "読んでいます…" : "バーコード"}
           </button>
+          {photoBarcode.element}
         </div>
       )}
 

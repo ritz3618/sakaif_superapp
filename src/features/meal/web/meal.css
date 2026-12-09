@@ -418,6 +418,18 @@
   --meal-band-text: #3e5a22;
 }
 
+/* 運動の帯(2026-12-10。消費カロリーの目安のすぐ上) */
+.meal-slot--exercise {
+  --meal-band: #fbe3e1;
+  --meal-band-text: #8a2a1f;
+}
+
+[data-feature="meal"] .meal-slot__record.meal-slot__record--on {
+  background: var(--meal-band-text);
+  border-color: var(--meal-band-text);
+  color: var(--surface);
+}
+
 /*
  * ダークモード: 色の付いた文字は、色の付いた帯の上だと数字の上の差があっても読みにくい(実機で見にくかった。2026-12-05)。
  * 文字はふつうの明るい色にし、区分の色は、帯の左の線とアイコンで見せる。帯は暗く、色みを抑える。
@@ -443,6 +455,17 @@
   .meal-slot--snack {
     --meal-band: #242b20;
     --meal-band-accent: #b5dd8f;
+  }
+
+  .meal-slot--exercise {
+    --meal-band: #2f2120;
+    --meal-band-accent: #ff9e8f;
+  }
+
+  [data-feature="meal"] .meal-slot__record.meal-slot__record--on {
+    background: var(--meal-band-accent);
+    border-color: var(--meal-band-accent);
+    color: #1a1a1a;
   }
 
   .meal-slot__band {
@@ -1528,28 +1551,104 @@
   white-space: nowrap;
 }
 
-/* 体重の画面: 横にスクロールして過去の期間を見る(2026-12-10)。右端が今日までの期間 */
-.meal-pager {
-  display: flex;
-  direction: rtl;
+/* 体重の画面: 地続きのグラフ(2026-12-10)。左の縦軸は固定、右は横にスクロールして過去にさかのぼる */
+.meal-timeline {
+  position: relative;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  margin: 4px 0 8px;
+}
+
+.meal-timeline__axis {
+  display: block;
+}
+
+.meal-timeline__scroll {
   overflow-x: auto;
   overflow-y: hidden;
-  scroll-snap-type: x mandatory;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
 
-.meal-pager::-webkit-scrollbar {
+.meal-timeline__scroll::-webkit-scrollbar {
   display: none;
 }
 
-.meal-pager__page {
-  direction: ltr;
-  flex: 0 0 100%;
-  min-width: 0;
-  scroll-snap-align: start;
-  scroll-snap-stop: always;
+.meal-timeline__track {
+  position: relative;
+}
+
+.meal-timeline__svg {
+  position: absolute;
+  top: 0;
+  display: block;
+}
+
+.meal-timeline__title {
+  position: absolute;
+  left: 44px;
+  right: 0;
+  overflow: hidden;
+  font-size: var(--font-xs);
+  font-weight: 700;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.meal-timeline__grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.meal-timeline__vgrid {
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.meal-timeline__tick {
+  fill: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-timeline__bar--kcal {
+  fill: var(--chart-series);
+}
+
+.meal-timeline__bar--steps {
+  fill: var(--meal-ok);
+}
+
+.meal-timeline__bar--partial {
+  opacity: 0.45;
+}
+
+.meal-timeline__ref {
+  stroke: var(--text);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.meal-timeline__line {
+  fill: none;
+  stroke: var(--chart-series);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.meal-timeline__dot {
+  fill: var(--chart-series);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.meal-timeline__sel {
+  fill: var(--text);
+  opacity: 0.08;
 }
 
 .meal-pager__nav {
@@ -1583,10 +1682,6 @@
 
 .meal-stats--loading {
   min-height: 74px;
-}
-
-[data-feature="meal"] .meal-steps-chart .ui-chart__bar {
-  fill: var(--meal-ok);
 }
 
 .meal-weight__selected {
@@ -2147,35 +2242,6 @@
 }
 
 /* 消費カロリーの内訳(2026-12-10) */
-.meal-energy__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-[data-feature="meal"] .meal-energy__head .meal-energy__title {
-  margin: 0;
-}
-
-[data-feature="meal"] .meal-energy__exercise {
-  min-height: 34px;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  font-size: var(--font-sm);
-  font-weight: 600;
-}
-
-[data-feature="meal"] .meal-energy__exercise--on {
-  border-color: var(--meal-ok);
-  background: var(--meal-ok);
-  color: var(--surface);
-}
-
 .meal-energy__top {
   display: flex;
   flex-wrap: wrap;
@@ -2283,4 +2349,13 @@
 [data-feature="meal"] .meal-energy__foot {
   margin: 8px 0 0;
   font-size: var(--font-xs);
+}
+
+/* バーコード: 写真で読む(2026-12-10) */
+.meal-scanner__photo {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 12px;
 }

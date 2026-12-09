@@ -1,28 +1,115 @@
 /**
  * バーコードの読み取り(13-4・13-14)。スマホの背面カメラで読み、読めたら番号を返す。
  * カメラが使えないとき(許可しない、カメラが無いなど)や読めないときのために、番号を手で入れる欄も出す。
+ *
+ * 読み方は2つ(2026-12-10。ユーザー指定「毎回カメラの許可を聞かれる」への対応):
+ * - 動画で読む(live): カメラの映像を続けて読む。撮らなくてよいが、ブラウザのカメラの許可が要る。
+ *   iPhone のホーム画面に追加したアプリでは、この許可を覚えておけず、開き直すたびに聞かれる(アプリ側では防げない。
+ *   WebKit の不具合報告 https://bugs.webkit.org/show_bug.cgi?id=215884 や開発者の報告による。Apple の文書は無い)。
+ * - 写真で読む(photo): 端末のカメラで1枚撮って、その写真から読む(<input type="file" capture>)。
+ *   端末のカメラの画面を使うので、ブラウザのカメラの許可は聞かれない。写真は端末の中で読むだけで、送らない・残さない。
+ * 最後に選んだ読み方を、この端末に覚えておく(写真なら、次から「バーコード」のボタンで、すぐカメラが開く)。
  */
 import { useEffect, useRef, useState } from "react";
 import { normalizeBarcode } from "../shared/barcode";
 
+export type BarcodeMode = "live" | "photo";
+const MODE_KEY = "meal.barcodeMode";
+
+/** この端末で最後に選んだ読み方 */
+export function barcodeMode(): BarcodeMode {
+  try {
+    return localStorage.getItem(MODE_KEY) === "photo" ? "photo" : "live";
+  } catch {
+    return "live";
+  }
+}
+
+function saveBarcodeMode(mode: BarcodeMode) {
+  try {
+    localStorage.setItem(MODE_KEY, mode);
+  } catch {
+    // 覚えられなくても、読むことはできる
+  }
+}
+
+/** 写真で読む: 見えないファイルの入力欄と、それを開く open()。読めたら onCode、読めなければ onFail */
+export function usePhotoBarcode(onCode: (code: string) => void, onFail: (message: string) => void) {
+  const input = useRef<HTMLInputElement>(null);
+  const [reading, setReading] = useState(false);
+  const element = (
+    <input
+      ref={input}
+      type="file"
+      accept="image/*"
+      capture="environment"
+      hidden
+      onChange={async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (!file) return;
+        setReading(true);
+        try {
+          const { readBarcodeFromPhoto } = await import("./barcodeDetector");
+          const code = await readBarcodeFromPhoto(file);
+          if (code) onCode(code);
+          else onFail("写真からバーコードを読めませんでした。バーコードの全体が大きく、ぼやけずに写るように撮り直してください。");
+        } catch (err) {
+          onFail(`写真を読めませんでした(${err instanceof Error ? err.message : String(err)})。`);
+        } finally {
+          setReading(false);
+        }
+      }}
+    />
+  );
+  return { element, open: () => input.current?.click(), reading };
+}
+
 /** 何ミリ秒ごとに読むか(電池と速さの釣り合い) */
 const SCAN_INTERVAL_MS = 250;
 
-export function BarcodeScanner({ onCode, onCancel }: { onCode(code: string): void; onCancel(): void }) {
+export function BarcodeScanner({
+  onCode,
+  onCancel,
+  initialMessage,
+}: {
+  onCode(code: string): void;
+  onCancel(): void;
+  /** 写真から読めなかったときの知らせ(写真で読む方で開く) */
+  initialMessage?: string;
+}) {
   const video = useRef<HTMLVideoElement>(null);
+  const [mode, setMode] = useState<BarcodeMode>(() => (initialMessage ? "photo" : barcodeMode()));
   const [status, setStatus] = useState<"starting" | "scanning" | "unavailable">("starting");
   const [message, setMessage] = useState<string | null>(null);
+  const [photoMessage, setPhotoMessage] = useState<string | null>(initialMessage ?? null);
   const [typed, setTyped] = useState("");
   const done = useRef(false);
+  const onCodeRef = useRef(onCode);
+  onCodeRef.current = onCode;
+  const photo = usePhotoBarcode(
+    (code) => {
+      done.current = true;
+      onCodeRef.current(code);
+    },
+    setPhotoMessage,
+  );
+  const choose = (next: BarcodeMode) => {
+    saveBarcodeMode(next);
+    setMode(next);
+    setStatus("starting");
+    setMessage(null);
+  };
 
   useEffect(() => {
+    if (mode !== "live") return;
     let stream: MediaStream | null = null;
     let timer: number | undefined;
     let stopped = false;
     const finish = (code: string) => {
       if (done.current) return;
       done.current = true;
-      onCode(code);
+      onCodeRef.current(code);
     };
     void (async () => {
       try {
@@ -68,7 +155,7 @@ export function BarcodeScanner({ onCode, onCancel }: { onCode(code: string): voi
       window.clearInterval(timer);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [onCode]);
+  }, [mode]);
 
   const typedCode = normalizeBarcode(typed);
   return (
@@ -79,7 +166,8 @@ export function BarcodeScanner({ onCode, onCancel }: { onCode(code: string): voi
         </button>
         <h2>バーコードで探す</h2>
       </div>
-      {status !== "unavailable" && (
+      {photo.element}
+      {mode === "live" && status !== "unavailable" && (
         <div className="meal-scanner__view">
           <video ref={video} className="meal-scanner__video" playsInline muted />
           <div className="meal-scanner__frame" aria-hidden="true" />
@@ -87,7 +175,27 @@ export function BarcodeScanner({ onCode, onCancel }: { onCode(code: string): voi
           {status === "scanning" && <p className="meal-scanner__hint">バーコードを枠に合わせてください</p>}
         </div>
       )}
-      {message && <p className="message message--error">{message}</p>}
+      {mode === "live" && message && <p className="message message--error">{message}</p>}
+      {mode === "photo" ? (
+        <div className="meal-scanner__photo">
+          <button type="button" disabled={photo.reading} onClick={photo.open}>
+            {photo.reading ? "写真を読んでいます…" : "カメラで撮って読む"}
+          </button>
+          {photoMessage && !photo.reading && <p className="message message--error">{photoMessage}</p>}
+          <p className="note">
+            バーコードを大きく写して撮ってください。カメラの許可は聞かれません(写真は端末の中で読むだけで、送りません)。
+          </p>
+          <button type="button" className="meal-link-button" onClick={() => choose("live")}>
+            撮らずに映すだけで読む方にする(カメラの許可を聞かれることがあります)
+          </button>
+        </div>
+      ) : (
+        <div className="meal-scanner__photo">
+          <button type="button" className="meal-link-button" onClick={() => choose("photo")}>
+            毎回カメラの許可を聞かれるときは: 写真を撮って読む方にする
+          </button>
+        </div>
+      )}
       <form
         className="meal-scanner__manual"
         onSubmit={(e) => {

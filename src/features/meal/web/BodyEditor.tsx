@@ -2,11 +2,11 @@
  * 基礎代謝の計算に使う体のデータ(人ごと。第二段階、引き継ぎメモ 13-6)。目標の画面の下に置く。
  * 標準はミフリン・セントジョー式(性別・生年月日・身長・体重)。カッチ・マッカードル式は、
  * ジムの測定器などで正確に測った体脂肪率を、体重の画面で手入力したときに使う(家庭用の体重計の値は精度が低いため、標準にしない)。
- * 身体活動レベル(食事摂取基準の区分)は、1日の画面の標準的な維持カロリー(基礎代謝 × 身体活動レベル。参考)に使う。
+ * 活動レベル(計算サイトで広く使われる5段階)は、1日の画面の標準的な維持カロリー(基礎代謝 × 活動レベルの係数。参考)に使う。
  */
 import { useState } from "react";
 import type { FeatureScreenProps } from "../../../core/web/feature-api";
-import { ACTIVITY_LEVELS, activityFactor, type ActivityLevel } from "../shared/activity";
+import { ACTIVITY_LEVELS, type ActivityLevel } from "../shared/activity";
 import type { BmrFormula, BodyProfile, Sex } from "../shared/types";
 import { errorText } from "./format";
 
@@ -71,16 +71,16 @@ export function BodyEditor({ apiFetch, personId, initial }: Pick<FeatureScreenPr
         </label>
       </fieldset>
       <fieldset className="meal-field meal-formula">
-        <legend>身体活動レベル(標準的な維持カロリー = 基礎代謝 × この値)</legend>
+        <legend>活動レベル(標準的な維持カロリー = 基礎代謝 × この値)</legend>
         {ACTIVITY_LEVELS.map((l) => (
           <label key={l.id}>
             <input type="radio" name="activity-level" checked={level === l.id} onChange={() => setLevel(l.id)} />
             <span>
-              {l.label}({activityFactor(l.id, null)?.toFixed(2)}): {l.note}
+              {l.label}(×{l.factor}): {l.note}
             </span>
           </label>
         ))}
-        <small className="note">値は「日本人の食事摂取基準(2025年版)」の18〜64歳の値です。65歳以上は少し低い値を使います。</small>
+        <small className="note">計算サイトで広く使われる5段階の値です(元の文献は確かめられていません)。実際の消費は人によって違うので、記録から出す「推定維持カロリー」を目安にしてください。</small>
       </fieldset>
       {message && <p className={message.error ? "message message--error" : "message"}>{message.text}</p>}
       <div className="buttons">
