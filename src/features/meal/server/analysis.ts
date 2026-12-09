@@ -5,9 +5,10 @@
 import { addDays, bmr, ageOn, DEFAULT_TDEE_PERIOD, estimateTdee, mondayOf, predictWeight, recentWeeks, summarizeWeek, RECENT_DAYS } from "../shared/analysis";
 import { weeklyReviewLines } from "../shared/comments";
 import { commonGoalOn, resolveGoal, type GoalRecord } from "../shared/plan";
-import { activityFactor, DEFAULT_ACTIVITY_LEVEL, isActivityLevel, walkingKcal, walkingMinutes } from "../shared/activity";
+import { activityFactor, DEFAULT_ACTIVITY_LEVEL, isActivityLevel, walkingMinutes } from "../shared/activity";
+import { estimateBase, estimateExercise, EXERCISE_PERIOD, walkingExtraKcal, type EnergyDay } from "../shared/energy";
 import type { Analysis, BodyProfile, DayGoal, DayIntake, EnergyState, WeeklyReview } from "../shared/types";
-import { activityBetween } from "./activity";
+import { activityBetween, exerciseDates } from "./activity";
 import { dailyIntake, dayModesBetween, goalRecords, type PersonRow } from "./repo";
 import { firstWeights, latestBodyFat, latestWeight } from "./weights";
 
@@ -122,13 +123,16 @@ export async function buildEnergy(db: D1Database, person: PersonRow, date: strin
   // 先の日を開いたときも、実測は今日までの記録で出す
   const base = date < today ? date : today;
   const from = addDays(base, -DEFAULT_TDEE_PERIOD);
+  // 1回の運動の分は、もっと長い期間(8週)の記録から出す
+  const longFrom = addDays(base, -EXERCISE_PERIOD);
   const records = await goalRecords(db, person.id);
-  const [loaded, latest, bodyFat, activity, modes] = await Promise.all([
-    loadDays(db, person.id, from, base, records),
+  const [loaded, latest, bodyFat, activity, modes, exercised] = await Promise.all([
+    loadDays(db, person.id, longFrom, base, records),
     latestWeight(db, person.id),
     latestBodyFat(db, person.id),
-    activityBetween(db, person.id, addDays(date, -STEPS_AVG_DAYS), date),
+    activityBetween(db, person.id, longFrom < addDays(date, -STEPS_AVG_DAYS) ? longFrom : addDays(date, -STEPS_AVG_DAYS), date),
     dayModesBetween(db, person.id, date, date),
+    exerciseDates(db, person.id, longFrom < date ? longFrom : date, date),
   ]);
   // 食べ終わっていない日(base の日)の食事は数えない。体重はその日も使う
   const days = loaded.map((d) => (d.date < base ? d : { ...d, entries: 0, intake: { kcal: 0, protein: 0, fat: 0, carbs: 0 } }));
@@ -136,12 +140,47 @@ export async function buildEnergy(db: D1Database, person: PersonRow, date: strin
   const profile = bodyProfileOf(person);
   const age = profile.birthDate ? ageOn(profile.birthDate, date) : null;
   // 体重: その日までのいちばん新しい記録(4週の中)→ いちばん新しい記録 → 目標の体重
-  const recent = [...days].reverse().find((d) => d.weight !== null)?.weight ?? null;
+  const recent = [...days].reverse().find((d) => d.date >= from && d.weight !== null)?.weight ?? null;
   const weight = recent ?? latest?.kg ?? commonGoalOn(records, date)?.weight ?? null;
   const result = bmr(profile.bmrFormula, { sex: profile.sex, age, heightCm: profile.heightCm, weight, bodyFat: bodyFat?.percent ?? null });
   const factor = activityFactor(profile.activityLevel, age);
   const day = activity.find((a) => a.date === date) ?? null;
-  const before = activity.filter((a) => a.date < date && a.steps !== null);
+  const before = activity.filter((a) => a.date < date && a.date >= addDays(date, -STEPS_AVG_DAYS) && a.steps !== null);
+  // 内訳: 歩行も運動もしない日の維持カロリー + 歩行で増えた分 + 運動の分(shared/energy.ts)
+  const byDate = new Map(activity.map((a) => [a.date, a]));
+  const energyDays: EnergyDay[] = loaded
+    .filter((d) => d.date < base)
+    .map((d) => ({
+      date: d.date,
+      intake: d.entries > 0 ? d.intake.kcal : null,
+      weight: d.weight,
+      steps: byDate.get(d.date)?.steps ?? null,
+      active: byDate.get(d.date)?.activeKcal ?? null,
+      exercised: exercised.has(d.date),
+    }));
+  // 体重がわからない人は、歩行の分が出せないので推定しない(運動した日が無ければ、その旨を返す)
+  const exerciseCount = energyDays.filter((d) => d.exercised).length;
+  const exercise =
+    weight !== null
+      ? estimateExercise(energyDays, weight)
+      : exerciseCount === 0
+        ? ({ status: "no_exercise" } as const)
+        : ({ status: "unclear", exerciseDays: exerciseCount } as const);
+  const baseEstimate =
+    weight !== null
+      ? estimateBase(measured.status === "ok" ? measured.kcal : null, energyDays.filter((d) => d.date >= from), weight, exercise)
+      : ({ status: "no_measured" } as const);
+  const walkExtra = day?.steps != null && weight !== null ? walkingExtraKcal(day.steps, weight) : null;
+  const didExercise = exercised.has(date);
+  // その日の推定消費。1回の運動の分がまだわからないときは、運動の分を4週の平均で含めた値に、その日の歩行の分を足す
+  const dayEstimate =
+    baseEstimate.status === "ok"
+      ? didExercise && exercise.status !== "ok"
+        ? { kcal: baseEstimate.kcal + (walkExtra ?? 0), exercise: "missing" as const }
+        : { kcal: baseEstimate.kcal + (walkExtra ?? 0) + (didExercise && exercise.status === "ok" ? exercise.kcal : 0), exercise: null }
+      : baseEstimate.status === "exercise_unknown"
+        ? { kcal: baseEstimate.kcal + (walkExtra ?? 0), exercise: "averaged" as const }
+        : null;
   return {
     personId: person.id,
     date,
@@ -153,9 +192,13 @@ export async function buildEnergy(db: D1Database, person: PersonRow, date: strin
     activityFactor: factor,
     maintenance: result.kcal !== null && factor !== null ? Math.round(result.kcal * factor) : null,
     activity: day,
-    walking: day?.steps != null && weight !== null ? { minutes: walkingMinutes(day.steps), kcal: walkingKcal(day.steps, weight) } : null,
+    walking: day?.steps != null && walkExtra !== null ? { minutes: walkingMinutes(day.steps), kcal: walkExtra } : null,
     stepsAvg7: before.length > 0 ? Math.round(before.reduce((s, a) => s + a.steps!, 0) / before.length) : null,
     measured,
     goalKcal: resolveGoal(records, date, modes.get(date) ?? null).goal?.kcal ?? null,
+    exercised: didExercise,
+    exercise,
+    base: baseEstimate,
+    dayEstimate,
   };
 }

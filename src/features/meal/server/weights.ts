@@ -112,6 +112,26 @@ export async function trendDays(db: D1Database, personId: number, from: string, 
   return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
+/** 体重の記録の件数 */
+export async function countWeights(db: D1Database, personId: number): Promise<number> {
+  const row = await db.prepare("SELECT COUNT(*) AS n FROM meal_weights WHERE person_id = ?").bind(personId).first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+/** いちばん古い記録の日(食事・体重・歩数のどれか)。グラフをどこまでさかのぼれるかに使う */
+export async function earliestRecordDate(db: D1Database, personId: number): Promise<string | null> {
+  const row = await db
+    .prepare(
+      `SELECT MIN(d) AS d FROM (
+         SELECT MIN(date) AS d FROM meal_entries WHERE person_id = ?1
+         UNION ALL SELECT MIN(date) FROM meal_weights WHERE person_id = ?1
+         UNION ALL SELECT MIN(date) FROM meal_activity WHERE person_id = ?1)`,
+    )
+    .bind(personId)
+    .first<{ d: string | null }>();
+  return row?.d ?? null;
+}
+
 /** from〜to の日ごとの、その日いちばん早い時刻の体重 */
 export async function firstWeights(db: D1Database, personId: number, from: string, to: string): Promise<Map<string, number>> {
   const rows = await db

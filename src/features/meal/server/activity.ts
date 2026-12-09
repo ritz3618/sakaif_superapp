@@ -42,3 +42,21 @@ export async function activityBetween(db: D1Database, personId: number, from: st
     .all<ActivityRow>();
   return rows.results.map((r) => ({ date: r.date, steps: r.steps, distanceKm: r.distance_km, activeKcal: r.active_kcal, updatedAt: r.updated_at }));
 }
+
+/** 「運動した」の印を付ける・外す */
+export async function setExercised(db: D1Database, personId: number, date: string, done: boolean, userId: number): Promise<void> {
+  if (done) {
+    await db
+      .prepare("INSERT INTO meal_exercise (person_id, date, created_by, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (person_id, date) DO NOTHING")
+      .bind(personId, date, userId, new Date().toISOString())
+      .run();
+  } else {
+    await db.prepare("DELETE FROM meal_exercise WHERE person_id = ? AND date = ?").bind(personId, date).run();
+  }
+}
+
+/** from〜to の「運動した」日 */
+export async function exerciseDates(db: D1Database, personId: number, from: string, to: string): Promise<Set<string>> {
+  const rows = await db.prepare("SELECT date FROM meal_exercise WHERE person_id = ? AND date BETWEEN ? AND ?").bind(personId, from, to).all<{ date: string }>();
+  return new Set(rows.results.map((r) => r.date));
+}
