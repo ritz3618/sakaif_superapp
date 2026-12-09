@@ -2,7 +2,7 @@
  * 基礎代謝の計算に使う体のデータ(人ごと。第二段階、引き継ぎメモ 13-6)。目標の画面の下に置く。
  * 標準はミフリン・セントジョー式(性別・生年月日・身長・体重)。カッチ・マッカードル式は、
  * ジムの測定器などで正確に測った体脂肪率を、体重の画面で手入力したときに使う(家庭用の体重計の値は精度が低いため、標準にしない)。
- * 身体活動レベル(食事摂取基準の区分)は、1日の画面の推定維持カロリー(基礎代謝 × 身体活動レベル)に使う。
+ * 身体活動レベル(食事摂取基準の区分)は、1日の画面の標準的な維持カロリー(基礎代謝 × 身体活動レベル。参考)に使う。
  */
 import { useState } from "react";
 import type { FeatureScreenProps } from "../../../core/web/feature-api";
@@ -71,7 +71,7 @@ export function BodyEditor({ apiFetch, personId, initial }: Pick<FeatureScreenPr
         </label>
       </fieldset>
       <fieldset className="meal-field meal-formula">
-        <legend>身体活動レベル(推定維持カロリー = 基礎代謝 × この値)</legend>
+        <legend>身体活動レベル(標準的な維持カロリー = 基礎代謝 × この値)</legend>
         {ACTIVITY_LEVELS.map((l) => (
           <label key={l.id}>
             <input type="radio" name="activity-level" checked={level === l.id} onChange={() => setLevel(l.id)} />

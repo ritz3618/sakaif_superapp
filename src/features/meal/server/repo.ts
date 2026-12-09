@@ -40,11 +40,19 @@ export async function getPerson(db: D1Database, id: number): Promise<PersonRow |
     .first<PersonRow>();
 }
 
+/** 以前の版で、名前が無いときに入れていた名前(見つけたら、メールアドレスの頭4文字に直す) */
+export const UNSET_PERSON_NAME = "名前未設定";
+
+/** 名前が無いときの呼び名: ログインのメールアドレスの頭4文字(ユーザー指定 2026-12-09。設定画面で変えられる) */
+export function defaultPersonName(user: { displayName: string | null; email: string }): string {
+  return user.displayName?.trim() || [...user.email.trim()].slice(0, 4).join("") || UNSET_PERSON_NAME;
+}
+
 /**
  * ログインする家族に、記録する人の行が無ければ作る(本人が開く前でも、家族の分を記録できるように)。
- * 名前は、共通部分の表示名があればそれ、無ければ「名前未設定」(設定画面で変えられる)。
+ * 名前は、共通部分の表示名があればそれ、無ければメールアドレスの頭4文字(設定画面で変えられる)。
  */
-export async function ensureLoginPeople(db: D1Database, users: readonly { id: number; displayName: string | null }[]): Promise<void> {
+export async function ensureLoginPeople(db: D1Database, users: readonly { id: number; displayName: string | null; email: string }[]): Promise<void> {
   if (users.length === 0) return;
   const existing = await db.prepare("SELECT user_id FROM meal_people WHERE user_id IS NOT NULL").all<{ user_id: number }>();
   const known = new Set(existing.results.map((r) => r.user_id));
@@ -58,9 +66,20 @@ export async function ensureLoginPeople(db: D1Database, users: readonly { id: nu
           "INSERT INTO meal_people (user_id, name, sort, created_at) VALUES (?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM meal_people), ?) " +
             "ON CONFLICT(user_id) DO NOTHING",
         )
-        .bind(u.id, u.displayName?.trim() || "名前未設定", at),
+        .bind(u.id, defaultPersonName(u), at),
     ),
   );
+}
+
+/** 「名前未設定」のままの、ログインする家族の名前を、メールアドレスの頭4文字に直す(1回の batch) */
+export async function renameUnsetPeople(db: D1Database, rows: readonly PersonRow[], users: readonly { id: number; displayName: string | null; email: string }[]): Promise<void> {
+  const byId = new Map(users.map((u) => [u.id, u]));
+  const targets = rows.flatMap((r) => {
+    const user = r.user_id === null ? undefined : byId.get(r.user_id);
+    return user && r.name === UNSET_PERSON_NAME ? [{ id: r.id, name: defaultPersonName(user) }] : [];
+  });
+  if (targets.length === 0) return;
+  await db.batch(targets.map((t) => db.prepare("UPDATE meal_people SET name = ? WHERE id = ?").bind(t.name, t.id)));
 }
 
 export async function insertPerson(db: D1Database, name: string): Promise<number> {

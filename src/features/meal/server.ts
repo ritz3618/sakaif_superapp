@@ -33,10 +33,10 @@ import type { BarcodeResult, DayMode, Food, Goal, KaloriSearchResult, Nutrients,
 import { BODY_FAT_MAX, BODY_FAT_MIN, parseWeightSamples, toKg, WEIGHT_SAMPLES_MAX } from "./shared/weight";
 import { isGoalTemplateId } from "./shared/goal";
 import { CHEAT_CARBS_PER_KG_MAX, CHEAT_CARBS_PER_KG_MIN, commonGoalOn, DEFAULT_CHEAT_CARBS_PER_KG, WEEKDAY_LABELS } from "./shared/plan";
-import { DEFAULT_TDEE_PERIOD, TDEE_PERIODS } from "./shared/analysis";
+import { ageOn, DEFAULT_TDEE_PERIOD, TDEE_PERIODS } from "./shared/analysis";
 import { bodyProfileOf, buildAnalysis, buildEnergy, dayGoal } from "./server/analysis";
 import { saveActivity } from "./server/activity";
-import { ACTIVITY_SAMPLES_MAX, isActivityLevel, isActivityType, parseActivitySamples } from "./shared/activity";
+import { ACTIVITY_SAMPLES_MAX, isActivityLevel, isActivityType, parseActivitySamples, stepsGoal } from "./shared/activity";
 import { accessKeyStatus, bearerKey, isKeyPurpose, issueAccessKey, revokeAccessKey, userForAccessKey } from "./server/keys";
 import { handleMcpRequest } from "./server/mcp";
 import { mealMcpTools, MCP_INSTRUCTIONS } from "./server/mcp-tools";
@@ -681,7 +681,7 @@ export default defineFeatureServer({
       return c.json(await buildAnalysis(ctx.db, person, period, jstDate(new Date())));
     });
 
-    // 1日の画面の「消費カロリーの目安」(推定基礎代謝・推定維持カロリー・歩行・実測)
+    // 1日の画面の「消費カロリーの目安」(推定基礎代謝・標準的な維持カロリー・推定維持カロリー・歩行・歩数)
     app.get("/energy", async (c) => {
       const ctx = featureContext(c);
       const personId = await personOr404(ctx, c.req.query("person"));
@@ -740,8 +740,9 @@ export default defineFeatureServer({
       if (days === null || !Number.isInteger(days)) return c.json({ error: "日数は 1〜400 で指定してください" }, 400);
       const to = jstDate(new Date());
       const from = jstDate(new Date(Date.parse(`${to}T00:00:00+09:00`) - (days - 1) * 86_400_000));
-      const [trend, plan] = await Promise.all([trendDays(ctx.db, personId, from, to), dayGoal(ctx.db, personId, to)]);
-      return c.json({ from, to, days: trend, goalKcal: plan.goal?.kcal ?? null });
+      const [trend, plan, person] = await Promise.all([trendDays(ctx.db, personId, from, to), dayGoal(ctx.db, personId, to), getPerson(ctx.db, personId)]);
+      const birth = person?.birth_date ?? null;
+      return c.json({ from, to, days: trend, goalKcal: plan.goal?.kcal ?? null, stepsGoal: stepsGoal(birth ? ageOn(birth, to) : null) });
     });
 
     // ---- Access の外の口の合言葉(人ごと。作った直後に1回だけ返す) ----

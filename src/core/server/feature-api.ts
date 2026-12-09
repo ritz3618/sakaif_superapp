@@ -97,12 +97,14 @@ export interface FeatureServer {
 export interface FamilyUser {
   id: number;
   displayName: string | null;
+  /** ログインのメールアドレス(名前が無いときの呼び名を作るのに使う。画面にそのまま出さない) */
+  email: string;
 }
 
 /** ログインしたことのある家族(ユーザー)を、登録順に返す。人ごとの記録の一覧やタブを作るときに使う */
 export async function listFamilyUsers(db: D1Database): Promise<FamilyUser[]> {
-  const rows = await db.prepare("SELECT id, display_name FROM core_users ORDER BY id").all<{ id: number; display_name: string | null }>();
-  return rows.results.map((r) => ({ id: r.id, displayName: r.display_name }));
+  const rows = await db.prepare("SELECT id, display_name, email FROM core_users ORDER BY id").all<{ id: number; display_name: string | null; email: string }>();
+  return rows.results.map((r) => ({ id: r.id, displayName: r.display_name, email: r.email }));
 }
 
 /** 機能のAPIのハンドラーの中で、ログイン中のユーザー・設定などをまとめて取り出す。 */

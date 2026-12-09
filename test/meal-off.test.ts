@@ -16,7 +16,7 @@ async function setup() {
     sql: readFileSync(new URL(`../src/features/meal/migrations/${name}`, import.meta.url), "utf8"),
   }));
   await applyMigrations(db, migrations);
-  await ensureLoginPeople(db, [{ id: 1, displayName: "テスト太郎" }]);
+  await ensureLoginPeople(db, [{ id: 1, displayName: "テスト太郎", email: "taro@example.invalid" }]);
   return db;
 }
 

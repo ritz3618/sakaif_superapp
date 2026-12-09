@@ -7,8 +7,10 @@ import type { Env } from "../src/core/server/env";
 import { features } from "../src/features/registry";
 import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
-import { activityFactor, parseActivitySamples, toActivityValue, walkingKcal, walkingMinutes } from "../src/features/meal/shared/activity";
-import type { EnergyState, HistoryItem, Person } from "../src/features/meal/shared/types";
+import { activityFactor, parseActivitySamples, stepsGoal, toActivityValue, walkingKcal, walkingMinutes } from "../src/features/meal/shared/activity";
+import { defaultPersonName } from "../src/features/meal/server/repo";
+import type { DayState, EnergyState, HistoryItem, Person, TrendDay } from "../src/features/meal/shared/types";
+import { addDays } from "../src/features/meal/shared/analysis";
 import { createFakeD1 } from "./helpers/fake-d1";
 import { coreMigrations } from "../src/core/server/db/core-migrations";
 import { applyMigrations } from "../src/core/server/db/migrate";
@@ -86,7 +88,7 @@ async function setup() {
   const people = await api<Person[]>("/people", "POST", { name: "テスト子" });
   const self = people.find((p) => p.isSelf)!;
   const child = people.find((p) => !p.hasLogin)!;
-  return { call, api, accessEnv, self, child };
+  return { call, api, accessEnv, self, child, db };
 }
 
 const jstToday = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(new Date());
@@ -146,5 +148,54 @@ describe("歩数の受け取りと、消費カロリーの目安の API", () => 
     expect(some.items.map((h) => h.food.name)).toEqual(["テスト白米ごはん"]);
     const none = await api<{ items: HistoryItem[] }>(`/history?person=${self.id}&q=${encodeURIComponent("カレー")}`);
     expect(none.items).toEqual([]);
+  });
+});
+
+describe("2026-12-09 の手直し", () => {
+  it("名前のない人は、ログインのメールアドレスの頭4文字にする。前に「名前未設定」で作った人も直す", async () => {
+    expect(defaultPersonName({ displayName: null, email: "abcdefg@example.invalid" })).toBe("abcd");
+    expect(defaultPersonName({ displayName: " 家族 ", email: "x@example.invalid" })).toBe("家族");
+    expect(defaultPersonName({ displayName: null, email: "ab@x" })).toBe("ab@x");
+    expect(defaultPersonName({ displayName: null, email: "" })).toBe("名前未設定");
+    const { api, self, db } = await setup();
+    expect(self.name).toBe("stag");
+    await db.prepare("UPDATE meal_people SET name = '名前未設定' WHERE id = ?").bind(self.id).run();
+    const people = await api<Person[]>("/people");
+    expect(people.find((p) => p.id === self.id)!.name).toBe("stag");
+  });
+
+  it("PFC バランスの7日平均: その日の前の7日のうち、記録のあった日の平均(その日の分は入れない)", async () => {
+    const { api, self } = await setup();
+    const today = jstToday();
+    const food = await api<{ id: number }>("/foods", "POST", { name: "テスト定食", brand: "", baseLabel: "1食", baseGrams: 300, kcal: 600, protein: 30, fat: 20, carbs: 75 });
+    const add = (date: string, ratio: number) => api("/entries", "POST", { personId: self.id, date, slot: "lunch", foodId: food.id, ratio });
+    await add(addDays(today, -1), 100);
+    await add(addDays(today, -3), 200);
+    await add(addDays(today, -8), 300); // 7日より前は入れない
+    await add(today, 500); // その日の分は入れない
+    const day = await api<DayState>(`/day?person=${self.id}&date=${today}`);
+    expect(day.weekAverage).toEqual({ days: 2, intake: { kcal: 900, protein: 45, fat: 30, carbs: 112.5 } });
+    const empty = await api<DayState>(`/day?person=${self.id}&date=${addDays(today, -20)}`);
+    expect(empty.weekAverage).toBeNull();
+  });
+
+  it("グラフに歩数と、歩数の目安(成人 8,000 歩・65歳以上 6,000 歩)を返す", async () => {
+    expect(stepsGoal(null)).toBe(8000);
+    expect(stepsGoal(64)).toBe(8000);
+    expect(stepsGoal(65)).toBe(6000);
+    const { call, api, accessEnv, self } = await setup();
+    const today = jstToday();
+    const { key } = await api<{ key: string }>("/keys/weight", "POST");
+    const body = [`${addDays(today, -1)}T00:00:00+09:00 7,200`, `${today}T00:00:00+09:00 1500`].join("\n");
+    const sent = await call(accessEnv, "/api/open/meal/activity?type=steps", { method: "POST", headers: { "Content-Type": "text/plain", Authorization: `Bearer ${key}` }, body });
+    expect(sent.status).toBe(200);
+    const trend = await api<{ days: TrendDay[]; stepsGoal: number }>(`/trend?person=${self.id}&days=7`);
+    expect(trend.stepsGoal).toBe(8000);
+    expect(trend.days).toEqual([
+      { date: addDays(today, -1), kcal: null, entries: 0, weight: null, steps: 7200 },
+      { date: today, kcal: null, entries: 0, weight: null, steps: 1500 },
+    ]);
+    await api(`/people/${self.id}`, "PATCH", { birthDate: "1950-01-01" });
+    expect((await api<{ stepsGoal: number }>(`/trend?person=${self.id}&days=7`)).stepsGoal).toBe(6000);
   });
 });

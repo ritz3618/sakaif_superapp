@@ -4,6 +4,7 @@
  * 棒は目標(100%)の位置に区切りを入れ、その先(125% まで)に食べ過ぎの分を出す。右上の鉛筆で目標の画面を開く。
  * 達成の判定は 13-5(確定): タンパク質は目標以上、脂質と炭水化物は目標の ±10% 以内。
  * PFC バランス(いま・目標)は、同じカードの下に出す(2026-12-08 に別のカードからまとめた。2列だと炭水化物の右が空いていたため)。
+ * あわせて「7日平均」(その日の前の7日のうち、記録のあった日の平均。2026-12-09)も出す。
  * 第二段階: 目標の出どころ(曜日別・チートデイ・切れ食い)を見出しの横に出す。切れ食いの日は、超えても警告の色にしない(relaxed)。
  */
 import { Link } from "../../../core/web/feature-api";
@@ -55,12 +56,14 @@ export function Summary({
   goalHref,
   badge = null,
   relaxed = false,
+  weekAverage = null,
 }: {
   intake: Nutrients;
   goal: Goal | null;
   goalHref: string;
   badge?: string | null;
   relaxed?: boolean;
+  weekAverage?: { intake: Nutrients; days: number } | null;
 }) {
   const left = goal ? goal.kcal - intake.kcal : 0;
   const achievement = goal ? pfcAchievement(intake, goal) : null;
@@ -121,22 +124,23 @@ export function Summary({
       <div className="meal-balance">
         <h3 className="meal-balance__title">PFCバランス</h3>
         <BalanceBar label="いま" value={intake.kcal > 0 || intake.protein + intake.fat + intake.carbs > 0 ? intake : null} />
+        {weekAverage && <BalanceBar label="7日平均" value={weekAverage.intake} note={`前の7日のうち、記録のあった${weekAverage.days}日の平均`} />}
         {goal && <BalanceBar label="目標" value={goal} />}
       </div>
     </section>
   );
 }
 
-function BalanceBar({ label, value }: { label: string; value: Nutrients | null }) {
+function BalanceBar({ label, value, note }: { label: string; value: Nutrients | null; note?: string }) {
   const balance = value ? pfcBalance(value) : null;
   return (
-    <div className="meal-balance__row">
+    <div className="meal-balance__row" title={note}>
       <span className="meal-balance__label">{label}</span>
       {balance ? (
         <div
           className="meal-balance__bar"
           role="img"
-          aria-label={`P ${Math.round(balance.protein)}%、F ${Math.round(balance.fat)}%、C ${Math.round(balance.carbs)}%`}
+          aria-label={`${note ? `${note}: ` : ""}P ${Math.round(balance.protein)}%、F ${Math.round(balance.fat)}%、C ${Math.round(balance.carbs)}%`}
         >
           {MACROS.map((m) => (
             <span key={m.key} className={`meal-balance__part meal-balance__part--${m.key}`} style={{ width: `${balance[m.key]}%` }}>
