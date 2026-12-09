@@ -133,18 +133,17 @@ const food = (name: string, brand: string | null = null) => ({
 describe("保存(テスト用の SQLite)", () => {
   it("ログインする家族の行を作り、2回目は増やさない。ログインしない人だけ消せる", async () => {
     const db = await freshDb();
-    await ensureLoginPeople(db, [
-      { id: 1, displayName: null },
-      { id: 2, displayName: "家族B" },
-    ]);
-    await ensureLoginPeople(db, [
-      { id: 1, displayName: null },
-      { id: 2, displayName: "家族B" },
-    ]);
+    const users = [
+      { id: 1, displayName: null, email: "abcdefg@example.invalid" },
+      { id: 2, displayName: "家族B", email: "family-b@example.invalid" },
+    ];
+    await ensureLoginPeople(db, users);
+    await ensureLoginPeople(db, users);
     const child = await insertPerson(db, "子");
     const people = await listPeople(db);
     expect(people.map((p) => [p.user_id, p.name])).toEqual([
-      [1, "名前未設定"],
+      // 名前が無いときは、メールアドレスの頭4文字
+      [1, "abcd"],
       [2, "家族B"],
       [null, "子"],
     ]);

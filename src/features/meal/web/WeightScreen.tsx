@@ -1,14 +1,16 @@
 /**
  * 体重とグラフの画面(/<機能ID>/weight/?person=&back=。手順5、引き継ぎメモ 13-6)。
- * - グラフ: 摂取カロリーの棒と体重の線を、横軸(日付)をそろえて上下に2つ並べる(13-10。1つのグラフに縦軸は1本)。
- *   1週間・1か月・3か月・6か月に切り替える。体重は、その日いちばん早い時刻の値(ユーザー決定 2026-12-05)。
+ * - グラフ: 摂取カロリーの棒・体重の線・歩数の棒を、横軸(日付)をそろえて上下に並べる(13-10。1つのグラフに縦軸は1本。
+ *   歩数は 2026-12-09 に足した)。1週間・1か月・3か月・6か月に切り替える。体重は、その日いちばん早い時刻の値(ユーザー決定 2026-12-05)。
+ *   グラフの上に、期間のまとめ(1日の平均摂取・体重の変化・1日の平均歩数)を出す。今日の棒は、途中なので薄くする。
  * - 体重の手入力と、記録の一覧(1日に複数あれば全部出す。消せる)。
  * iPhone のショートカットから送る設定は、食事記録の設定画面にある。
- * 第二段階: グラフの下に、先週のふりかえり・推定消費カロリー・基礎代謝・体重予測・週平均(AnalysisPanels)。
+ * 第二段階: グラフの下に、先週のふりかえり・推定維持カロリー・基礎代謝・体重予測・週平均(AnalysisPanels)。
  */
 import { useCallback, useEffect, useState } from "react";
 import { featureSettingsPath } from "../../../core/shared/feature";
 import { BarChart, LineChart, Link, useBackLink, type FeatureScreenProps } from "../../../core/web/feature-api";
+import { STEPS_SOURCE_URL } from "../shared/activity";
 import { BODY_FAT_MAX, BODY_FAT_MIN, WEIGHT_MAX, WEIGHT_MIN } from "../shared/weight";
 import type { Person, TrendDay, WeightRecord } from "../shared/types";
 import { errorText, kcal, queryId, queryParam } from "./format";
@@ -26,6 +28,22 @@ interface Trend {
   to: string;
   days: TrendDay[];
   goalKcal: number | null;
+  /** 1日の歩数の目安(身体活動・運動ガイド2023。成人 8,000 歩・65歳以上 6,000 歩) */
+  stepsGoal: number;
+}
+
+const stepsText = (n: number) => `${Math.round(n).toLocaleString("ja-JP")} 歩`;
+
+const average = (values: number[]) => (values.length === 0 ? null : values.reduce((a, b) => a + b, 0) / values.length);
+
+function Stat({ label, value, note }: { label: string; value: string; note: string }) {
+  return (
+    <div className="meal-stats__item">
+      <span className="meal-stats__label">{label}</span>
+      <strong className="meal-stats__value">{value}</strong>
+      <span className="meal-stats__note">{note}</span>
+    </div>
+  );
 }
 
 const DAY_MS = 86_400_000;
@@ -135,6 +153,17 @@ export function WeightScreen({ apiFetch, featureId }: Pick<FeatureScreenProps, "
   const byDate = new Map(trend?.days.map((d) => [d.date, d]));
   const labels = dates.map(md);
   const kcalValues = dates.map((d) => byDate.get(d)?.kcal ?? null);
+  const stepValues = dates.map((d) => byDate.get(d)?.steps ?? null);
+  // 今日は途中なので、棒を薄くする(平均にも入れない)
+  const today = trend?.to ?? "";
+  const partial = dates.map((d) => d === today);
+  const pastDays = trend?.days.filter((d) => d.date !== today) ?? [];
+  const kcalAvg = average(pastDays.flatMap((d) => (d.kcal !== null ? [d.kcal] : [])));
+  const kcalDays = pastDays.filter((d) => d.kcal !== null).length;
+  const stepsAvg = average(pastDays.flatMap((d) => (d.steps !== null ? [d.steps] : [])));
+  const stepsDays = pastDays.filter((d) => d.steps !== null).length;
+  const weighed = trend?.days.filter((d) => d.weight !== null) ?? [];
+  const weightChange = weighed.length >= 2 ? weighed.at(-1)!.weight! - weighed[0]!.weight! : null;
   const weightPoints = dates.flatMap((d, i) => {
     const w = byDate.get(d)?.weight;
     return w === null || w === undefined ? [] : [{ x: i + 0.5, y: w }];
@@ -149,7 +178,7 @@ export function WeightScreen({ apiFetch, featureId }: Pick<FeatureScreenProps, "
   return (
     <div className="meal-screen">
       <section className="panel">
-        <h2 className="meal-label">体重とカロリー{person ? `(${person.isSelf ? "自分" : person.name})` : ""}</h2>
+        <h2 className="meal-label">体重・カロリー・歩数{person ? `(${person.isSelf ? "自分" : person.name})` : ""}</h2>
         <div className="meal-segment" role="tablist" aria-label="期間">
           {PERIODS.map((p) => (
             <button
@@ -170,15 +199,30 @@ export function WeightScreen({ apiFetch, featureId }: Pick<FeatureScreenProps, "
         {!trend && !error && <p className="note">読み込み中…</p>}
         {trend && (
           <>
+            <div className="meal-stats" aria-label="期間のまとめ">
+              <Stat label="平均摂取" value={kcalAvg !== null ? `${kcal(kcalAvg)} kcal` : "—"} note={kcalDays > 0 ? `記録した${kcalDays}日の平均` : "記録なし"} />
+              <Stat
+                label="体重の変化"
+                value={weightChange !== null ? `${weightChange > 0 ? "+" : weightChange < 0 ? "−" : "±"}${kg(Math.abs(weightChange))} kg` : "—"}
+                note={weightChange !== null ? `${md(weighed[0]!.date)}→${md(weighed.at(-1)!.date)}` : "記録が2日分要ります"}
+              />
+              <Stat label="平均歩数" value={stepsAvg !== null ? stepsText(stepsAvg) : "—"} note={stepsDays > 0 ? `${stepsDays}日の平均` : "記録なし"} />
+            </div>
             <p className="meal-weight__selected" aria-live="polite">
               {sel
-                ? `${md(sel)}: ${selDay?.kcal != null ? `${kcal(selDay.kcal)} kcal(${selDay.entries}件)` : "記録なし"} ・ ${selDay?.weight != null ? `${kg(selDay.weight)} kg` : "体重なし"}`
+                ? [
+                    md(sel) + (sel === today ? "(途中)" : ""),
+                    selDay?.kcal != null ? `${kcal(selDay.kcal)} kcal(${selDay.entries}件)` : "食事の記録なし",
+                    selDay?.weight != null ? `${kg(selDay.weight)} kg` : "体重なし",
+                    selDay?.steps != null ? stepsText(selDay.steps) : "歩数なし",
+                  ].join(" ・ ")
                 : "グラフを押すと、その日の値が出ます"}
             </p>
             <BarChart
               {...common}
               title="摂取カロリー(kcal)"
               values={kcalValues}
+              partial={partial}
               reference={trend.goalKcal !== null ? { value: trend.goalKcal, label: `目標 ${kcal(trend.goalKcal)}` } : null}
               format={(v) => `${kcal(v)} kcal`}
               tick={(v) => String(Math.round(v))}
@@ -194,6 +238,30 @@ export function WeightScreen({ apiFetch, featureId }: Pick<FeatureScreenProps, "
               }}
             />
             {weightPoints.length === 0 && <p className="note">この期間の体重の記録はまだありません。</p>}
+            <div className="meal-steps-chart">
+              <BarChart
+                {...common}
+                title="歩数"
+                values={stepValues}
+                partial={partial}
+                reference={{ value: trend.stepsGoal, label: `目安 ${trend.stepsGoal.toLocaleString("ja-JP")}` }}
+                format={stepsText}
+                tick={(v) => (v >= 1000 ? `${Math.round(v / 1000)}千` : String(Math.round(v)))}
+              />
+            </div>
+            {stepValues.every((v) => v === null) ? (
+              <p className="note">
+                この期間の歩数はまだ届いていません。{person?.isSelf ? <Link href={featureSettingsPath(featureId)}>ショートカットの設定</Link> : "歩数は本人のショートカットから届きます。"}
+              </p>
+            ) : (
+              <p className="note">
+                歩数の目安は「健康づくりのための身体活動・運動ガイド2023」(成人 1日 8,000 歩以上・65歳以上 6,000 歩以上。
+                <a href={STEPS_SOURCE_URL} target="_blank" rel="noreferrer">
+                  厚生労働省
+                </a>
+                )。今日の棒は途中の値なので薄く出し、平均には入れません。
+              </p>
+            )}
           </>
         )}
       </section>

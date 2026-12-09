@@ -126,7 +126,7 @@ export interface BodyProfile {
   birthDate: string | null;
   heightCm: number | null;
   bmrFormula: BmrFormula;
-  /** 推定維持カロリーに使う身体活動レベル */
+  /** 標準的な維持カロリーに使う身体活動レベル */
   activityLevel: ActivityLevel;
 }
 
@@ -152,14 +152,14 @@ export interface EnergyState {
   activityLevel: ActivityLevel;
   /** 身体活動レベルの値(18歳未満は null) */
   activityFactor: number | null;
-  /** 推定維持カロリー(基礎代謝 × 身体活動レベル) */
+  /** 標準的な維持カロリー(基礎代謝 × 身体活動レベル。参考) */
   maintenance: number | null;
   activity: ActivityDay | null;
   /** 歩行による推定消費カロリー(その日の歩数から) */
   walking: { minutes: number; kcal: number } | null;
   /** その日より前の7日の平均歩数(歩数のある日だけ) */
   stepsAvg7: number | null;
-  /** 記録からの実測(推定消費カロリー。昨日までの4週) */
+  /** 推定維持カロリー(食事と体重の記録から出す実測。昨日までの4週) */
   measured: TdeeResult;
   /** その日の目標カロリー */
   goalKcal: number | null;
@@ -188,6 +188,8 @@ export interface DayState {
   entries: Entry[];
   /** 週のふりかえり(今日の画面で、月曜だけ) */
   review: WeeklyReview | null;
+  /** その日の前の7日の、記録のあった日の平均(PFC バランスの「7日平均」。記録が無ければ null) */
+  weekAverage: { intake: Nutrients; days: number } | null;
 }
 
 /** 栄養素ごとの達成の状態 */
@@ -311,6 +313,8 @@ export interface TrendDay {
   /** その日の記録の件数(少ない日は、カロリーが実際より少ない可能性がある) */
   entries: number;
   weight: number | null;
+  /** その日の歩数(ヘルスケアからショートカットで受け取った値。2026-12-09) */
+  steps: number | null;
 }
 
 /** 記録する人と、その人の食べた量(家族の分をまとめて記録する。13-15) */

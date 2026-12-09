@@ -5,7 +5,7 @@
  * 1日ごとの合計(「ヘルスケアサンプルを検索」のグループ化を「日」)にして「日付 値」の行で送る(体重と同じ合言葉)。
  * 同じ日を何度送っても、最新の合計で上書きする(朝に送った途中の値は、夜に送った値で置き換わる)。
  *
- * 推定維持カロリー = 推定基礎代謝 × 身体活動レベル。
+ * 標準的な維持カロリー = 推定基礎代謝 × 身体活動レベル(2026-12-09 に名前を変えた。記録から出す値を「推定維持カロリー」と呼ぶ)。
  *   身体活動レベル: 「日本人の食事摂取基準(2025年版)」策定検討会報告書の値(18〜64歳: 低い 1.50・ふつう 1.75・高い 2.00、
  *   65〜74歳: 1.45・1.70・1.95、75歳以上: 1.40・1.65(高いは無いので、ふつうの値を使う))。
  *   https://www.mhlw.go.jp/content/10904750/001316465.pdf
@@ -120,6 +120,18 @@ export function activityFactor(level: ActivityLevel, age: number | null): number
 
 /** 歩行の強度(メッツ)と、1,000 歩あたりの分 */
 export const WALKING_METS = 3;
+
+/**
+ * 1日の歩数の目安(身体活動・運動ガイド2023。成人は 8,000 歩以上、高齢者は 6,000 歩以上が目安。
+ * https://www.mhlw.go.jp/content/001194020.pdf)。ガイドの「高齢者」は 65 歳以上。年齢がわからなければ成人の値。
+ */
+export const STEPS_GOAL_ADULT = 8000;
+export const STEPS_GOAL_OLDER = 6000;
+export const STEPS_SOURCE_URL = "https://www.mhlw.go.jp/content/001194020.pdf";
+
+export function stepsGoal(age: number | null): number {
+  return age !== null && age >= 65 ? STEPS_GOAL_OLDER : STEPS_GOAL_ADULT;
+}
 export const MINUTES_PER_1000_STEPS = 10;
 
 /** 歩数から、歩いた時間(分)の目安 */

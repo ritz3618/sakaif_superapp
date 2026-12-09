@@ -232,7 +232,7 @@ describe("体重(手順5)", () => {
     await api("/weights", "POST", { personId: self.id, date: today, time: "06:30", kg: 72.2, bodyFat: 18 });
     await api("/entries", "POST", { personId: self.id, date: today, slot: "lunch", foodId: food.id, ratio: 150 });
     const trend = await api<{ days: TrendDay[] }>(`/trend?person=${self.id}&days=7`);
-    expect(trend.days).toEqual([{ date: today, kcal: 900, entries: 1, weight: 72.2 }]);
+    expect(trend.days).toEqual([{ date: today, kcal: 900, entries: 1, weight: 72.2, steps: null }]);
     const goal = await api<{ goal: Goal | null; latestWeight: WeightRecord | null }>(`/goal?person=${self.id}`);
     expect(goal.latestWeight).toMatchObject({ kg: 73, time: "21:00" });
     await expect(api("/weights", "POST", { personId: self.id, date: today, kg: 3 })).rejects.toThrow("400");

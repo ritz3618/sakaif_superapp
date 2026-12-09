@@ -340,7 +340,7 @@
 
 .meal-balance__row {
   display: grid;
-  grid-template-columns: 2.8em minmax(0, 1fr);
+  grid-template-columns: 4.2em minmax(0, 1fr);
   align-items: center;
   gap: 6px;
 }
@@ -502,7 +502,7 @@
 
 .meal-item {
   display: block;
-  padding: 10px 0;
+  padding: 6px 0;
   border-bottom: 1px solid var(--border);
   color: var(--text);
   text-decoration: none;
@@ -518,16 +518,15 @@
   font-weight: 700;
   font-size: var(--font-sm);
   overflow-wrap: anywhere;
-  margin-bottom: 6px;
+  margin-bottom: 2px;
 }
 
 /* 左の列にカロリー・たんぱく質・脂質、右の列に炭水化物(カロミルの並び) */
+/* 2行2列: カロリー | たんぱく質 / 脂質 | 炭水化物(ユーザー指定 2026-12-09。脂質だけ3行目に落ちないように) */
 .meal-item__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(3, auto);
-  grid-auto-flow: column;
-  gap: 2px 16px;
+  gap: 0 16px;
 }
 
 .meal-item__cell {
@@ -579,9 +578,17 @@
   margin: 4px 0;
 }
 
+/* 日をめくる動き(2026-12-09)。縦のスクロールはそのまま、横の操作はページをめくるのに使う */
+.meal-page {
+  touch-action: pan-y;
+  transform-origin: 50% 40%;
+}
+
 /* 1日の画面の下のボタンが、最後の記録に重ならないように */
 .meal-screen--day {
   padding-bottom: 88px;
+  /* めくっている途中の画面で、横にスクロールできてしまわないように */
+  overflow-x: clip;
 }
 
 [data-feature="meal"] .meal-fab {
@@ -1262,7 +1269,7 @@
   position: relative;
   width: 100%;
   min-height: 0;
-  padding: 10px 0 10px 32px;
+  padding: 6px 0 6px 32px;
   border: none;
   border-bottom: 1px solid var(--border);
   border-radius: 0;
@@ -1489,6 +1496,40 @@
   font-weight: 700;
   color: var(--text);
   text-decoration: none;
+}
+
+/* 体重の画面: 期間のまとめ(2026-12-09) */
+.meal-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 8px;
+}
+
+.meal-stats__item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--meal-track);
+  min-width: 0;
+}
+
+.meal-stats__label,
+.meal-stats__note {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.meal-stats__value {
+  font-size: var(--font-md);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+[data-feature="meal"] .meal-steps-chart .ui-chart__bar {
+  fill: var(--meal-ok);
 }
 
 .meal-weight__selected {

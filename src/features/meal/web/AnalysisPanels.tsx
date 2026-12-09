@@ -1,6 +1,6 @@
 /**
  * 体重とグラフの画面の、分析(第二段階。引き継ぎメモ 13-6、ユーザー決定 2026-12-08)。
- * 推定消費カロリー(期間 2・4・8週、初期値4週)・基礎代謝・体重予測(目安)・週平均・先週のふりかえり。
+ * 推定維持カロリー(記録から出す実測。2026-12-09 に「推定消費カロリー」から名前を変えた。期間 2・4・8週、初期値4週)・基礎代謝・体重予測(目安)・週平均・先週のふりかえり。
  */
 import { useEffect, useState } from "react";
 import { Link, LineChart, type FeatureScreenProps } from "../../../core/web/feature-api";
@@ -152,7 +152,7 @@ export function AnalysisPanels({ apiFetch, personId, goalHref }: Pick<FeatureScr
     <>
       {analysis.review && <WeeklyReviewPanel lines={analysis.review.lines} />}
       <section className="panel meal-analysis">
-        <h2 className="meal-label">推定消費カロリー(実測から)</h2>
+        <h2 className="meal-label">推定維持カロリー(記録から)</h2>
         <div className="meal-segment" role="tablist" aria-label="計算の期間">
           {TDEE_PERIODS.map((p) => (
             <button
@@ -185,7 +185,7 @@ export function AnalysisPanels({ apiFetch, personId, goalHref }: Pick<FeatureScr
         {analysis.prediction ? (
           <PredictionView prediction={analysis.prediction} goalHref={goalHref} />
         ) : (
-          <p className="note">推定消費カロリーが出せるようになると、予測を出します。</p>
+          <p className="note">推定維持カロリーが出せるようになると、予測を出します。</p>
         )}
       </section>
       <section className="panel meal-analysis">

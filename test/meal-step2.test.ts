@@ -156,8 +156,8 @@ describe("kalori の記録と履歴(規約 第4条の2)", () => {
   async function setup() {
     const db = await freshDb();
     await ensureLoginPeople(db, [
-      { id: 1, displayName: "テスト太郎" },
-      { id: 2, displayName: "テスト花子" },
+      { id: 1, displayName: "テスト太郎", email: "taro@example.invalid" },
+      { id: 2, displayName: "テスト花子", email: "hanako@example.invalid" },
     ]);
     const [a, b] = await listPeople(db);
     return { db, a: a!.id, b: b!.id };

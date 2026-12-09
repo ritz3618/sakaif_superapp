@@ -84,7 +84,7 @@ export async function latestWeight(db: D1Database, personId: number): Promise<We
 
 /** from〜to の日ごとの、摂取カロリーの合計と、その日いちばん早い時刻の体重(記録の無い日は返さない) */
 export async function trendDays(db: D1Database, personId: number, from: string, to: string): Promise<TrendDay[]> {
-  const [intake, weights] = await Promise.all([
+  const [intake, weights, activity] = await Promise.all([
     db
       .prepare(
         "SELECT date, SUM(kcal * ratio / 100.0) AS kcal, COUNT(*) AS count FROM meal_entries WHERE person_id = ? AND date BETWEEN ? AND ? GROUP BY date",
@@ -99,11 +99,16 @@ export async function trendDays(db: D1Database, personId: number, from: string, 
       )
       .bind(personId, from, to)
       .all<{ date: string; kg: number }>(),
+    db
+      .prepare("SELECT date, steps FROM meal_activity WHERE person_id = ? AND date BETWEEN ? AND ? AND steps IS NOT NULL")
+      .bind(personId, from, to)
+      .all<{ date: string; steps: number }>(),
   ]);
   const days = new Map<string, TrendDay>();
-  const day = (date: string) => days.get(date) ?? { date, kcal: null, entries: 0, weight: null };
+  const day = (date: string) => days.get(date) ?? { date, kcal: null, entries: 0, weight: null, steps: null };
   for (const r of intake.results) days.set(r.date, { ...day(r.date), kcal: Math.round(r.kcal), entries: r.count });
   for (const r of weights.results) days.set(r.date, { ...day(r.date), weight: r.kg });
+  for (const r of activity.results) days.set(r.date, { ...day(r.date), steps: r.steps });
   return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
