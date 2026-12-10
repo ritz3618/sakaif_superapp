@@ -4,9 +4,14 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DayState } from "../shared/types";
-import { loadCache, saveCache } from "./format";
+import { loadCache, removeCache, saveCache } from "./format";
 
-const CACHE_KEY = "meal-day-v1";
+/**
+ * 保存する1日の状態の名前。DayState の形を変えて、古い控えをそのまま出すと画面が落ちるときは、末尾の番号を上げる。
+ * v1 → v2(2026-12-10): health を足した。古い版の控え(health が無い)を出して、1日の画面が真っ白になっていた。
+ */
+const CACHE_KEY = "meal-day-v2";
+const OLD_CACHE_KEYS = ["meal-day-v1"];
 const PERSON_KEY = "meal-person-v1";
 
 let memory: DayState | null = null;
@@ -23,6 +28,7 @@ export function rememberPerson(id: number): void {
 export function storeDay(next: DayState): void {
   memory = next;
   saveCache(CACHE_KEY, next);
+  for (const key of OLD_CACHE_KEYS) removeCache(key);
   rememberPerson(next.personId);
 }
 

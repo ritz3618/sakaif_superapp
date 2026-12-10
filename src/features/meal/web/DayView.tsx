@@ -420,7 +420,7 @@ export function DayView({
     setSelected(next);
   };
   // SABU6 で記録の無い日は、ヘルスケアから取り込んだ合計(2026-12-10)
-  const imported = state.entries.length === 0 ? importedNutrients(state.health.imported ?? undefined) : null;
+  const imported = state.entries.length === 0 ? importedNutrients(state.health?.imported ?? undefined) : null;
   const intake = imported ?? sumEntries(state.entries);
   const person = state.people.find((p) => p.id === state.personId);
   const back = encodeURIComponent(
@@ -608,6 +608,8 @@ export function DayView({
  * ヘルスケアとのやりとり(2026-12-10): 取り込んだ合計(読むだけ)と、ヘルスケアに書いたあとの直しの知らせ。
  */
 function HealthNote({ state }: { state: DayState }) {
+  // 古い版が保存した1日の状態には health が無い(読み直すまでのあいだ、何も出さない)
+  if (!state.health) return null;
   const { imported, sent, exportFrom } = state.health;
   const shown = imported && imported.kcal !== null ? imported : null;
   const used = state.entries.length === 0;

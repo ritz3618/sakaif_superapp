@@ -112,3 +112,11 @@ export function queryId(name: string): number | null {
   const n = Number(queryParam(name));
   return Number.isInteger(n) && n > 0 ? n : null;
 }
+
+export function removeCache(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // 消せなくても、画面はそのまま動く
+  }
+}
