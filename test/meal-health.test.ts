@@ -12,7 +12,7 @@ import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 import { addDays } from "../src/features/meal/shared/analysis";
 import { ackText, exportOneProblem, exportRange, exportShortcutUrl, parseAck, parseIntakeSamples, sentGap, toIntakeValue } from "../src/features/meal/shared/health";
-import { parseSheet, sheetSummary } from "../src/features/meal/shared/sheet-import";
+import { goalChanges, parseSheet, sheetSummary } from "../src/features/meal/shared/sheet-import";
 import type { DayState, HealthStatus, Person, TrendDay } from "../src/features/meal/shared/types";
 import { createFakeD1 } from "./helpers/fake-d1";
 
@@ -225,11 +225,23 @@ describe("スプレッドシートから取り込む", () => {
     ]);
     expect(result.exercised).toEqual(["2024-08-03", "2024-08-04"]);
     expect(result.problems).toHaveLength(2);
-    expect(sheetSummary(result)).toBe("食事の合計 3日分(2024-08-02〜2024-08-06)、筋トレの日 2日(2024-08-03〜2024-08-04)");
+    // 目標は、変わった日だけ(08-02 から同じ目標が続く。08-05 の行は記録が読めないが、目標は読める)
+    expect(result.goals).toEqual([{ date: "2024-08-02", kcal: 1603, protein: 140, fat: 15, carbs: 227 }]);
+    expect(sheetSummary(result)).toBe(
+      "食事の合計 3日分(2024-08-02〜2024-08-06)、筋トレの日 2日(2024-08-03〜2024-08-04)、目標の変更 1回(2024-08-02〜2024-08-02)",
+    );
+    expect(
+      goalChanges([
+        { date: "2024-08-01", kcal: 2000, protein: 150, fat: 50, carbs: 230 },
+        { date: "2024-08-02", kcal: 2000, protein: 150, fat: 50, carbs: 230 },
+        { date: "2024-08-03", kcal: 2200, protein: 30, fat: 10, carbs: 488 },
+        { date: "2024-08-04", kcal: 2000, protein: 150, fat: 50, carbs: 230 },
+      ]).map((g) => g.date),
+    ).toEqual(["2024-08-01", "2024-08-03", "2024-08-04"]);
 
     // CSV(カンマを含む値は "…" で囲む)。kcal の列が無ければ PFC から
     const csv = parseSheet('日付,タンパク質記録,脂質記録,炭水化物記録\n2024-8-7,"100",10,"200.5"\n');
-    expect(csv).toEqual({ days: [{ date: "2024-08-07", kcal: 1292, protein: 100, fat: 10, carbs: 200.5 }], exercised: [], problems: [] });
+    expect(csv).toEqual({ days: [{ date: "2024-08-07", kcal: 1292, protein: 100, fat: 10, carbs: 200.5 }], goals: [], exercised: [], problems: [] });
 
     expect(parseSheet("2024/08/02\t120\t10\t200")).toMatchObject({ error: expect.stringContaining("見出し") });
     expect(parseSheet(`${header}\n2024/08/01\t木`)).toEqual({ error: "取り込める日がありません" });
@@ -243,7 +255,7 @@ describe("スプレッドシートから取り込む", () => {
     const sheet = (kcal: string) =>
       [header, `${slash(d1)}\t月\t140\t120\t15\t10\t227\t200\t1,603\t${kcal}\t⚪︎`, `${slash(d2)}\t火\t140\t100\t15\t20\t227\t250\t1,603\t1,580\t`].join("\n");
     const res = await api<HealthStatus & { message: string }>("/health/sheet", "POST", { text: sheet("1,370") });
-    expect(res.message).toBe(`取り込みました: 食事の合計 2日分(${d1}〜${d2})、筋トレの日 1日(${d1}〜${d1})`);
+    expect(res.message).toBe(`取り込みました: 食事の合計 2日分(${d1}〜${d2})、筋トレの日 1日(${d1}〜${d1})、目標の変更 1回(${d1}〜${d1})`);
     expect(res.intake).toEqual({ days: 2, from: d1, to: d2 });
 
     const day1 = await api<DayState>(`/day?person=${self.id}&date=${d1}`);
@@ -262,5 +274,28 @@ describe("スプレッドシートから取り込む", () => {
     expect(trend.days.find((d) => d.date === d1)).toMatchObject({ kcal: 1400, imported: true });
 
     await expect(api("/health/sheet", "POST", { text: "なにか" })).rejects.toThrow("見出し");
+  });
+
+  it("目標: SABU6 で決めた目標の最初の日より前だけを入れる。取り込み直すと入れ直し、取り込んだ分を消すと消える", async () => {
+    const { api, self } = await setup();
+    const slash = (d: string) => d.replaceAll("-", "/");
+    const d1 = addDays(today, -40);
+    const d2 = addDays(today, -39);
+    const d3 = today;
+    const row = (d: string, p: number) => `${slash(d)}\t-\t${p}\t100\t50\t50\t200\t200\t${(p * 4 + 50 * 9 + 200 * 4).toLocaleString("en-US")}\t1,650\t`;
+    const sheet = [header, row(d1, 150), row(d2, 160), row(d3, 170)].join("\n");
+    // SABU6 で決めた目標(今日から)
+    await api("/goal", "PUT", { personId: self.id, mode: "free", kcal: 2500, protein: 180, fat: 60, carbs: 300 });
+    const res = await api<{ message: string }>("/health/sheet", "POST", { text: sheet });
+    expect(res.message).toContain("目標は、SABU6 で決めた目標より前の2回分を入れました");
+    const goalOn = async (date: string) => (await api<DayState>(`/day?person=${self.id}&date=${date}`)).goal;
+    expect(await goalOn(d1)).toMatchObject({ protein: 150, kcal: 1850 });
+    expect(await goalOn(addDays(d2, 5))).toMatchObject({ protein: 160 });
+    expect(await goalOn(d3)).toMatchObject({ protein: 180, kcal: 2500 });
+
+    await api("/health/sheet", "POST", { text: sheet });
+    expect(await goalOn(d2)).toMatchObject({ protein: 160 });
+    await api("/health/intake", "DELETE");
+    expect(await goalOn(d2)).toMatchObject({ protein: 180 });
   });
 });

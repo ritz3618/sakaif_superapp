@@ -3,7 +3,7 @@
  */
 import { addDays } from "../shared/analysis";
 import { exportDay, exportOneProblem, exportRange, type ExportDay, type HealthIntakeDay, type IntakeSample, type IntakeType } from "../shared/health";
-import type { SheetImport } from "../shared/sheet-import";
+import { SHEET_GOAL_TEMPLATE, type SheetImport } from "../shared/sheet-import";
 import type { Nutrients } from "../shared/types";
 
 /** 取り込んだ1日の合計を保存する(種類ごとの列を、最新の合計で上書き。1回の batch) */
@@ -26,8 +26,25 @@ export async function saveHealthIntake(db: D1Database, personId: number, type: I
  * スプレッドシートから貼り付けた分を保存する(shared/sheet-import.ts)。1日の合計は4つの列をまとめて上書きし、
  * 筋トレの日は「運動した」にする(もう印があれば、そのまま)。D1 の batch は1回の文の数を抑えて分ける。
  */
-export async function saveSheetImport(db: D1Database, personId: number, result: SheetImport, userId: number): Promise<void> {
+export async function saveSheetImport(db: D1Database, personId: number, result: SheetImport, userId: number): Promise<{ goals: number }> {
   const at = new Date().toISOString();
+  // 目標: SABU6 で決めた目標の最初の日より前だけ。前に取り込んだ目標は消して入れ直す(1回の batch)
+  const first = await db
+    .prepare("SELECT MIN(effective_from) AS d FROM meal_goals WHERE person_id = ? AND (template IS NULL OR template <> ?)")
+    .bind(personId, SHEET_GOAL_TEMPLATE)
+    .first<{ d: string | null }>();
+  const goals = result.goals.filter((g) => first?.d == null || g.date < first.d);
+  await db.batch([
+    db.prepare("DELETE FROM meal_goals WHERE person_id = ? AND template = ?").bind(personId, SHEET_GOAL_TEMPLATE),
+    ...goals.map((g) =>
+      db
+        .prepare(
+          `INSERT INTO meal_goals (person_id, weekday, effective_from, mode, template, kcal, protein, fat, carbs, updated_by, updated_at)
+           VALUES (?, -1, ?, 'free', ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(personId, g.date, SHEET_GOAL_TEMPLATE, g.kcal, g.protein, g.fat, g.carbs, userId, at),
+    ),
+  ]);
   const statements = [
     ...result.days.map((d) =>
       db
@@ -45,6 +62,7 @@ export async function saveSheetImport(db: D1Database, personId: number, result: 
     ),
   ];
   for (let i = 0; i < statements.length; i += 200) await db.batch(statements.slice(i, i + 200));
+  return { goals: goals.length };
 }
 
 export async function healthIntakeBetween(db: D1Database, personId: number, from: string, to: string): Promise<Map<string, HealthIntakeDay>> {
@@ -64,9 +82,12 @@ export async function healthIntakeSummary(db: D1Database, personId: number): Pro
   return { days: row?.days ?? 0, from: row?.first ?? null, to: row?.last ?? null };
 }
 
-/** 取り込んだ分を、まとめて消す */
+/** 取り込んだ分(1日の合計と、スプレッドシートから取り込んだ目標)を、まとめて消す */
 export async function deleteHealthIntake(db: D1Database, personId: number): Promise<void> {
-  await db.prepare("DELETE FROM meal_health_intake WHERE person_id = ?").bind(personId).run();
+  await db.batch([
+    db.prepare("DELETE FROM meal_health_intake WHERE person_id = ?").bind(personId),
+    db.prepare("DELETE FROM meal_goals WHERE person_id = ? AND template = ?").bind(personId, SHEET_GOAL_TEMPLATE),
+  ]);
 }
 
 /** SABU6 の記録の1日の合計(書き込み用。取り込んだ分は含めない) */
