@@ -3,6 +3,7 @@
  */
 import { addDays } from "../shared/analysis";
 import { exportDay, exportOneProblem, exportRange, type ExportDay, type HealthIntakeDay, type IntakeSample, type IntakeType } from "../shared/health";
+import type { SheetImport } from "../shared/sheet-import";
 import type { Nutrients } from "../shared/types";
 
 /** 取り込んだ1日の合計を保存する(種類ごとの列を、最新の合計で上書き。1回の batch) */
@@ -19,6 +20,31 @@ export async function saveHealthIntake(db: D1Database, personId: number, type: I
         .bind(personId, s.date, s.value, userId, at),
     ),
   );
+}
+
+/**
+ * スプレッドシートから貼り付けた分を保存する(shared/sheet-import.ts)。1日の合計は4つの列をまとめて上書きし、
+ * 筋トレの日は「運動した」にする(もう印があれば、そのまま)。D1 の batch は1回の文の数を抑えて分ける。
+ */
+export async function saveSheetImport(db: D1Database, personId: number, result: SheetImport, userId: number): Promise<void> {
+  const at = new Date().toISOString();
+  const statements = [
+    ...result.days.map((d) =>
+      db
+        .prepare(
+          `INSERT INTO meal_health_intake (person_id, date, kcal, protein, fat, carbs, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (person_id, date) DO UPDATE SET kcal = excluded.kcal, protein = excluded.protein, fat = excluded.fat, carbs = excluded.carbs,
+             updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+        )
+        .bind(personId, d.date, d.kcal, d.protein, d.fat, d.carbs, userId, at),
+    ),
+    ...result.exercised.map((date) =>
+      db
+        .prepare("INSERT INTO meal_exercise (person_id, date, created_by, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (person_id, date) DO NOTHING")
+        .bind(personId, date, userId, at),
+    ),
+  ];
+  for (let i = 0; i < statements.length; i += 200) await db.batch(statements.slice(i, i + 200));
 }
 
 export async function healthIntakeBetween(db: D1Database, personId: number, from: string, to: string): Promise<Map<string, HealthIntakeDay>> {

@@ -12,6 +12,7 @@ import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 import { addDays } from "../src/features/meal/shared/analysis";
 import { ackText, exportOneProblem, exportRange, exportShortcutUrl, parseAck, parseIntakeSamples, sentGap, toIntakeValue } from "../src/features/meal/shared/health";
+import { parseSheet, sheetSummary } from "../src/features/meal/shared/sheet-import";
 import type { DayState, HealthStatus, Person, TrendDay } from "../src/features/meal/shared/types";
 import { createFakeD1 } from "./helpers/fake-d1";
 
@@ -197,5 +198,69 @@ describe("ヘルスケアに書く", () => {
     expect((await open<ExportResponse>(`/health-export?date=${yesterday}`)).body.message).toMatch("もう");
     expect((await open<ExportResponse>("/health-export")).body.days).toEqual([]);
     expect((await api<DayState>(`/day?date=${yesterday}`)).health.sent).toMatchObject({ kcal: 700, gap: null });
+  });
+});
+
+describe("スプレッドシートから取り込む", () => {
+  // 架空の値。実際のスプレッドシートと同じ見出しの並び(目標の列は使わない)
+  const header = "日付\t曜日\tタンパク質目標(g)\tタンパク質記録(g)\t脂質目標(g)\t脂質記録(g)\t炭水化物目標(g)\t炭水化物記録(g)\tPFC換算目標(kcal)\tPFC換算記録(kcal)\t筋トレ有無";
+
+  it("見出しで列を探す。記録の無い日は飛ばし、筋トレの印の日は「運動した」。kcal の列が無ければ PFC から計算する", () => {
+    const text = [
+      header,
+      "2024/08/01\t木",
+      "2024/08/02\t金\t140\t120.5\t15\t10\t227\t200\t1,603\t1,372\t",
+      "2024/08/03\t土\t140\t100\t15\t20\t227\t250\t1,603\t1,580\t⚪︎",
+      "2024/08/04\t日\t\t\t\t\t\t\t\t\t⚪︎",
+      "2024/08/05\t月\t140\tあ\t15\t20\t227\t250\t1,603\t1,580",
+      "2024/02/30\t?\t140\t100\t15\t20\t227\t250\t1,603\t1,580",
+      "2024/08/06\t火\t140\t90\t15\t30\t227\t210\t1,603\t1,470\t無",
+    ].join("\n");
+    const result = parseSheet(text);
+    if ("error" in result) throw new Error(result.error);
+    expect(result.days).toEqual([
+      { date: "2024-08-02", kcal: 1372, protein: 120.5, fat: 10, carbs: 200 },
+      { date: "2024-08-03", kcal: 1580, protein: 100, fat: 20, carbs: 250 },
+      { date: "2024-08-06", kcal: 1470, protein: 90, fat: 30, carbs: 210 },
+    ]);
+    expect(result.exercised).toEqual(["2024-08-03", "2024-08-04"]);
+    expect(result.problems).toHaveLength(2);
+    expect(sheetSummary(result)).toBe("食事の合計 3日分(2024-08-02〜2024-08-06)、筋トレの日 2日(2024-08-03〜2024-08-04)");
+
+    // CSV(カンマを含む値は "…" で囲む)。kcal の列が無ければ PFC から
+    const csv = parseSheet('日付,タンパク質記録,脂質記録,炭水化物記録\n2024-8-7,"100",10,"200.5"\n');
+    expect(csv).toEqual({ days: [{ date: "2024-08-07", kcal: 1292, protein: 100, fat: 10, carbs: 200.5 }], exercised: [], problems: [] });
+
+    expect(parseSheet("2024/08/02\t120\t10\t200")).toMatchObject({ error: expect.stringContaining("見出し") });
+    expect(parseSheet(`${header}\n2024/08/01\t木`)).toEqual({ error: "取り込める日がありません" });
+  });
+
+  it("貼り付けて取り込むと、記録の無い日の合計になり、筋トレの日は「運動した」になる。もう一度取り込むと上書き", async () => {
+    const { api, self, record } = await setup();
+    const d1 = addDays(today, -30);
+    const d2 = addDays(today, -29);
+    const slash = (d: string) => d.replaceAll("-", "/");
+    const sheet = (kcal: string) =>
+      [header, `${slash(d1)}\t月\t140\t120\t15\t10\t227\t200\t1,603\t${kcal}\t⚪︎`, `${slash(d2)}\t火\t140\t100\t15\t20\t227\t250\t1,603\t1,580\t`].join("\n");
+    const res = await api<HealthStatus & { message: string }>("/health/sheet", "POST", { text: sheet("1,370") });
+    expect(res.message).toBe(`取り込みました: 食事の合計 2日分(${d1}〜${d2})、筋トレの日 1日(${d1}〜${d1})`);
+    expect(res.intake).toEqual({ days: 2, from: d1, to: d2 });
+
+    const day1 = await api<DayState>(`/day?person=${self.id}&date=${d1}`);
+    expect(day1.health.imported).toMatchObject({ kcal: 1370, protein: 120, fat: 10, carbs: 200 });
+    const exercised = async (date: string) => (await api<{ exercised: boolean }>(`/energy?person=${self.id}&date=${date}`)).exercised;
+    expect(await exercised(d1)).toBe(true);
+    expect(await exercised(d2)).toBe(false);
+
+    await api("/health/sheet", "POST", { text: sheet("1,400") });
+    expect((await api<DayState>(`/day?person=${self.id}&date=${d1}`)).health.imported?.kcal).toBe(1400);
+
+    // SABU6 で記録した日は、記録を使う
+    await record(d2);
+    const trend = await api<{ days: TrendDay[] }>(`/trend?person=${self.id}&days=60`);
+    expect(trend.days.find((d) => d.date === d2)).toMatchObject({ kcal: 700, imported: false });
+    expect(trend.days.find((d) => d.date === d1)).toMatchObject({ kcal: 1400, imported: true });
+
+    await expect(api("/health/sheet", "POST", { text: "なにか" })).rejects.toThrow("見出し");
   });
 });

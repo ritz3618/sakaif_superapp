@@ -1,11 +1,13 @@
 /**
- * 設定: ヘルスケアとの食事のデータのやりとり(自分の分。2026-12-10。考え方は shared/health.ts)。
- * 取り込み(ヘルスケア → SABU6)と書き込み(SABU6 → ヘルスケア)のショートカットの手順・書き始める日・取り込んだ分を消す。
+ * 設定: 食事のデータの取り込みと、ヘルスケアとのやりとり(自分の分。2026-12-10。考え方は shared/health.ts・shared/sheet-import.ts)。
+ * 取り込み(スプレッドシートの貼り付け。ヘルスケアのショートカットからの取り込みは保留)と、
+ * 書き込み(SABU6 → ヘルスケア)のショートカットの手順・書き始める日・取り込んだ分を消す。
  * 合言葉は、体重と歩数のショートカットと同じ。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FeatureScreenProps } from "../../../core/web/feature-api";
 import { EXPORT_DELAY_DAYS, EXPORT_SHORTCUT_NAME } from "../shared/health";
+import { parseSheet, sheetSummary } from "../shared/sheet-import";
 import type { HealthStatus } from "../shared/types";
 import { errorText } from "./format";
 
@@ -17,6 +19,9 @@ export function HealthSync({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
   const [from, setFrom] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sheet, setSheet] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const parsed = useMemo(() => (sheet.trim() === "" ? null : parseSheet(sheet)), [sheet]);
   const base = `${window.location.origin}/api/open/${featureId}`;
 
   const call = useCallback(
@@ -24,12 +29,15 @@ export function HealthSync({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
       setBusy(true);
       try {
         const response = await apiFetch(path, init);
-        const next = (await response.json()) as HealthStatus;
+        const next = (await response.json()) as HealthStatus & { message?: string };
         setStatus(next);
+        setNotice(next.message ?? null);
         setFrom(next.export.from ?? "");
         setError(null);
+        return true;
       } catch (e) {
         setError(errorText(e));
+        return false;
       } finally {
         setBusy(false);
       }
@@ -42,23 +50,26 @@ export function HealthSync({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
   }, [call]);
 
   const saveFrom = (value: string | null) => void call("/health/export-from", { method: "PUT", body: JSON.stringify({ from: value }) });
+  const importSheet = async () => {
+    if (await call("/health/sheet", { method: "POST", body: JSON.stringify({ text: sheet }) })) setSheet("");
+  };
   const removeIntake = () => {
-    if (!window.confirm("ヘルスケアから取り込んだ合計を、全部消しますか?(SABU6 で記録した分は消えません)")) return;
+    if (!window.confirm("取り込んだ1日の合計を、全部消しますか?(SABU6 で記録した分と「運動した」の印は消えません)")) return;
     void call("/health/intake", { method: "DELETE" });
   };
 
   return (
     <>
-      <h3 className="settings-group">ヘルスケアの食事のデータ(自分の分)</h3>
+      <h3 className="settings-group">食事のデータの取り込みとヘルスケア(自分の分)</h3>
       <p className="note">
-        Web アプリはヘルスケアを直接読み書きできないので、iPhone のショートカットを使います。合言葉は、上の「体重と歩数」と同じです。
+        Web アプリはヘルスケアを直接読み書きできないので、ヘルスケアとのやりとりには iPhone のショートカットを使います。合言葉は、上の「体重と歩数」と同じです。
       </p>
       {status === null && !error && <p className="note">読み込み中…</p>}
 
       <div className="meal-key">
-        <h4 className="meal-key__title">ヘルスケアから取り込む(カロミルなどが書いた分)</h4>
+        <h4 className="meal-key__title">取り込んだ1日の合計(カロミルなどで記録してきた分)</h4>
         <p className="note">
-          摂取カロリーと PFC の1日の合計を取り込みます。SABU6 で記録した日は SABU6 の記録を使い、記録の無い日だけ、取り込んだ合計をまとめ・グラフ・推定に使います。
+          摂取カロリーと PFC の1日の合計です。SABU6 で記録した日は SABU6 の記録を使い、記録の無い日だけ、取り込んだ合計をまとめ・グラフ・推定に使います。
         </p>
         {status && (
           <div className="meal-health-settings__row">
@@ -72,30 +83,67 @@ export function HealthSync({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
             )}
           </div>
         )}
-        <p className="meal-key__url">
-          送り先の URL: <code>{base}/intake?type=kcal</code>
+
+        <h5 className="meal-health-settings__sub">スプレッドシートから取り込む</h5>
+        <p className="note">
+          スプレッドシートを、見出しの行ごと全部選んでコピーし、下に貼り付けます。使う列は「日付」「タンパク質記録」「脂質記録」「炭水化物記録」「…記録(kcal)」「筋トレ有無」です(目標の列は使いません)。
+          同じ日をもう一度取り込むと、新しい値で上書きします。筋トレの印がある日は「運動した」にします(印の無い日の「運動した」は消しません)。
         </p>
+        <textarea
+          className="meal-health-settings__paste"
+          rows={4}
+          value={sheet}
+          placeholder="ここに貼り付け"
+          onChange={(e) => setSheet(e.target.value)}
+        />
+        {parsed && "error" in parsed && <p className="message message--error">{parsed.error}</p>}
+        {parsed && !("error" in parsed) && (
+          <>
+            <p className="note">{sheetSummary(parsed)}</p>
+            {parsed.problems.length > 0 && (
+              <ul className="note">
+                {parsed.problems.map((p) => (
+                  <li key={p}>{p}(この行は飛ばします)</li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+        <div className="buttons">
+          <button type="button" className="button--small" disabled={busy || !parsed || "error" in parsed} onClick={importSheet}>
+            取り込む
+          </button>
+        </div>
+        {notice && <p className="message">{notice}</p>}
+
         <details className="meal-key__steps">
-          <summary>手順</summary>
-          <ol className="meal-key__list">
-            <li>
-              ショートカットのアプリで新しいショートカットを作り、次の順に並べます(体重のショートカットと同じ形です)。
-              <ol>
-                <li>
-                  「ヘルスケアサンプルを検索」: 種類は、食事の「エネルギー」(摂取したカロリー。種類の一覧の検索で「エネルギー」と入れ、アクティブエネルギー・安静時消費エネルギーではない方)。
-                  「フィルタを追加」で「ソース」が「カロミル」(SABU6 から書いた分を、また取り込まないため)。開始日は「過去 1 年」、「グループ化」は「日」、単位は「kcal」。
-                </li>
-                <li>「各項目を繰り返す」・繰り返しの中の「テキスト」(開始日を ISO 8601・時刻を含める、空白、値)・「テキストを結合」(改行)は、体重と同じです。</li>
-                <li>
-                  「URL の内容を取得」: URL は <code>{base}/intake?type=kcal</code>。方法は「POST」、ヘッダと本文(JSON の text)は体重と同じです。
-                </li>
-                <li>
-                  同じ4つを複製して、タンパク質(単位「g」、URL の最後を <code>type=protein</code>)・脂質(<code>type=fat</code>)・炭水化物(<code>type=carbs</code>)も足します。
-                </li>
-              </ol>
-            </li>
-            <li>1回動かせば足ります。同じ日を何度送っても、新しい合計で上書きします(増えません)。1回に送れるのは400日分までです。</li>
-          </ol>
+          <summary>ヘルスケアから取り込む(ショートカット。いまは保留)</summary>
+          <p className="note">ヘルスケアに書かれた食事のデータ(カロミルなどが書いた分)を、iPhone のショートカットで送る方法です。</p>
+        <p className="meal-key__url">
+            送り先の URL: <code>{base}/intake?type=kcal</code>
+          </p>
+          <details className="meal-key__steps">
+            <summary>ショートカットの手順</summary>
+            <ol className="meal-key__list">
+              <li>
+                ショートカットのアプリで新しいショートカットを作り、次の順に並べます(体重のショートカットと同じ形です)。
+                <ol>
+                  <li>
+                    「ヘルスケアサンプルを検索」: 種類は、食事の「エネルギー」(摂取したカロリー。種類の一覧の検索で「エネルギー」と入れ、アクティブエネルギー・安静時消費エネルギーではない方)。
+                    「フィルタを追加」で「ソース」が「カロミル」(SABU6 から書いた分を、また取り込まないため)。開始日は「過去 1 年」、「グループ化」は「日」、単位は「kcal」。
+                  </li>
+                  <li>「各項目を繰り返す」・繰り返しの中の「テキスト」(開始日を ISO 8601・時刻を含める、空白、値)・「テキストを結合」(改行)は、体重と同じです。</li>
+                  <li>
+                    「URL の内容を取得」: URL は <code>{base}/intake?type=kcal</code>。方法は「POST」、ヘッダと本文(JSON の text)は体重と同じです。
+                  </li>
+                  <li>
+                    同じ4つを複製して、タンパク質(単位「g」、URL の最後を <code>type=protein</code>)・脂質(<code>type=fat</code>)・炭水化物(<code>type=carbs</code>)も足します。
+                  </li>
+                </ol>
+              </li>
+              <li>1回動かせば足ります。同じ日を何度送っても、新しい合計で上書きします(増えません)。1回に送れるのは400日分までです。</li>
+            </ol>
+          </details>
         </details>
       </div>
 

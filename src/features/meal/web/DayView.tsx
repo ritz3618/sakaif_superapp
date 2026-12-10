@@ -419,7 +419,7 @@ export function DayView({
     }
     setSelected(next);
   };
-  // SABU6 で記録の無い日は、ヘルスケアから取り込んだ合計(2026-12-10)
+  // SABU6 で記録の無い日は、取り込んだ1日の合計(スプレッドシート・ヘルスケア。2026-12-10)
   const imported = state.entries.length === 0 ? importedNutrients(state.health?.imported ?? undefined) : null;
   const intake = imported ?? sumEntries(state.entries);
   const person = state.people.find((p) => p.id === state.personId);
@@ -622,7 +622,7 @@ function HealthNote({ state }: { state: DayState }) {
       {shown && (
         <div className={used ? "meal-health__row" : "meal-health__row meal-health__row--unused"}>
           <div className="meal-health__head">
-            <span className="meal-health__title">ヘルスケアから取り込んだ合計</span>
+            <span className="meal-health__title">取り込んだ1日の合計</span>
             <strong>{kcal(shown.kcal!)} kcal</strong>
           </div>
           <p className="meal-health__pfc">
@@ -630,7 +630,7 @@ function HealthNote({ state }: { state: DayState }) {
           </p>
           <p className="note">
             {used
-              ? "カロミルなどが書いた1日の合計です。この日の合計として、上のまとめ・グラフ・推定に使っています(読むだけ。直すときは、この日を SABU6 で記録してください)"
+              ? "カロミルなどで記録してきた1日の合計です。この日の合計として、上のまとめ・グラフ・推定に使っています(読むだけ。直すときは、この日を SABU6 で記録してください)"
               : "この日は SABU6 の記録を使っています(取り込んだ合計は参考)"}
           </p>
         </div>

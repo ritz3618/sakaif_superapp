@@ -28,7 +28,7 @@ export function isIntakeType(value: unknown): value is IntakeType {
 }
 
 /** 1日の合計として受け付ける上限 */
-const MAX: Record<IntakeType, number> = { kcal: 20_000, protein: 2_000, fat: 2_000, carbs: 4_000 };
+export const MAX: Record<IntakeType, number> = { kcal: 20_000, protein: 2_000, fat: 2_000, carbs: 4_000 };
 
 /** 1回に受け取る日数の上限(1年分と少し) */
 export const INTAKE_SAMPLES_MAX = 400;
