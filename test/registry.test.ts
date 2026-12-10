@@ -56,6 +56,7 @@ describe("マイグレーション", () => {
       "core/0005_notification_list.sql",
       "core/0006_widget_keys.sql",
       "core/0007_widget_images.sql",
+      "core/0008_notification_log_type.sql",
     ]);
     const statements = splitSqlStatements(coreMigrations[0]!.sql);
     expect(statements).toHaveLength(5);

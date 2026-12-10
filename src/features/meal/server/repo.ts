@@ -226,7 +226,9 @@ export async function searchFoods(db: D1Database, query: string, userId: number,
     .join(", ");
   const rows = await db
     .prepare(
-      `SELECT ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")},
+      // 名前の途中も探すので、食品(成分表の約2,500行 + 家族の食品)は全部なめる(行数はほぼ一定で、使っても増えない)。
+      // よく記録した回数(uses)は、見つかった食品ごとに索引 meal_entries_food で数える
+      `/* plan-ok: 部分一致の検索。食品の行数はほぼ一定 */ SELECT ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")},
          (SELECT COUNT(*) FROM meal_entries e WHERE e.food_id = f.id) AS uses
        FROM meal_foods f
        WHERE f.deleted_at IS NULL AND ${where}
@@ -752,7 +754,8 @@ export const EDITABLE_FOOD_KINDS: readonly FoodKind[] = ["manual", "photo", "off
 export async function listMyFoods(db: D1Database, limit = 200): Promise<Food[]> {
   const rows = await db
     .prepare(
-      `SELECT ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")}
+      // 最近使った順は、家族の食品ごとに索引 meal_entries_food で最後の記録を1行だけ引く(食品は索引 meal_foods_kind で探す)
+      `/* plan-ok: 食品ごとに索引で1行 */ SELECT ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")}
        FROM meal_foods f
        WHERE f.deleted_at IS NULL AND f.kind IN (${MY_FOOD_KINDS.map(() => "?").join(", ")})
        ORDER BY COALESCE((SELECT MAX(e.id) FROM meal_entries e WHERE e.food_id = f.id), 0) DESC, f.id DESC
