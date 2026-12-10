@@ -2359,3 +2359,35 @@
   gap: 8px;
   margin-top: 12px;
 }
+
+/* 読んだバーコードの一覧(続けて読む。2026-12-10) */
+.meal-scanner .meal-barcode {
+  margin-top: 12px;
+}
+
+.meal-scan {
+  list-style: none;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.meal-scan .note,
+.meal-scan .message {
+  margin: 0 0 6px;
+}
+
+.meal-scan__actions,
+.meal-scan__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.meal-scan__foot {
+  margin-top: 10px;
+}
+
+.meal-scanner__last {
+  margin: 8px 0 0;
+}

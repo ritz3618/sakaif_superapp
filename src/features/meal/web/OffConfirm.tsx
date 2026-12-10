@@ -25,7 +25,8 @@ export function OffConfirm({
   product,
   onSaved,
   onCancel,
-}: Pick<FeatureScreenProps, "apiFetch"> & { product: OffProduct; onSaved(food: Food): void; onCancel(): void }) {
+  saveLabel,
+}: Pick<FeatureScreenProps, "apiFetch"> & { product: OffProduct; onSaved(food: Food): void | Promise<void>; onCancel(): void; saveLabel?: string }) {
   const choices = [
     product.perServing && { id: "serving" as const, label: "1食あたり", basis: product.perServing },
     product.per100 && { id: "100" as const, label: `${product.per100.label}あたり`, basis: product.per100 },
@@ -60,6 +61,7 @@ export function OffConfirm({
         off={{ code: product.code, url: product.url }}
         onSaved={onSaved}
         onCancel={onCancel}
+        saveLabel={saveLabel}
       />
     </div>
   );

@@ -42,10 +42,12 @@ export function FoodForm({
   barcode = null,
   preset,
   off,
+  saveLabel,
 }: Pick<FeatureScreenProps, "apiFetch"> & {
   initialName?: string;
   food?: Food;
-  onSaved(food: Food): void;
+  /** 登録・保存のあと。Promise を返せば、終わるまでボタンを押せないままにする */
+  onSaved(food: Food): void | Promise<void>;
   onCancel(): void;
   onDeleted?(): void;
   /** 新しく登録するときに結びつけるバーコード */
@@ -53,6 +55,8 @@ export function FoodForm({
   preset?: FoodPreset;
   /** Open Food Facts の商品を登録するとき(バーコードと商品ページ) */
   off?: { code: string; url: string };
+  /** 新しく登録するときのボタンの文言(既定は「登録して選ぶ」) */
+  saveLabel?: string;
 }) {
   const [draft, setDraft] = useState<Draft>(() => {
     const from = food ?? preset;
@@ -88,7 +92,7 @@ export function FoodForm({
           ...(food ? {} : off ? { code: off.code } : { barcode }),
         }),
       });
-      onSaved((await response.json()) as Food);
+      await onSaved((await response.json()) as Food);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -149,7 +153,7 @@ export function FoodForm({
       {error && <p className="message message--error">{error}</p>}
       <div className="buttons">
         <button type="button" disabled={busy || !filled} onClick={() => void save()}>
-          {food ? "保存" : "登録して選ぶ"}
+          {food ? "保存" : (saveLabel ?? "登録して選ぶ")}
         </button>
         <button type="button" className="button--secondary" onClick={onCancel}>
           やめる

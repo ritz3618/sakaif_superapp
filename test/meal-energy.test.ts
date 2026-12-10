@@ -11,7 +11,7 @@ import { features } from "../src/features/registry";
 import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 import { addDays, KCAL_PER_KG } from "../src/features/meal/shared/analysis";
-import { estimateBase, estimateExercise, walkingExtraKcal, type EnergyDay } from "../src/features/meal/shared/energy";
+import { estimateBase, estimateExercise, preciseExercise, trimToTracked, walkingExtraKcal, type EnergyDay } from "../src/features/meal/shared/energy";
 import { bucketize, bucketPoint, chunkRange, chunksFor, summarize, TIMELINE_MAX_BUCKETS, timelineBuckets, TREND_MAX_DAYS, trendPeriod } from "../src/features/meal/shared/trend";
 import type { EnergyState, Person, TrendDay } from "../src/features/meal/shared/types";
 import { createFakeD1 } from "./helpers/fake-d1";
@@ -70,7 +70,31 @@ describe("消費カロリーの内訳", () => {
 
   it("体重の揺れが大きくて幅が広すぎるときは、出さない(推測で埋めない)", () => {
     const result = estimateExercise(simulate({ B: 2100, E: 400, noiseKg: 1.2 }), 70);
-    expect(result.status).toBe("unclear");
+    expect(result).toMatchObject({ status: "unclear", days: 49 }) // 最初の週は「した」が無いので除く;
+  });
+
+  it("幅がやや広いときは「まだ幅が広い」(precise: false)として出し、その日の推定消費には使わない", () => {
+    const narrow = estimateExercise(simulate({ B: 2100, E: 400, noiseKg: 0.1 }), 70);
+    expect(narrow).toMatchObject({ status: "ok", precise: true });
+    expect(preciseExercise(narrow)).not.toBeNull();
+    const rough = estimateExercise(simulate({ B: 2100, E: 400, noiseKg: 0.45 }), 70);
+    expect(rough).toMatchObject({ status: "ok", source: "records", precise: false });
+    expect(preciseExercise(rough)).toBeNull();
+    if (rough.status !== "ok") throw new Error();
+    expect(rough.low).toBeLessThan(rough.kcal);
+    expect(rough.high - rough.low).toBeGreaterThan(4 * 120);
+    // 4週に運動した日があって、1回の分がまだ幅が広いなら、B は「運動の平均込み」で返す
+    const days = simulate({ B: 2100, E: 400 }).slice(-28);
+    expect(estimateBase(2500, days, 70, rough).status).toBe("exercise_unknown");
+  });
+
+  it("期間は、食事を記録し始めた日と「した」を押し始めた日の、遅いほうから", () => {
+    const days = simulate({ B: 2100, E: 400 }).map((d, i) => ({ ...d, intake: i < 5 ? null : d.intake, exercised: i < 10 ? false : d.exercised }));
+    const firstExercise = days.findIndex((d) => d.exercised);
+    expect(trimToTracked(days)[0]!.date).toBe(days[Math.max(5, firstExercise)]!.date);
+    const result = estimateExercise(days, 70);
+    if (result.status === "ok" || result.status === "unclear") expect(result.days).toBe(56 - Math.max(5, firstExercise));
+    else throw new Error(result.status);
   });
 
   it("運動した日が無い・少ないときは、その旨を返す", () => {
@@ -84,7 +108,7 @@ describe("消費カロリーの内訳", () => {
     const days = simulate({ B: 2100, E: 400 }).slice(-28);
     const exerciseDays = days.filter((d) => d.exercised).length;
     const walkAvg = days.reduce((s, d) => s + walkingExtraKcal(d.steps!, 70), 0) / days.length;
-    const base = estimateBase(2500, days, 70, { status: "ok", kcal: 400, low: 300, high: 500, source: "records", exerciseDays });
+    const base = estimateBase(2500, days, 70, { status: "ok", kcal: 400, low: 300, high: 500, source: "records", exerciseDays, days: 182, precise: true });
     expect(base).toEqual({
       status: "ok",
       kcal: Math.round(2500 - walkAvg - (400 * exerciseDays) / 28),
@@ -95,7 +119,7 @@ describe("消費カロリーの内訳", () => {
     });
     // 4週に運動した日があるのに、1回の分がわからなければ B は出さない。運動しなかったなら、わからなくても出す
     // (代わりに、運動の分を4週の平均で含めた値を返す)
-    expect(estimateBase(2500, days, 70, { status: "unclear", exerciseDays })).toEqual({
+    expect(estimateBase(2500, days, 70, { status: "unclear", exerciseDays, days: 182 })).toEqual({
       status: "exercise_unknown",
       kcal: Math.round(2500 - walkAvg),
       walkAvg: Math.round(walkAvg),

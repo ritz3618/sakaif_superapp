@@ -10,11 +10,14 @@
  *      運動した日に、歩数から見込める分より多かった量の平均
  *   2. 食事と体重の記録から: 体重の変化 = 食べた量 − 消費 の積み重ね、という関係を、B と E を未知数にして最小二乗法で解く。
  *      運動した日としなかった日の差は、体重の日々の揺れ(0.3〜0.5 kg ≒ 2,000〜3,600 kcal)よりずっと小さい。
- *      試算(test/meal-energy.test.ts と同じ作りの架空のデータ)では、揺れ 0.3 kg で 8週ではほぼ出せず、半年で7割ほど出せる。
- *      そのため期間は半年にし、幅(標準誤差)が広いうちは出さない
+ *      試算(架空のデータ・週3回運動・体重の揺れ 0.3 kg)では、標準誤差の中央値が 8週で約350、12週で約230、16週で約180、
+ *      半年で約100 kcal。そのため期間は半年にし、標準誤差が 120 以下なら「確か」、250 以下なら「まだ幅が広い」として幅つきで出す。
+ *      それより広いうちは出さない。「まだ幅が広い」うちは、その日の推定消費には使わない(運動の分は4週の平均で含める)
+ * - 期間の始まり: 食事を記録し始めた日と、運動の「した」を押し始めた日の、遅いほうから。
+ *   それより前の日は「食べた量がわからない」「運動したかどうかわからない」ので、入れると結果がゆがむ
  * - B: 推定維持カロリー(昨日までの4週の記録から)から、その4週の歩行の分と運動の分の平均を引く。
  *   4週の間に運動した日が無ければ、E がわからなくても出せる。
- *   E がまだわからないときは、運動の分を4週の平均で含めた値(推定維持カロリー − 歩行の分の平均)を代わりに使う。
+ *   E がまだわからない(または、まだ幅が広い)ときは、運動の分を4週の平均で含めた値(推定維持カロリー − 歩行の分の平均)を代わりに使う。
  */
 import { KCAL_PER_KG, linearFit } from "./analysis";
 import { walkingMinutes, WALKING_METS } from "./activity";
@@ -37,6 +40,8 @@ export const ACTIVE_MIN_REST_DAYS = 5;
 export const RECORDS_MIN_WEIGHTS = 14;
 export const RECORDS_MIN_DAYS = 4;
 export const RECORDS_MAX_SE = 120;
+/** 記録から出すとき: 「まだ幅が広い」として出す標準誤差(kcal)の上限 */
+export const RECORDS_ROUGH_SE = 250;
 /** 記録から出すとき: 期間のうち、食事を記録した日の割合の最低 */
 export const RECORDS_MIN_COVERAGE = 0.6;
 
@@ -53,10 +58,12 @@ export interface EnergyDay {
 }
 
 export type ExerciseEstimate =
-  | { status: "ok"; kcal: number; low: number; high: number; source: "active" | "records"; exerciseDays: number }
+  /** precise: 幅が十分に狭い。false(まだ幅が広い)のうちは、その日の推定消費に使わない */
+  | { status: "ok"; kcal: number; low: number; high: number; source: "active" | "records"; exerciseDays: number; days: number; precise: boolean }
   | { status: "no_exercise" }
   | { status: "too_few"; exerciseDays: number; restDays: number }
-  | { status: "unclear"; exerciseDays: number };
+  /** days: 推定に使った日数(期間の始まりから) */
+  | { status: "unclear"; exerciseDays: number; days: number };
 
 const mean = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 
@@ -101,7 +108,16 @@ function fromActive(days: readonly EnergyDay[], kg: number): ExerciseEstimate | 
   const sd = extra.length > 1 ? Math.sqrt(extra.reduce((s, x) => s + (x - e) ** 2, 0) / (extra.length - 1)) : 0;
   const se = sd / Math.sqrt(extra.length);
   const kcal = Math.max(0, Math.round(e));
-  return { status: "ok", kcal, low: Math.max(0, Math.round(e - 2 * se)), high: Math.max(0, Math.round(e + 2 * se)), source: "active", exerciseDays: ex.length };
+  return {
+    status: "ok",
+    kcal,
+    low: Math.max(0, Math.round(e - 2 * se)),
+    high: Math.max(0, Math.round(e + 2 * se)),
+    source: "active",
+    exerciseDays: ex.length,
+    days: days.length,
+    precise: true,
+  };
 }
 
 /**
@@ -115,7 +131,7 @@ function fromRecords(days: readonly EnergyDay[], kg: number): ExerciseEstimate {
   if (exerciseDays < RECORDS_MIN_DAYS || restDays < RECORDS_MIN_DAYS) return { status: "too_few", exerciseDays, restDays };
   const recorded = days.filter((d) => d.intake !== null);
   const weights = days.filter((d) => d.weight !== null).length;
-  if (recorded.length < days.length * RECORDS_MIN_COVERAGE || weights < RECORDS_MIN_WEIGHTS) return { status: "unclear", exerciseDays };
+  if (recorded.length < days.length * RECORDS_MIN_COVERAGE || weights < RECORDS_MIN_WEIGHTS) return { status: "unclear", exerciseDays, days: days.length };
   const intakeMean = mean(recorded.map((d) => d.intake!));
   const stepped = days.filter((d) => d.steps !== null);
   const walkMean = stepped.length > 0 ? mean(stepped.map((d) => walkingExtraKcal(d.steps!, kg))) : 0;
@@ -145,19 +161,42 @@ function fromRecords(days: readonly EnergyDay[], kg: number): ExerciseEstimate {
   });
   const beta = solve3(ata, aty);
   const inv = inverseDiag(ata, 2);
-  if (!beta || inv === null || rows.length <= 3) return { status: "unclear", exerciseDays };
+  if (!beta || inv === null || rows.length <= 3) return { status: "unclear", exerciseDays, days: days.length };
   const rss = rows.reduce((s, r) => s + (r.y - (r.a[0]! * beta[0]! + r.a[1]! * beta[1]! + r.a[2]! * beta[2]!)) ** 2, 0);
   const se = Math.sqrt((rss / (rows.length - 3)) * inv);
   const e = beta[2]!;
-  if (!Number.isFinite(se) || se > RECORDS_MAX_SE || e < 0 || e > 1500) return { status: "unclear", exerciseDays };
-  return { status: "ok", kcal: Math.round(e), low: Math.max(0, Math.round(e - 2 * se)), high: Math.round(e + 2 * se), source: "records", exerciseDays };
+  if (!Number.isFinite(se) || se > RECORDS_ROUGH_SE || e < 0 || e > 1500) return { status: "unclear", exerciseDays, days: days.length };
+  return {
+    status: "ok",
+    kcal: Math.round(e),
+    low: Math.max(0, Math.round(e - 2 * se)),
+    high: Math.round(e + 2 * se),
+    source: "records",
+    exerciseDays,
+    days: days.length,
+    precise: se <= RECORDS_MAX_SE,
+  };
+}
+
+/** 期間の始まり(食事を記録し始めた日と、運動の「した」を押し始めた日の、遅いほう)より前を除く */
+export function trimToTracked(days: readonly EnergyDay[]): readonly EnergyDay[] {
+  const firstIntake = days.findIndex((d) => d.intake !== null);
+  const firstExercise = days.findIndex((d) => d.exercised);
+  if (firstIntake < 0 || firstExercise < 0) return days;
+  return days.slice(Math.max(firstIntake, firstExercise));
 }
 
 /** 1回の運動の分(E)。days は古い順で、まだ終わっていない日(今日)を含めない */
-export function estimateExercise(days: readonly EnergyDay[], kg: number): ExerciseEstimate {
-  const exerciseDays = days.filter((d) => d.exercised).length;
+export function estimateExercise(all: readonly EnergyDay[], kg: number): ExerciseEstimate {
+  const exerciseDays = all.filter((d) => d.exercised).length;
   if (exerciseDays === 0) return { status: "no_exercise" };
+  const days = trimToTracked(all);
   return fromActive(days, kg) ?? fromRecords(days, kg);
+}
+
+/** その日の推定消費に使える 1回の運動の分(幅が十分に狭いときだけ) */
+export function preciseExercise(exercise: ExerciseEstimate): number | null {
+  return exercise.status === "ok" && exercise.precise ? exercise.kcal : null;
 }
 
 export type BaseEstimate =
@@ -176,9 +215,10 @@ export function estimateBase(measured: number | null, days: readonly EnergyDay[]
   // 歩数の無い日は、歩数のある日の平均で埋める(1日も無ければ、歩行の分は数えない)
   const walkAvg = stepped.length > 0 ? mean(stepped.map((d) => walkingExtraKcal(d.steps!, kg))) : 0;
   const exerciseDays = days.filter((d) => d.exercised).length;
-  if (exerciseDays > 0 && exercise.status !== "ok")
+  const perSession = preciseExercise(exercise);
+  if (exerciseDays > 0 && perSession === null)
     return { status: "exercise_unknown", kcal: Math.round(measured - walkAvg), walkAvg: Math.round(walkAvg), exerciseDays, stepsDays: stepped.length };
-  const exerciseAvg = exerciseDays > 0 && exercise.status === "ok" ? (exercise.kcal * exerciseDays) / days.length : 0;
+  const exerciseAvg = exerciseDays > 0 && perSession !== null ? (perSession * exerciseDays) / days.length : 0;
   return {
     status: "ok",
     kcal: Math.round(measured - walkAvg - exerciseAvg),
