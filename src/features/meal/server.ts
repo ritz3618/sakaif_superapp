@@ -19,6 +19,7 @@
  *   手順5(体重): GET /weights?person=&from=&to=・POST /weights・DELETE /weights/:id(手入力と一覧)、GET /trend?person=&days=(グラフ)。
  *   GET /keys・POST /keys/:purpose・DELETE /keys/:purpose(Access の外の口の合言葉。weight = 体重のショートカット、mcp = Claude のコネクタ)
  *   GET /health・PUT /health/export-from・DELETE /health/intake(ヘルスケアとのやりとりの状態・書き始める日・取り込んだ分を消す。自分の分)
+ *   POST /health/sheet(スプレッドシートの食事の記録を貼り付けて取り込む。1日の合計と筋トレの日。自分の分)
  *   手順6: PUT /goal は mode(free / pro)と template(プロモードのテンプレート)も受け取る。
  * Access の外の口(/api/open/<機能ID>/。合言葉を Authorization: Bearer で送る):
  *   POST /weights(iPhone のショートカットが、ヘルスケアの体重を送る)
@@ -45,6 +46,7 @@ import { accessKeyStatus, bearerKey, isKeyPurpose, issueAccessKey, revokeAccessK
 import { handleMcpRequest } from "./server/mcp";
 import {
   deleteHealthIntake,
+  saveSheetImport,
   exportFromOf,
   exportSummary,
   healthIntakeSummary,
@@ -55,6 +57,7 @@ import {
   setExportFrom,
 } from "./server/health";
 import { ackText, INTAKE_SAMPLES_MAX, isIntakeType, parseAck, parseIntakeSamples } from "./shared/health";
+import { parseSheet, sheetSummary } from "./shared/sheet-import";
 import { mealMcpTools, MCP_INSTRUCTIONS } from "./server/mcp-tools";
 import { countWeights, deleteWeight, earliestRecordDate, getWeight, latestWeight, listWeights, saveWeights, trendDays } from "./server/weights";
 import { getKaloriProduct, KaloriError, KALORI_MAX_OFFSET, searchKalori } from "./server/kalori";
@@ -812,6 +815,19 @@ export default defineFeatureServer({
       if (!self) return c.json({ error: "記録する人が見つかりません" }, 404);
       await setExportFrom(ctx.db, self.id, from);
       return c.json(await healthStatus(ctx));
+    });
+
+    // スプレッドシートの食事の記録(1日の合計と筋トレの日)を、貼り付けて取り込む(2026-12-10。shared/sheet-import.ts)
+    app.post("/health/sheet", async (c) => {
+      const ctx = featureContext(c);
+      const input = await body<{ text: unknown }>(c);
+      if (typeof input.text !== "string") return c.json({ error: "貼り付けた内容がありません" }, 400);
+      const result = parseSheet(input.text);
+      if ("error" in result) return c.json({ error: result.error }, 400);
+      const self = (await peopleFor(ctx)).find((p) => p.isSelf);
+      if (!self) return c.json({ error: "記録する人が見つかりません" }, 404);
+      await saveSheetImport(ctx.db, self.id, result, ctx.user.id);
+      return c.json({ ...(await healthStatus(ctx)), message: `取り込みました: ${sheetSummary(result)}` });
     });
 
     // 取り込んだ分を、まとめて消す

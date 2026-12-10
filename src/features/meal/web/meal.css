@@ -2447,3 +2447,14 @@
   gap: 8px;
   margin: 8px 0;
 }
+
+.meal-health-settings__sub {
+  margin: 1rem 0 0.25rem;
+  font-size: 0.95rem;
+}
+
+.meal-health-settings__paste {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+}
