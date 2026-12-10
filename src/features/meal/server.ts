@@ -826,8 +826,10 @@ export default defineFeatureServer({
       if ("error" in result) return c.json({ error: result.error }, 400);
       const self = (await peopleFor(ctx)).find((p) => p.isSelf);
       if (!self) return c.json({ error: "記録する人が見つかりません" }, 404);
-      await saveSheetImport(ctx.db, self.id, result, ctx.user.id);
-      return c.json({ ...(await healthStatus(ctx)), message: `取り込みました: ${sheetSummary(result)}` });
+      const saved = await saveSheetImport(ctx.db, self.id, result, ctx.user.id);
+      const skippedGoals = result.goals.length - saved.goals;
+      const goalNote = skippedGoals > 0 ? `(目標は、SABU6 で決めた目標より前の${saved.goals}回分を入れました)` : "";
+      return c.json({ ...(await healthStatus(ctx)), message: `取り込みました: ${sheetSummary(result)}${goalNote}` });
     });
 
     // 取り込んだ分を、まとめて消す
