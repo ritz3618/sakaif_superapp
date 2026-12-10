@@ -2,6 +2,7 @@
 import type { BaseEstimate, ExerciseEstimate } from "./energy";
 import type { GoalTemplateId } from "./goal";
 import type { ActivityLevel } from "./activity";
+import type { HealthIntakeDay } from "./health";
 
 /** 食事区分。am_snack(朝食と昼食の間)と pm_snack(昼食と夕食の間)は、人ごとにオンオフできる */
 export type SlotId = "breakfast" | "am_snack" | "lunch" | "pm_snack" | "dinner" | "snack";
@@ -203,6 +204,12 @@ export interface DayState {
   review: WeeklyReview | null;
   /** その日の前の7日の、記録のあった日の平均(PFC バランスの「7日平均」。記録が無ければ null) */
   weekAverage: { intake: Nutrients; days: number } | null;
+  /**
+   * ヘルスケアとのやりとり(2026-12-10)。imported: ヘルスケアから取り込んだその日の合計。
+   * sent: その日の合計をヘルスケアに書いた値と日時。gap は、書いたあとの直しの差(ヘルスケアの方が多ければ正。差が無ければ null)
+   * exportFrom: ヘルスケアに書き始める日(その人の設定。空なら書かない)
+   */
+  health: { imported: HealthIntakeDay | null; sent: { kcal: number; sentAt: string; gap: number | null } | null; exportFrom: string | null };
 }
 
 /** 栄養素ごとの達成の状態 */
@@ -325,6 +332,8 @@ export interface TrendDay {
   kcal: number | null;
   /** その日の記録の件数(少ない日は、カロリーが実際より少ない可能性がある) */
   entries: number;
+  /** SABU6 の記録が無く、ヘルスケアから取り込んだ合計を使った日(2026-12-10) */
+  imported: boolean;
   weight: number | null;
   /** その日の歩数(ヘルスケアからショートカットで受け取った値。2026-12-09) */
   steps: number | null;
@@ -341,6 +350,8 @@ export interface DayIntake {
   date: string;
   intake: Nutrients;
   entries: number;
+  /** SABU6 の記録が無く、ヘルスケアから取り込んだ合計を使った日(2026-12-10) */
+  imported: boolean;
   goal: Goal | null;
   dayMode: DayModeId | null;
   /** その日いちばん早い時刻の体重 */
@@ -416,4 +427,13 @@ export interface Analysis {
   /** 新しい週が先頭。今週(途中)を含む */
   weeks: WeekSummary[];
   review: WeeklyReview | null;
+}
+
+/** 設定の画面: ヘルスケアとの食事のデータのやりとり(自分の分。2026-12-10) */
+export interface HealthStatus {
+  personId: number;
+  /** 取り込んだ分: 日数と期間 */
+  intake: { days: number; from: string | null; to: string | null };
+  /** 書き込み: 書いた日数・最後に書いた日時・書き始める日(空なら書かない) */
+  export: { days: number; lastSentAt: string | null; from: string | null };
 }

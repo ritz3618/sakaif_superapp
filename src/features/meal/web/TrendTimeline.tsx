@@ -412,7 +412,7 @@ export function TrendTimeline({
         {sel && selPoint
           ? [
               bucketName(period, sel) + (selPoint.partial ? "(途中)" : ""),
-              selPoint.kcal !== null ? `${kcal(selPoint.kcal)} kcal${daily ? `(${selPoint.entries}件)` : `(${selPoint.entries}日の平均)`}` : "食事の記録なし",
+              selPoint.kcal !== null ? `${kcal(selPoint.kcal)} kcal${daily ? (selPoint.imported ? "(ヘルスケアから取り込んだ合計)" : `(${selPoint.entries}件)`) : `(${selPoint.entries}日の平均)`}` : "食事の記録なし",
               selPoint.weight !== null ? `${kg(selPoint.weight)} kg` : "体重なし",
               selPoint.steps !== null ? stepsText(selPoint.steps) : "歩数なし",
             ].join(" ・ ")

@@ -70,6 +70,7 @@ function fakeDays(start: string, n: number, kcal: number, startKg: number, kgPer
       date: addDays(start, i),
       intake: skipped ? { kcal: 0, protein: 0, fat: 0, carbs: 0 } : { kcal, protein: 140, fat: 50, carbs: 200 },
       entries: skipped ? 0 : 5,
+      imported: false,
       goal: goal(),
       dayMode: null,
       weight: startKg + kgPerDay * i,

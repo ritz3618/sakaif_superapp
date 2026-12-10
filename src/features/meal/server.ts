@@ -18,10 +18,13 @@
  *   家族の分をまとめて記録する(13-15): POST /entries は people([{ personId, ratio }])、POST /entries/batch は personIds も受け取る。
  *   手順5(体重): GET /weights?person=&from=&to=・POST /weights・DELETE /weights/:id(手入力と一覧)、GET /trend?person=&days=(グラフ)。
  *   GET /keys・POST /keys/:purpose・DELETE /keys/:purpose(Access の外の口の合言葉。weight = 体重のショートカット、mcp = Claude のコネクタ)
+ *   GET /health・PUT /health/export-from・DELETE /health/intake(ヘルスケアとのやりとりの状態・書き始める日・取り込んだ分を消す。自分の分)
  *   手順6: PUT /goal は mode(free / pro)と template(プロモードのテンプレート)も受け取る。
  * Access の外の口(/api/open/<機能ID>/。合言葉を Authorization: Bearer で送る):
  *   POST /weights(iPhone のショートカットが、ヘルスケアの体重を送る)
  *   POST /activity?type=steps|distance|active(同じく、歩数・歩行の距離・アクティブエネルギーの1日の合計を送る。合言葉は体重と同じ)
+ *   POST /intake?type=kcal|protein|fat|carbs(ヘルスケアの食事のデータの1日の合計を取り込む。カロミルなどが書いた分。2026-12-10)
+ *   GET /health-export・POST /health-export(SABU6 の記録の1日の合計を、その日が終わって2日後に1回だけヘルスケアに書く。書いた日を送り返す)
  *   POST /mcp(Claude のコネクタ。栄養成分表示の写真から読んだ値を、家族の食品に登録する)
  * 権限の差は設けない(13-2): 家族のだれの記録でも、ログインしている人が読み書きできる。
  */
@@ -29,7 +32,7 @@ import { defineFeatureServer, featureContext, jstDate, openFeatureContext, type 
 import { isSlotId, isValidRatio, PORTIONS_MAX, PROTEIN_PER_KG_MAX, PROTEIN_PER_KG_MIN, SERVINGS_MAX, SERVINGS_MIN, sumEntries } from "./shared/nutrition";
 import { normalizeBarcode } from "./shared/barcode";
 import { isKaloriQuery } from "./shared/search";
-import type { BarcodeResult, DayMode, Food, Goal, KaloriSearchResult, Nutrients, OffLookup, PersonPortion, PortionItem, SlotId } from "./shared/types";
+import type { BarcodeResult, DayMode, Food, Goal, HealthStatus, KaloriSearchResult, Nutrients, OffLookup, PersonPortion, PortionItem, SlotId } from "./shared/types";
 import { BODY_FAT_MAX, BODY_FAT_MIN, parseWeightSamples, toKg, WEIGHT_SAMPLES_MAX } from "./shared/weight";
 import { isGoalTemplateId } from "./shared/goal";
 import { CHEAT_CARBS_PER_KG_MAX, CHEAT_CARBS_PER_KG_MIN, commonGoalOn, DEFAULT_CHEAT_CARBS_PER_KG, WEEKDAY_LABELS } from "./shared/plan";
@@ -40,6 +43,18 @@ import { saveActivity, setExercised } from "./server/activity";
 import { ACTIVITY_SAMPLES_MAX, isActivityLevel, isActivityType, parseActivitySamples, stepsGoal } from "./shared/activity";
 import { accessKeyStatus, bearerKey, isKeyPurpose, issueAccessKey, revokeAccessKey, userForAccessKey } from "./server/keys";
 import { handleMcpRequest } from "./server/mcp";
+import {
+  deleteHealthIntake,
+  exportFromOf,
+  exportSummary,
+  healthIntakeSummary,
+  markExported,
+  pendingExport,
+  pendingExportOne,
+  saveHealthIntake,
+  setExportFrom,
+} from "./server/health";
+import { ackText, INTAKE_SAMPLES_MAX, isIntakeType, parseAck, parseIntakeSamples } from "./shared/health";
 import { mealMcpTools, MCP_INSTRUCTIONS } from "./server/mcp-tools";
 import { countWeights, deleteWeight, earliestRecordDate, getWeight, latestWeight, listWeights, saveWeights, trendDays } from "./server/weights";
 import { getKaloriProduct, KaloriError, KALORI_MAX_OFFSET, searchKalori } from "./server/kalori";
@@ -769,6 +784,45 @@ export default defineFeatureServer({
       return c.json({ from, to, today, earliest, days: trend, goalKcal: plan.goal?.kcal ?? null, stepsGoal: stepsGoal(birth ? ageOn(birth, today) : null) });
     });
 
+    // ---- ヘルスケアとの食事のデータのやりとり(自分の分。2026-12-10。shared/health.ts) ----
+
+    const healthStatus = async (ctx: FeatureRequestContext) => {
+      const self = (await peopleFor(ctx)).find((p) => p.isSelf);
+      if (!self) return null;
+      const [intake, exported, exportFrom] = await Promise.all([
+        healthIntakeSummary(ctx.db, self.id),
+        exportSummary(ctx.db, self.id),
+        exportFromOf(ctx.db, self.id),
+      ]);
+      return { personId: self.id, intake, export: { ...exported, from: exportFrom } } satisfies HealthStatus;
+    };
+
+    app.get("/health", async (c) => {
+      const status = await healthStatus(featureContext(c));
+      return status ? c.json(status) : c.json({ error: "記録する人が見つかりません" }, 404);
+    });
+
+    // ヘルスケアに書き始める日(空にすると書かない)
+    app.put("/health/export-from", async (c) => {
+      const ctx = featureContext(c);
+      const input = await body<{ from: unknown }>(c);
+      const from = input.from === null || input.from === "" ? null : input.from;
+      if (from !== null && !isDate(from)) return c.json({ error: "日付の形式が正しくありません" }, 400);
+      const self = (await peopleFor(ctx)).find((p) => p.isSelf);
+      if (!self) return c.json({ error: "記録する人が見つかりません" }, 404);
+      await setExportFrom(ctx.db, self.id, from);
+      return c.json(await healthStatus(ctx));
+    });
+
+    // 取り込んだ分を、まとめて消す
+    app.delete("/health/intake", async (c) => {
+      const ctx = featureContext(c);
+      const self = (await peopleFor(ctx)).find((p) => p.isSelf);
+      if (!self) return c.json({ error: "記録する人が見つかりません" }, 404);
+      await deleteHealthIntake(ctx.db, self.id);
+      return c.json(await healthStatus(ctx));
+    });
+
     // ---- Access の外の口の合言葉(人ごと。作った直後に1回だけ返す) ----
 
     app.get("/keys", async (c) => {
@@ -918,6 +972,74 @@ export default defineFeatureServer({
             ? "値が見つかりませんでした(日付と値を、1行に1日で送ってください)"
             : `${samples.length}日分を受け取りました${latest ? `(${latest.date}: ${latest.value.toLocaleString("ja-JP")}${unit})` : ""}`,
       });
+    });
+
+    // ヘルスケアの食事のデータ(カロミルなどが書いた分)を取り込む(1日ごとの合計。種類ごとに送る。体重と同じ合言葉)
+    app.post("/intake", async (c) => {
+      const userId = await userForAccessKey(c.env.DB, "weight", bearerKey(c.req.header("Authorization")));
+      const ctx = userId === null ? null : await openFeatureContext(c, userId);
+      if (!ctx) return c.json({ error: "合言葉が正しくありません" }, 401);
+      const type = c.req.query("type") ?? "";
+      if (!isIntakeType(type)) return c.json({ error: "type は kcal・protein・fat・carbs のどれかにしてください" }, 400);
+      const contentType = c.req.header("Content-Type") ?? "";
+      const raw = contentType.includes("application/json") ? await c.req.json().catch(() => null) : await c.req.text();
+      const { samples, skipped } = parseIntakeSamples(type, raw);
+      if (samples.length > INTAKE_SAMPLES_MAX) return c.json({ error: `1回に送れるのは ${INTAKE_SAMPLES_MAX} 日分までです。期間を分けて送ってください` }, 400);
+      const self = (await peopleFor(ctx)).find((p) => p.isSelf);
+      if (!self) return c.json({ error: "記録する人が見つかりません" }, 404);
+      await saveHealthIntake(ctx.db, self.id, type, samples, ctx.user.id);
+      const unit = type === "kcal" ? " kcal" : " g";
+      return c.json({
+        saved: samples.length,
+        skipped,
+        message:
+          samples.length === 0
+            ? "値が見つかりませんでした(日付と値を、1行に1日で送ってください)"
+            : `${samples.length}日分を受け取りました(${samples[0]!.date}〜${samples.at(-1)!.date}。${samples.at(-1)!.date}: ${samples.at(-1)!.value.toLocaleString("ja-JP")}${unit})`,
+      });
+    });
+
+    // SABU6 の記録をヘルスケアに書く: これから書く日(その日が終わって2日後から。1日1回だけ)。
+    // ショートカットは days を1日ずつ「ヘルスケアサンプルを記録」で書き、書き終えたら ack を POST で送り返す
+    app.get("/health-export", async (c) => {
+      const userId = await userForAccessKey(c.env.DB, "weight", bearerKey(c.req.header("Authorization")));
+      const ctx = userId === null ? null : await openFeatureContext(c, userId);
+      if (!ctx) return c.json({ error: "合言葉が正しくありません" }, 401);
+      const self = (await peopleFor(ctx)).find((p) => p.isSelf);
+      if (!self) return c.json({ error: "記録する人が見つかりません" }, 404);
+      const from = await exportFromOf(ctx.db, self.id);
+      const today = jstDate(new Date());
+      // 1日の画面のボタンから、その日付を渡されたとき: その日だけ(自動で動くときは空)
+      const only = (c.req.query("date") ?? "").trim();
+      if (only) {
+        if (!isDate(only)) return c.json({ error: "日付の形式が正しくありません" }, 400);
+        const one = await pendingExportOne(ctx.db, self.id, from, today, only);
+        return c.json({ days: one.days, count: one.days.length, ack: ackText(one.days), message: one.problem ?? `${only} を書きます` });
+      }
+      const days = await pendingExport(ctx.db, self.id, from, today);
+      return c.json({
+        days,
+        count: days.length,
+        ack: ackText(days),
+        message: !from
+          ? "SABU6 の食事記録の設定で「ヘルスケアに書き始める日」を決めると、書き始めます"
+          : days.length === 0
+            ? "書く日はありません"
+            : `${days.length}日分を書きます(${days[0]!.date}〜${days.at(-1)!.date})`,
+      });
+    });
+
+    app.post("/health-export", async (c) => {
+      const userId = await userForAccessKey(c.env.DB, "weight", bearerKey(c.req.header("Authorization")));
+      const ctx = userId === null ? null : await openFeatureContext(c, userId);
+      if (!ctx) return c.json({ error: "合言葉が正しくありません" }, 401);
+      const self = (await peopleFor(ctx)).find((p) => p.isSelf);
+      if (!self) return c.json({ error: "記録する人が見つかりません" }, 404);
+      const contentType = c.req.header("Content-Type") ?? "";
+      const raw = contentType.includes("application/json") ? ((await c.req.json().catch(() => null)) as { text?: unknown; ack?: unknown } | null) : { text: await c.req.text() };
+      const days = parseAck(raw?.text ?? raw?.ack);
+      await markExported(ctx.db, self.id, days);
+      return c.json({ saved: days.length, message: days.length === 0 ? "書いた日はありませんでした" : `${days.length}日分を、書いた日として覚えました` });
     });
 
     // Claude のコネクタ(写真登録)

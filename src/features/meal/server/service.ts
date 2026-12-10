@@ -4,7 +4,7 @@ import {
   listFamilyUsers,
   type FeatureRequestContext,
 } from "../../../core/server/feature-api";
-import { slotsFor } from "../shared/nutrition";
+import { slotsFor, sumEntries } from "../shared/nutrition";
 import type { DayState, Person } from "../shared/types";
 import { addDays } from "../shared/analysis";
 import {
@@ -18,6 +18,8 @@ import {
 } from "./repo";
 import { dayGoal, lastWeekReview } from "./analysis";
 import { latestWeight } from "./weights";
+import { exportFromOf, healthIntakeBetween, sentOn } from "./health";
+import { sentGap } from "../shared/health";
 
 export const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -77,15 +79,19 @@ export async function buildDay(
   // 週のふりかえりは、今日の画面で、月曜だけ出す(第二段階。ユーザー決定 2026-12-08)
   const monday =
     day === today && new Date(`${today}T00:00:00Z`).getUTCDay() === 1;
-  const [entries, plan, weight, review, week] = await Promise.all([
+  const [entries, plan, weight, review, week, imported, sent, exportFrom] = await Promise.all([
     listEntries(ctx.db, person.id, day),
     dayGoal(ctx.db, person.id, day),
     latestWeight(ctx.db, person.id),
     monday ? lastWeekReview(ctx.db, person.id, today) : Promise.resolve(null),
     // PFC バランスの「7日平均」: その日の前の7日(その日は途中のことがあるので含めない)
     dailyIntake(ctx.db, person.id, addDays(day, -7), addDays(day, -1)),
+    // ヘルスケアとのやりとり(2026-12-10)
+    healthIntakeBetween(ctx.db, person.id, day, day),
+    sentOn(ctx.db, person.id, day),
+    exportFromOf(ctx.db, person.id),
   ]);
-  const recorded = [...week.values()].filter((d) => d.entries > 0);
+  const recorded = [...week.values()].filter((d) => d.entries > 0 || d.imported);
   const weekAverage =
     recorded.length === 0
       ? null
@@ -119,5 +125,10 @@ export async function buildDay(
     entries,
     review,
     weekAverage,
+    health: {
+      imported: imported.get(day) ?? null,
+      sent: sent ? { ...sent, gap: sentGap(sent.kcal, Math.round(sumEntries(entries).kcal)) } : null,
+      exportFrom,
+    },
   };
 }

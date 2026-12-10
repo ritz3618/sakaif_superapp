@@ -197,8 +197,8 @@ describe("2026-12-09 の手直し", () => {
     const trend = await api<{ days: TrendDay[]; stepsGoal: number }>(`/trend?person=${self.id}&days=7`);
     expect(trend.stepsGoal).toBe(8000);
     expect(trend.days).toEqual([
-      { date: addDays(today, -1), kcal: null, entries: 0, weight: null, steps: 7200 },
-      { date: today, kcal: null, entries: 0, weight: null, steps: 1500 },
+      { date: addDays(today, -1), kcal: null, entries: 0, imported: false, weight: null, steps: 7200 },
+      { date: today, kcal: null, entries: 0, imported: false, weight: null, steps: 1500 },
     ]);
     await api(`/people/${self.id}`, "PATCH", { birthDate: "1950-01-01" });
     expect((await api<{ stepsGoal: number }>(`/trend?person=${self.id}&days=7`)).stepsGoal).toBe(6000);

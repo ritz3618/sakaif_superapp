@@ -177,9 +177,9 @@ describe("地続きのグラフの区切り", () => {
     const today = "2026-12-10";
     const byDate = new Map(
       [
-        { date: "2026-12-08", kcal: 1800, entries: 3, weight: 70, steps: 8000 },
-        { date: "2026-12-09", kcal: 2200, entries: 4, weight: 69.6, steps: 6000 },
-        { date: today, kcal: 500, entries: 1, weight: 69.4, steps: 2000 },
+        { date: "2026-12-08", kcal: 1800, entries: 3, imported: false, weight: 70, steps: 8000 },
+        { date: "2026-12-09", kcal: 2200, entries: 4, imported: false, weight: 69.6, steps: 6000 },
+        { date: today, kcal: 500, entries: 1, imported: false, weight: 69.4, steps: 2000 },
       ].map((d) => [d.date, d]),
     );
     expect(bucketPoint(byDate, { from: "2026-12-09", to: "2026-12-09", label: "" }, today)).toMatchObject({ kcal: 2200, weight: 69.6, steps: 6000, partial: false });
@@ -190,14 +190,14 @@ describe("地続きのグラフの区切り", () => {
   it("まとめるときは、途中の今日を平均に入れない(体重は朝の値なので入れる)", () => {
     const today = "2026-12-10";
     const days: TrendDay[] = [
-      { date: "2026-12-08", kcal: 2000, entries: 3, weight: 70.2, steps: 8000 },
-      { date: "2026-12-09", kcal: 1800, entries: 2, weight: null, steps: 6000 },
-      { date: today, kcal: 500, entries: 1, weight: 69.8, steps: 1200 },
+      { date: "2026-12-08", kcal: 2000, entries: 3, imported: false, weight: 70.2, steps: 8000 },
+      { date: "2026-12-09", kcal: 1800, entries: 2, imported: false, weight: null, steps: 6000 },
+      { date: today, kcal: 500, entries: 1, imported: false, weight: 69.8, steps: 1200 },
     ];
     const [week] = bucketize(days, [{ from: "2026-12-04", to: today, label: "" }], today);
-    expect(week).toEqual({ kcal: 1900, entries: 2, weight: 70, steps: 7000, partial: true });
+    expect(week).toEqual({ kcal: 1900, entries: 2, imported: false, weight: 70, steps: 7000, partial: true });
     const [day] = bucketize(days, [{ from: today, to: today, label: "" }], today);
-    expect(day).toEqual({ kcal: 500, entries: 1, weight: 69.8, steps: 1200, partial: true });
+    expect(day).toEqual({ kcal: 500, entries: 1, imported: false, weight: 69.8, steps: 1200, partial: true });
     expect(summarize(days, "2026-12-04", today, today)).toEqual({
       kcalAvg: 1900,
       kcalDays: 2,
@@ -260,7 +260,7 @@ describe("運動した・グラフの API", () => {
     await api("/weights", "POST", { personId: self.id, date: old, time: "07:00", kg: 70 });
     const page = await api<{ from: string; to: string; earliest: string; days: TrendDay[] }>(`/trend?person=${self.id}&days=30&to=${addDays(old, 10)}`);
     expect(page).toMatchObject({ from: addDays(old, -19), to: addDays(old, 10), earliest: old });
-    expect(page.days).toEqual([{ date: old, kcal: null, entries: 0, weight: 70, steps: null }]);
+    expect(page.days).toEqual([{ date: old, kcal: null, entries: 0, imported: false, weight: 70, steps: null }]);
     expect((await api<{ days: TrendDay[] }>(`/trend?person=${self.id}&days=1100`)).days).toHaveLength(1);
     await expect(api(`/trend?person=${self.id}&days=1101`)).rejects.toThrow("400");
     // 体重の一覧は、期間の外の記録でも、いちばん新しい記録と件数で届いているかがわかる
