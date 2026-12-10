@@ -2,7 +2,7 @@
  * 第二段階のサーバー側の組み立て: その日の目標(優先順の判定)・日ごとの摂取量・分析・週のふりかえり。
  * 計算は shared/plan.ts と shared/analysis.ts(純粋な関数)。ここは D1 から読んで渡すだけ。
  */
-import { addDays, bmr, ageOn, DEFAULT_TDEE_PERIOD, estimateTdee, mondayOf, predictWeight, recentWeeks, summarizeWeek, RECENT_DAYS } from "../shared/analysis";
+import { addDays, bmr, ageOn, hasIntake, DEFAULT_TDEE_PERIOD, estimateTdee, mondayOf, predictWeight, recentWeeks, summarizeWeek, RECENT_DAYS } from "../shared/analysis";
 import { weeklyReviewLines } from "../shared/comments";
 import { commonGoalOn, resolveGoal, type GoalRecord } from "../shared/plan";
 import { activityFactor, toActivityLevel, walkingMinutes } from "../shared/activity";
@@ -46,6 +46,7 @@ export async function loadDays(db: D1Database, personId: number, from: string, t
       date,
       intake: day?.intake ?? ZERO,
       entries: day?.entries ?? 0,
+      imported: day?.imported ?? false,
       goal: resolveGoal(goals, date, mode).goal,
       dayMode: mode?.mode ?? null,
       weight: weights.get(date) ?? null,
@@ -72,7 +73,7 @@ export async function buildAnalysis(db: D1Database, person: PersonRow, period: n
   const from = addDays(today, -period);
   const earliest = [from, weeksFrom, addDays(today, -RECENT_DAYS)].sort()[0]!;
   const [loaded, latest, bodyFat] = await Promise.all([loadDays(db, person.id, earliest, today, records), latestWeight(db, person.id), latestBodyFat(db, person.id)]);
-  const all = loaded.map((d) => (d.date < today ? d : { ...d, entries: 0, intake: { kcal: 0, protein: 0, fat: 0, carbs: 0 } }));
+  const all = loaded.map((d) => (d.date < today ? d : { ...d, entries: 0, imported: false, intake: { kcal: 0, protein: 0, fat: 0, carbs: 0 } }));
   const periodDays = all.filter((d) => d.date >= from);
   const tdee = estimateTdee(periodDays, period);
   const profile = bodyProfileOf(person);
@@ -135,7 +136,7 @@ export async function buildEnergy(db: D1Database, person: PersonRow, date: strin
     exerciseDates(db, person.id, longFrom < date ? longFrom : date, date),
   ]);
   // 食べ終わっていない日(base の日)の食事は数えない。体重はその日も使う
-  const days = loaded.map((d) => (d.date < base ? d : { ...d, entries: 0, intake: { kcal: 0, protein: 0, fat: 0, carbs: 0 } }));
+  const days = loaded.map((d) => (d.date < base ? d : { ...d, entries: 0, imported: false, intake: { kcal: 0, protein: 0, fat: 0, carbs: 0 } }));
   const measured = estimateTdee(days.filter((d) => d.date >= from), DEFAULT_TDEE_PERIOD);
   const profile = bodyProfileOf(person);
   const age = profile.birthDate ? ageOn(profile.birthDate, date) : null;
@@ -152,7 +153,7 @@ export async function buildEnergy(db: D1Database, person: PersonRow, date: strin
     .filter((d) => d.date < base)
     .map((d) => ({
       date: d.date,
-      intake: d.entries > 0 ? d.intake.kcal : null,
+      intake: hasIntake(d) ? d.intake.kcal : null,
       weight: d.weight,
       steps: byDate.get(d.date)?.steps ?? null,
       active: byDate.get(d.date)?.activeKcal ?? null,

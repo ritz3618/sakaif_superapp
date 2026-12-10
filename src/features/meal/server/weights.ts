@@ -4,6 +4,7 @@
  */
 import type { WeightSample } from "../shared/weight";
 import type { TrendDay, WeightRecord } from "../shared/types";
+import { healthIntakeBetween } from "./health";
 
 const nowIso = () => new Date().toISOString();
 
@@ -84,7 +85,7 @@ export async function latestWeight(db: D1Database, personId: number): Promise<We
 
 /** from〜to の日ごとの、摂取カロリーの合計と、その日いちばん早い時刻の体重(記録の無い日は返さない) */
 export async function trendDays(db: D1Database, personId: number, from: string, to: string): Promise<TrendDay[]> {
-  const [intake, weights, activity] = await Promise.all([
+  const [intake, weights, activity, health] = await Promise.all([
     db
       .prepare(
         "SELECT date, SUM(kcal * ratio / 100.0) AS kcal, COUNT(*) AS count FROM meal_entries WHERE person_id = ? AND date BETWEEN ? AND ? GROUP BY date",
@@ -96,10 +97,13 @@ export async function trendDays(db: D1Database, personId: number, from: string, 
       .prepare("SELECT date, steps FROM meal_activity WHERE person_id = ? AND date BETWEEN ? AND ? AND steps IS NOT NULL")
       .bind(personId, from, to)
       .all<{ date: string; steps: number }>(),
+    healthIntakeBetween(db, personId, from, to),
   ]);
   const days = new Map<string, TrendDay>();
-  const day = (date: string) => days.get(date) ?? { date, kcal: null, entries: 0, weight: null, steps: null };
-  for (const r of intake.results) days.set(r.date, { ...day(r.date), kcal: Math.round(r.kcal), entries: r.count });
+  const day = (date: string) => days.get(date) ?? { date, kcal: null, entries: 0, imported: false, weight: null, steps: null };
+  // SABU6 で記録の無い日は、ヘルスケアから取り込んだ合計(下の記録で上書きする)
+  for (const [date, h] of health) if (h.kcal !== null) days.set(date, { ...day(date), kcal: Math.round(h.kcal), imported: true });
+  for (const r of intake.results) days.set(r.date, { ...day(r.date), kcal: Math.round(r.kcal), entries: r.count, imported: false });
   for (const [date, kg] of weights) days.set(date, { ...day(date), weight: kg });
   for (const r of activity.results) days.set(r.date, { ...day(r.date), steps: r.steps });
   return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
@@ -118,7 +122,8 @@ export async function earliestRecordDate(db: D1Database, personId: number): Prom
       `SELECT MIN(d) AS d FROM (
          SELECT MIN(date) AS d FROM meal_entries WHERE person_id = ?1
          UNION ALL SELECT MIN(date) FROM meal_weights WHERE person_id = ?1
-         UNION ALL SELECT MIN(date) FROM meal_activity WHERE person_id = ?1)`,
+         UNION ALL SELECT MIN(date) FROM meal_activity WHERE person_id = ?1
+         UNION ALL SELECT MIN(date) FROM meal_health_intake WHERE person_id = ?1)`,
     )
     .bind(personId)
     .first<{ d: string | null }>();

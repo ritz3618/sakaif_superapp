@@ -1,4 +1,6 @@
 /** 食事記録のテーブルの読み書き(D1)。 */
+import { healthIntakeBetween } from "./health";
+import { importedNutrients } from "../shared/health";
 import { escapeLike, normalizeSearch, searchTokens, tokenAlternatives } from "../shared/search";
 import { MEXT_POPULAR } from "./mext-popular";
 import { recipePerServing } from "../shared/nutrition";
@@ -725,22 +727,32 @@ export async function saveDayMode(db: D1Database, personId: number, date: string
     .run();
 }
 
-/** from〜to の日ごとの摂取量の合計(記録の無い日は返さない) */
+/** from〜to の日ごとの摂取量の合計。SABU6 の記録が無い日は、ヘルスケアから取り込んだ合計(imported)。どちらも無い日は返さない */
 export async function dailyIntake(
   db: D1Database,
   personId: number,
   from: string,
   to: string,
-): Promise<Map<string, { intake: Nutrients; entries: number }>> {
-  const rows = await db
-    .prepare(
-      `SELECT date, SUM(kcal * ratio / 100.0) AS kcal, SUM(protein * ratio / 100.0) AS protein, SUM(fat * ratio / 100.0) AS fat,
-              SUM(carbs * ratio / 100.0) AS carbs, COUNT(*) AS count
-       FROM meal_entries WHERE person_id = ? AND date BETWEEN ? AND ? GROUP BY date`,
-    )
-    .bind(personId, from, to)
-    .all<{ date: string; kcal: number; protein: number; fat: number; carbs: number; count: number }>();
-  return new Map(rows.results.map((r) => [r.date, { intake: { kcal: r.kcal, protein: r.protein, fat: r.fat, carbs: r.carbs }, entries: r.count }]));
+): Promise<Map<string, { intake: Nutrients; entries: number; imported: boolean }>> {
+  const [rows, health] = await Promise.all([
+    db
+      .prepare(
+        `SELECT date, SUM(kcal * ratio / 100.0) AS kcal, SUM(protein * ratio / 100.0) AS protein, SUM(fat * ratio / 100.0) AS fat,
+                SUM(carbs * ratio / 100.0) AS carbs, COUNT(*) AS count
+         FROM meal_entries WHERE person_id = ? AND date BETWEEN ? AND ? GROUP BY date`,
+      )
+      .bind(personId, from, to)
+      .all<{ date: string; kcal: number; protein: number; fat: number; carbs: number; count: number }>(),
+    healthIntakeBetween(db, personId, from, to),
+  ]);
+  const days = new Map<string, { intake: Nutrients; entries: number; imported: boolean }>();
+  // SABU6 で記録の無い日だけ、ヘルスケアから取り込んだ合計を使う(shared/health.ts)
+  for (const [date, day] of health) {
+    const intake = importedNutrients(day);
+    if (intake) days.set(date, { intake, entries: 0, imported: true });
+  }
+  for (const r of rows.results) days.set(r.date, { intake: { kcal: r.kcal, protein: r.protein, fat: r.fat, carbs: r.carbs }, entries: r.count, imported: false });
+  return days;
 }
 
 // ---- マイメニュー・レシピ・メニューグループ(手順3。13-13) ----

@@ -17,6 +17,7 @@ import {
 import { MEXT_SOURCE, KALORI_SOURCE } from "../shared/sources";
 import { OffSourceLine } from "./SourceNote";
 import { entryNutrients, sumEntries } from "../shared/nutrition";
+import { EXPORT_DELAY_DAYS, EXPORT_SHORTCUT_NAME, exportOneProblem, exportShortcutUrl, importedNutrients } from "../shared/health";
 import type { DayState, Entry, SlotId } from "../shared/types";
 import { BulkBar } from "./BulkBar";
 import { addDays, dayTitle, grams, kcal, slotForNow } from "./format";
@@ -418,7 +419,9 @@ export function DayView({
     }
     setSelected(next);
   };
-  const intake = sumEntries(state.entries);
+  // SABU6 で記録の無い日は、ヘルスケアから取り込んだ合計(2026-12-10)
+  const imported = state.entries.length === 0 ? importedNutrients(state.health.imported ?? undefined) : null;
+  const intake = imported ?? sumEntries(state.entries);
   const person = state.people.find((p) => p.id === state.personId);
   const back = encodeURIComponent(
     dayHref(featureId, state.date, state.personId),
@@ -452,6 +455,7 @@ export function DayView({
           relaxed={state.dayMode?.mode === "free"}
           weekAverage={state.weekAverage}
         />
+        <HealthNote state={state} />
         <Saburo state={state} />
         {notice && (
           <p className="message meal-notice" role="status">
@@ -597,5 +601,57 @@ export function DayView({
         </button>
       )}
     </div>
+  );
+}
+
+/**
+ * ヘルスケアとのやりとり(2026-12-10): 取り込んだ合計(読むだけ)と、ヘルスケアに書いたあとの直しの知らせ。
+ */
+function HealthNote({ state }: { state: DayState }) {
+  const { imported, sent, exportFrom } = state.health;
+  const shown = imported && imported.kcal !== null ? imported : null;
+  const used = state.entries.length === 0;
+  // 今すぐヘルスケアに書く(自分の、終わった日で、まだ書いていない日。2日後の朝を待たずに書きたいとき。ユーザー指定)
+  const self = state.people.find((p) => p.id === state.personId)?.isSelf ?? false;
+  const canSend = self && !sent && !used && exportFrom !== null && exportOneProblem(state.date, state.today, exportFrom) === null;
+  if (!shown && !(sent && sent.gap !== null) && !canSend) return null;
+  return (
+    <section className="panel meal-health" aria-label="ヘルスケアの食事のデータ">
+      {shown && (
+        <div className={used ? "meal-health__row" : "meal-health__row meal-health__row--unused"}>
+          <div className="meal-health__head">
+            <span className="meal-health__title">ヘルスケアから取り込んだ合計</span>
+            <strong>{kcal(shown.kcal!)} kcal</strong>
+          </div>
+          <p className="meal-health__pfc">
+            P {grams(shown.protein ?? 0)} ・ F {grams(shown.fat ?? 0)} ・ C {grams(shown.carbs ?? 0)}
+          </p>
+          <p className="note">
+            {used
+              ? "カロミルなどが書いた1日の合計です。この日の合計として、上のまとめ・グラフ・推定に使っています(読むだけ。直すときは、この日を SABU6 で記録してください)"
+              : "この日は SABU6 の記録を使っています(取り込んだ合計は参考)"}
+          </p>
+        </div>
+      )}
+      {canSend && (
+        <div className="meal-health__send">
+          <button type="button" className="button--secondary button--small" onClick={() => window.location.assign(exportShortcutUrl(state.date))}>
+            今すぐヘルスケアに書く
+          </button>
+          <p className="note">
+            {state.date > addDays(state.today, -EXPORT_DELAY_DAYS)
+              ? `ふだんは、この日が終わって${EXPORT_DELAY_DAYS}日後の朝に書きます。`
+              : "この日は、まだヘルスケアに書いていません(毎朝の自動の実行が動けば、そこで書きます)。"}
+            押すと iPhone のショートカット「{EXPORT_SHORTCUT_NAME}」が動き、この日の合計を書きます(書いた日は覚えるので、もう一度書くことはありません)。
+          </p>
+        </div>
+      )}
+      {sent && sent.gap !== null && (
+        <p className="message meal-health__gap">
+          ヘルスケアに書いたあとで直しています。ヘルスケアの値は {kcal(sent.kcal)} kcal で、今の合計より {kcal(Math.abs(sent.gap))} kcal
+          {sent.gap > 0 ? "多い" : "少ない"}です(ヘルスケアには一度しか書きません。合わせるときは、ヘルスケアのアプリで直してください)
+        </p>
+      )}
+    </section>
   );
 }

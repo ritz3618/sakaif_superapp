@@ -12,6 +12,7 @@ import { KALORI_SOURCE, MEXT_SOURCE } from "../shared/sources";
 import { errorText } from "./format";
 import { OffSourceLine } from "./SourceNote";
 import { AccessKeys } from "./AccessKeys";
+import { HealthSync } from "./HealthSync";
 
 export function SettingsPanel({ apiFetch, feature }: FeatureScreenProps) {
   const [people, setPeople] = useState<Person[] | null>(null);
@@ -110,6 +111,7 @@ export function SettingsPanel({ apiFetch, feature }: FeatureScreenProps) {
       </div>
       {error && <p className="message message--error">{error}</p>}
       <AccessKeys apiFetch={apiFetch} featureId={feature.id} />
+      <HealthSync apiFetch={apiFetch} featureId={feature.id} />
       <h3 className="settings-group">データの出典</h3>
       <div className="meal-sources">
         <p>

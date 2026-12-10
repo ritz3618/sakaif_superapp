@@ -2391,3 +2391,59 @@
 .meal-scanner__last {
   margin: 8px 0 0;
 }
+
+/* ヘルスケアとのやりとり(2026-12-10): 取り込んだ合計・今すぐ書く・書いたあとの直し */
+.meal-health {
+  margin-top: 8px;
+}
+
+.meal-health__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.meal-health__title {
+  font-weight: 600;
+}
+
+.meal-health__pfc {
+  margin: 2px 0 4px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.meal-health__row .note,
+.meal-health__send .note {
+  margin: 0;
+}
+
+.meal-health__row--unused {
+  opacity: 0.6;
+}
+
+.meal-health__row + .meal-health__send,
+.meal-health__row + .meal-health__gap,
+.meal-health__send + .meal-health__gap {
+  margin-top: 10px;
+}
+
+.meal-health__send {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.meal-health__gap {
+  margin: 0;
+}
+
+.meal-health-settings__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+}

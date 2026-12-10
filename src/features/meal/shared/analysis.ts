@@ -14,6 +14,9 @@ import { pfcAchievement, ZERO, add } from "./nutrition";
 import type { BmrFormula, BmrResult, DayIntake, Nutrients, Prediction, Sex, TdeeResult, WeekSummary } from "./types";
 
 export const KCAL_PER_KG = 7200;
+
+/** 食べた量がわかる日(SABU6 で記録した日か、ヘルスケアから取り込んだ日) */
+export const hasIntake = (d: Pick<DayIntake, "entries" | "imported">) => d.entries > 0 || d.imported;
 export const TDEE_PERIODS = [14, 28, 56] as const;
 export const DEFAULT_TDEE_PERIOD = 28;
 export const MIN_RECORDED_DAYS = 14;
@@ -58,7 +61,7 @@ export function weightLine(days: readonly Pick<DayIntake, "date" | "weight">[], 
 
 /** 推定消費カロリー。days は期間中の日(記録の無い日を含んでも含まなくてもよい) */
 export function estimateTdee(days: readonly DayIntake[], period: number): TdeeResult {
-  const recorded = days.filter((d) => d.entries > 0);
+  const recorded = days.filter(hasIntake);
   if (recorded.length < MIN_RECORDED_DAYS) return { status: "too_few_records", recordedDays: recorded.length, needed: MIN_RECORDED_DAYS };
   const line = weightLine(days);
   if (!line) return { status: "too_few_weights" };
@@ -119,7 +122,7 @@ export function predictWeight(input: {
   if (!line) return null;
   // 直近7日は、食べ終わっていない今日を除いた昨日までの7日
   const recentFrom = addDays(input.today, -RECENT_DAYS);
-  const recent = input.days.filter((d) => d.date >= recentFrom && d.date < input.today && d.entries > 0);
+  const recent = input.days.filter((d) => d.date >= recentFrom && d.date < input.today && hasIntake(d));
   if (recent.length === 0) return null;
   const recentIntake = recent.reduce((s, d) => s + d.intake.kcal, 0) / recent.length;
   const kgPerDay = (recentIntake - input.tdee) / KCAL_PER_KG;
@@ -173,7 +176,7 @@ export function summarizeWeek(days: readonly DayIntake[], start: string, today: 
   const end = addDays(start, 6);
   const week = days.filter((d) => d.date >= start && d.date <= end);
   // 食事は、食べ終わっていない今日(と先の日)を数えない。体重の変化は今日の記録も使う
-  const recorded = week.filter((d) => d.entries > 0 && (today === null || d.date < today));
+  const recorded = week.filter((d) => hasIntake(d) && (today === null || d.date < today));
   const judged = recorded.filter((d) => d.goal && d.dayMode !== "free");
   let achievedDays = 0;
   const overDays = { kcal: 0, fat: 0, carbs: 0 };

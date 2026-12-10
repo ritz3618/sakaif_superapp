@@ -131,6 +131,8 @@ export interface TrendPoint {
   kcal: number | null;
   /** 摂取カロリーの元になった日数(1日ずつのときは記録の件数) */
   entries: number;
+  /** 1日ずつのとき: ヘルスケアから取り込んだ合計の日 */
+  imported: boolean;
   weight: number | null;
   steps: number | null;
   /** 今日を含む(途中) */
@@ -146,7 +148,7 @@ export function bucketize(days: readonly TrendDay[], buckets: readonly TrendBuck
     const partial = b.from <= today && today <= b.to;
     if (b.from === b.to) {
       const d = inside[0];
-      return { kcal: d?.kcal ?? null, entries: d?.entries ?? 0, weight: d?.weight ?? null, steps: d?.steps ?? null, partial };
+      return { kcal: d?.kcal ?? null, entries: d?.entries ?? 0, imported: d?.imported ?? false, weight: d?.weight ?? null, steps: d?.steps ?? null, partial };
     }
     // 何日かをまとめるときは、途中の今日を平均に入れない(体重は朝の値なので入れる)
     const done = inside.filter((d) => d.date !== today);
@@ -157,6 +159,7 @@ export function bucketize(days: readonly TrendDay[], buckets: readonly TrendBuck
     return {
       kcal: kcal === null ? null : Math.round(kcal),
       entries: kcalDays.length,
+      imported: false,
       weight: weight === null ? null : Math.round(weight * 100) / 100,
       steps: steps === null ? null : Math.round(steps),
       partial,

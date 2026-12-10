@@ -1,0 +1,130 @@
+/**
+ * ヘルスケアとの食事のデータのやりとり(meal_health_intake・meal_health_sent。考え方は shared/health.ts)。
+ */
+import { addDays } from "../shared/analysis";
+import { exportDay, exportOneProblem, exportRange, type ExportDay, type HealthIntakeDay, type IntakeSample, type IntakeType } from "../shared/health";
+import type { Nutrients } from "../shared/types";
+
+/** 取り込んだ1日の合計を保存する(種類ごとの列を、最新の合計で上書き。1回の batch) */
+export async function saveHealthIntake(db: D1Database, personId: number, type: IntakeType, samples: readonly IntakeSample[], userId: number): Promise<void> {
+  if (samples.length === 0) return;
+  const at = new Date().toISOString();
+  await db.batch(
+    samples.map((s) =>
+      db
+        .prepare(
+          `INSERT INTO meal_health_intake (person_id, date, ${type}, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (person_id, date) DO UPDATE SET ${type} = excluded.${type}, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+        )
+        .bind(personId, s.date, s.value, userId, at),
+    ),
+  );
+}
+
+export async function healthIntakeBetween(db: D1Database, personId: number, from: string, to: string): Promise<Map<string, HealthIntakeDay>> {
+  const rows = await db
+    .prepare("SELECT date, kcal, protein, fat, carbs FROM meal_health_intake WHERE person_id = ? AND date BETWEEN ? AND ?")
+    .bind(personId, from, to)
+    .all<HealthIntakeDay>();
+  return new Map(rows.results.map((r) => [r.date, r]));
+}
+
+/** 取り込んだ分のまとめ(設定の画面): 日数といちばん古い日・新しい日 */
+export async function healthIntakeSummary(db: D1Database, personId: number): Promise<{ days: number; from: string | null; to: string | null }> {
+  const row = await db
+    .prepare("SELECT COUNT(*) AS days, MIN(date) AS first, MAX(date) AS last FROM meal_health_intake WHERE person_id = ?")
+    .bind(personId)
+    .first<{ days: number; first: string | null; last: string | null }>();
+  return { days: row?.days ?? 0, from: row?.first ?? null, to: row?.last ?? null };
+}
+
+/** 取り込んだ分を、まとめて消す */
+export async function deleteHealthIntake(db: D1Database, personId: number): Promise<void> {
+  await db.prepare("DELETE FROM meal_health_intake WHERE person_id = ?").bind(personId).run();
+}
+
+/** SABU6 の記録の1日の合計(書き込み用。取り込んだ分は含めない) */
+async function entryTotals(db: D1Database, personId: number, from: string, to: string): Promise<Map<string, Nutrients>> {
+  const rows = await db
+    .prepare(
+      `SELECT date, SUM(kcal * ratio / 100.0) AS kcal, SUM(protein * ratio / 100.0) AS protein, SUM(fat * ratio / 100.0) AS fat, SUM(carbs * ratio / 100.0) AS carbs
+       FROM meal_entries WHERE person_id = ? AND date BETWEEN ? AND ? GROUP BY date`,
+    )
+    .bind(personId, from, to)
+    .all<Nutrients & { date: string }>();
+  return new Map(rows.results.map((r) => [r.date, { kcal: r.kcal, protein: r.protein, fat: r.fat, carbs: r.carbs }]));
+}
+
+/** これから書く日(書き始める日〜今日 − 2日 のうち、記録があって、まだ書いていない日) */
+export async function pendingExport(db: D1Database, personId: number, exportFrom: string | null, today: string): Promise<ExportDay[]> {
+  const range = exportRange(today, exportFrom, addDays);
+  if (!range) return [];
+  const [totals, sent] = await Promise.all([
+    entryTotals(db, personId, range.from, range.to),
+    db
+      .prepare("SELECT date FROM meal_health_sent WHERE person_id = ? AND date BETWEEN ? AND ?")
+      .bind(personId, range.from, range.to)
+      .all<{ date: string }>(),
+  ]);
+  const done = new Set(sent.results.map((r) => r.date));
+  return [...totals.entries()]
+    .filter(([date, intake]) => !done.has(date) && intake.kcal > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, intake]) => exportDay(date, intake));
+}
+
+/** 1日だけすぐ書く(1日の画面のボタンから)。書けなければ理由 */
+export async function pendingExportOne(
+  db: D1Database,
+  personId: number,
+  exportFrom: string | null,
+  today: string,
+  date: string,
+): Promise<{ days: ExportDay[]; problem: string | null }> {
+  const problem = exportOneProblem(date, today, exportFrom);
+  if (problem) return { days: [], problem };
+  const [totals, sent] = await Promise.all([entryTotals(db, personId, date, date), sentOn(db, personId, date)]);
+  if (sent) return { days: [], problem: `${date} は、もうヘルスケアに書いてあります` };
+  const intake = totals.get(date);
+  if (!intake || intake.kcal <= 0) return { days: [], problem: `${date} は記録がありません` };
+  return { days: [exportDay(date, intake)], problem: null };
+}
+
+/** 書いたことを覚える(同じ日をもう一度知らせても、最初の値のまま) */
+export async function markExported(db: D1Database, personId: number, days: readonly ExportDay[]): Promise<void> {
+  if (days.length === 0) return;
+  const at = new Date().toISOString();
+  await db.batch(
+    days.map((d) =>
+      db
+        .prepare(
+          "INSERT INTO meal_health_sent (person_id, date, kcal, protein, fat, carbs, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (person_id, date) DO NOTHING",
+        )
+        .bind(personId, d.date, d.kcal, d.protein, d.fat, d.carbs, at),
+    ),
+  );
+}
+
+/** その日に書いた値(書いていなければ null) */
+export async function sentOn(db: D1Database, personId: number, date: string): Promise<{ kcal: number; sentAt: string } | null> {
+  const row = await db.prepare("SELECT kcal, sent_at FROM meal_health_sent WHERE person_id = ? AND date = ?").bind(personId, date).first<{ kcal: number; sent_at: string }>();
+  return row ? { kcal: row.kcal, sentAt: row.sent_at } : null;
+}
+
+/** 書き込みのまとめ(設定の画面): 書いた日数と、最後に書いた日時 */
+export async function exportSummary(db: D1Database, personId: number): Promise<{ days: number; lastSentAt: string | null }> {
+  const row = await db
+    .prepare("SELECT COUNT(*) AS days, MAX(sent_at) AS last FROM meal_health_sent WHERE person_id = ?")
+    .bind(personId)
+    .first<{ days: number; last: string | null }>();
+  return { days: row?.days ?? 0, lastSentAt: row?.last ?? null };
+}
+
+export async function setExportFrom(db: D1Database, personId: number, from: string | null): Promise<void> {
+  await db.prepare("UPDATE meal_people SET health_export_from = ? WHERE id = ?").bind(from, personId).run();
+}
+
+export async function exportFromOf(db: D1Database, personId: number): Promise<string | null> {
+  const row = await db.prepare("SELECT health_export_from FROM meal_people WHERE id = ?").bind(personId).first<{ health_export_from: string | null }>();
+  return row?.health_export_from ?? null;
+}
