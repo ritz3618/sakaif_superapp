@@ -138,7 +138,7 @@ export async function rebuildSearchKeys(db: D1Database, at = new Date().toISOStr
   const row = await progress(db, "search_key");
   if (row?.version === version && row.done_at) return 0;
   const foods = await db
-    .prepare("SELECT id, name, brand FROM meal_foods WHERE kind <> 'mext'")
+    .prepare("/* plan-ok: 検索用の文字列の作り方を変えたときに1回だけ */ SELECT id, name, brand FROM meal_foods WHERE kind <> 'mext'")
     .all<{ id: number; name: string; brand: string | null }>();
   const statements = foods.results.map((f) =>
     db.prepare("UPDATE meal_foods SET search_key = ? WHERE id = ?").bind(foodSearchKey(f.name, f.brand), f.id),
