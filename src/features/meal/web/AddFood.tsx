@@ -1,9 +1,11 @@
 /**
  * 食品を探して記録する画面(/<機能ID>/add/?person=&date=&slot=&tab=)。
  * レシピ・メニューグループの画面では、材料を選ぶ部品としても使う(picker を渡す。選んだ食品と量を返し、記録はしない)。
- * バーコード(13-14): 検索の横のボタンでカメラを開き、読めたら自前の食品から探す。1件ならそのまま選ぶ。
- * 家族の食品に無ければ、サーバーが Open Food Facts も探す。見つかれば、値を確かめて直してから食品として登録する画面を開く。
+ * バーコード(13-14): 検索の横のボタンでカメラを開き、読めたら自前の食品から探す。(下の 2026-12-10 の変更で、読んだものは一覧に出す。材料を選ぶ部品では、1件ならそのまま選ぶ)。
+ * 家族の食品に無ければ、サーバーが Open Food Facts も探す。見つかれば「値を確かめて登録」で、値を直してから食品として登録する。
  * それでも無ければ、そのあと選んだ食品(検索・手入力・Kalori)にバーコードを結びつける(次からはすぐ出る)。
+ * 2026-12-10(ユーザー指定): 読めても閉じずに続けて読み、読んだものを一覧にして、その場の「＋」で記録する。
+ * 見つからなかったものは「登録して(日付)の(区分)に記録」で、登録と記録を1回で済ませる(材料を選ぶ部品では、これまでどおり選ぶだけ)。
  * タブ: マイメニュー(家族が作った食品とメニューグループ。13-13)/ 履歴(その人が記録した食品。新しい順・同じ食品は最新の1件)/ 検索(家族の食品と食品成分表。あわせて kalori の外食・コンビニの商品も毎回自動で探して下に並べる)。
  * カロミルに合わせて(ユーザー指定 2026-12-09): タブの並びは マイメニュー・履歴・検索 で、初めは「履歴」。探す欄は履歴と検索で共通で、履歴では履歴の中を名前で絞る。
  * 一覧の右の「＋」を押すと、その量(履歴は前回の量、ほかは基準量)ですぐ記録し、この画面に残る(続けて記録できる)。
@@ -46,6 +48,14 @@ import { isEstimate, OffSourceLine, PROVENANCE_LABELS, SourceNote } from "./Sour
 
 type Picked = { type: "food"; food: Food } | { type: "kalori"; item: KaloriItem };
 type Tab = "search" | "history" | "my";
+
+/** 読んだバーコード1つ(探している間は foods が null) */
+interface Scan {
+  code: string;
+  foods: Food[] | null;
+  off: OffLookup | null;
+  error: string | null;
+}
 
 /** 材料を選ぶ部品として使うとき(レシピ・メニューグループの画面) */
 export interface FoodPickerOptions {
@@ -170,10 +180,15 @@ export function AddFood({
   const [scanning, setScanning] = useState(false);
   // 写真から読めなかったとき、読み取りの画面で出す知らせ
   const [scanFailure, setScanFailure] = useState<string | null>(null);
-  // 読んだバーコードと、その食品(探している間は foods が null)。家族の食品に無ければ、Open Food Facts の結果(off)
-  const [barcode, setBarcode] = useState<{ code: string; foods: Food[] | null; off: OffLookup | null } | null>(null);
-  // Open Food Facts の商品の値を確かめて登録する画面
-  const [offProduct, setOffProduct] = useState<OffProduct | null>(null);
+  // 読んだバーコードの一覧(続けて読める。2026-12-10)。新しいものが上。探している間は foods が null。
+  // 家族の食品に無ければ、Open Food Facts の結果(off)
+  const [scans, setScans] = useState<Scan[]>([]);
+  const scansRef = useRef(scans);
+  scansRef.current = scans;
+  // 「探して結びつける」を選んだバーコード(このあと選んだ食品に結びつける)
+  const [linking, setLinking] = useState<string | null>(null);
+  // 見つからなかったバーコードの食品を登録する画面(off があれば、Open Food Facts の値を確かめて登録)
+  const [registering, setRegistering] = useState<{ code: string; off: OffProduct | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // 家族の分をまとめて記録する(13-15)。初めは開いていた人だけ
@@ -339,27 +354,57 @@ export function AddFood({
   };
 
   // まだ食品に結びついていないバーコード(このあと選んだ食品に結びつける)
-  const pendingBarcode = barcode && barcode.foods !== null && barcode.foods.length === 0 ? barcode.code : null;
+  const pendingBarcode = linking;
 
-  const lookupBarcode = async (code: string) => {
-    setScanning(false);
+  const showToast = (text: string) => {
+    setToast(text);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), TOAST_MS);
+  };
+  const updateScan = (code: string, change: Partial<Scan>) => setScans((current) => current.map((s) => (s.code === code ? { ...s, ...change } : s)));
+
+  /** バーコードの食品を探して、一覧に足す。読み取りの画面は閉じない(続けて読める) */
+  const lookupBarcode = async (code: string, again = false) => {
     setScanFailure(null);
-    setBarcode({ code, foods: null, off: null });
-    setOffProduct(null);
     setError(null);
+    if (picker) setScanning(false);
+    if (!again) {
+      if (scansRef.current.some((s) => s.code === code)) {
+        showToast(`バーコード ${code} は、もう読んでいます`);
+        return;
+      }
+      setScans((current) => [{ code, foods: null, off: null, error: null }, ...current]);
+    }
     try {
       const response = await apiFetch(`/barcode/${code}`);
       const result = (await response.json()) as BarcodeResult;
-      if (result.foods.length === 1) {
-        setBarcode(null);
+      // 材料を選ぶ部品では、1つに決まればすぐ選ぶ(これまでどおり)
+      if (picker && result.foods.length === 1) {
+        setScans((current) => current.filter((s) => s.code !== code));
         pick({ type: "food", food: result.foods[0]! });
-      } else {
-        setBarcode({ code: result.code, foods: result.foods, off: result.off });
-        if (result.off?.status === "found") setOffProduct(result.off.product);
+        return;
       }
+      updateScan(code, { foods: result.foods, off: result.off, error: null });
     } catch (e) {
-      setBarcode(null);
-      setError(errorText(e));
+      updateScan(code, { error: errorText(e) });
+    }
+  };
+
+  /** 選んだ食品にバーコードを結びつけたあと: 一覧のその行を読み直す */
+  const linked = () => {
+    if (!linking) return;
+    const code = linking;
+    setLinking(null);
+    void lookupBarcode(code, true);
+  };
+
+  // 続けて読む(写真で読む方なら、すぐ端末のカメラを開く)
+  const openScanner = () => {
+    setScanFailure(null);
+    if (barcodeMode() === "photo") photoBarcode.open();
+    else {
+      setTab("search");
+      setScanning(true);
     }
   };
 
@@ -398,7 +443,18 @@ export function AddFood({
         method: "POST",
         body: JSON.stringify({ personId: view, date, slot, ratio, ...target, barcode: pendingBarcode, ...(portions.length > 0 ? { people: portions } : {}) }),
       });
-      onAdded?.((await response.json()) as DayState);
+      const next = (await response.json()) as DayState;
+      if (pendingBarcode) linked();
+      // バーコードを読んでいる間は、この画面に残る(続けて読める)
+      if (scansRef.current.length > 0) {
+        if (view === personId) onAdded?.(next);
+        const key = picked.type === "food" ? `f${picked.food.id}` : `k${picked.item.id}`;
+        setAdded((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1));
+        showToast(`${picked.type === "food" ? picked.food.name : picked.item.name}を${slotName}に記録しました`);
+        setPicked(null);
+        return;
+      }
+      onAdded?.(next);
       navigate(view === personId ? back : dayHref(featureId, date, view!));
     } catch (e) {
       setError(errorText(e));
@@ -419,7 +475,7 @@ export function AddFood({
   const addState = (key: string): AddState => ({ busy: adding === key, count: added.get(key) ?? 0, disabled: noOneChosen || (adding !== null && adding !== key) });
 
   /** 「＋」: この量ですぐ記録して、この画面に残る */
-  const quickAdd = async (key: string, target: { foodId: number } | { kaloriId: number }, name: string, rowRatio: number) => {
+  const quickAdd = async (key: string, target: { foodId: number } | { kaloriId: number }, name: string, rowRatio: number, link: string | null = pendingBarcode) => {
     if (!personId || noOneChosen) return;
     setAdding(key);
     setError(null);
@@ -434,19 +490,17 @@ export function AddFood({
           slot,
           ratio: rowRatio,
           ...target,
-          barcode: pendingBarcode,
+          barcode: link,
           ...(ids.length > 0 ? { people: ids.map((id) => ({ personId: id, ratio: rowRatio })) } : {}),
         }),
       });
       const next = (await response.json()) as DayState;
       // 開いていた人の日の画面の覚えを新しくする(ほかの人の分だけなら、覚えは変えない)
       if (view === personId) onAdded?.(next);
-      if (pendingBarcode) setBarcode(null);
+      if (link) linked();
       setAdded((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1));
       const who = quickPeople.length > 1 ? `(${quickPeople.map((p) => (p.isSelf ? "自分" : p.name)).join("・")})` : "";
-      setToast(`${name}を${slotName}に記録しました${who}`);
-      window.clearTimeout(toastTimer.current);
-      toastTimer.current = window.setTimeout(() => setToast(null), TOAST_MS);
+      showToast(`${name}を${slotName}に記録しました${who}`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -534,17 +588,148 @@ export function AddFood({
     );
   }
 
+  // 見つからなかったバーコードの食品を登録する。日の画面から開いたときは、登録と同時にその日の食事に記録する(2026-12-10)
+  const recordLabel = `${shortDate(date)}の${slotName}に記録${quickPeople.length > 1 ? `(${quickPeople.length}人)` : ""}`;
+  const registered = async (code: string, food: Food) => {
+    setRegistering(null);
+    if (picker) {
+      pick({ type: "food", food });
+      return;
+    }
+    updateScan(code, { foods: [food], off: null, error: null });
+    // バーコードは登録のときにサーバーが結びつけたので、ここでは送らない
+    await quickAdd(`f${food.id}`, { foodId: food.id }, food.name, 100, null);
+  };
+
+  // 読んだバーコードの一覧(読み取りの画面の下と、検索のタブに出す)
+  const scanPanel =
+    scans.length > 0 ? (
+      <div className="panel meal-barcode" aria-label="読んだバーコード">
+        <h3 className="meal-label">読んだバーコード({scans.length})</h3>
+        <ul className="meal-foods">
+          {scans.map((scan) =>
+            scan.error ? (
+              <li key={scan.code} className="meal-scan">
+                <p className="message message--error">
+                  {scan.code}: {scan.error}
+                </p>
+              </li>
+            ) : scan.foods === null ? (
+              <li key={scan.code} className="meal-scan">
+                <p className="note">バーコード {scan.code} を探しています…</p>
+              </li>
+            ) : scan.foods.length > 0 ? (
+              scan.foods.map((f) => (
+                <FoodRow
+                  key={`${scan.code}-${f.id}`}
+                  food={f}
+                  note={scan.foods!.length > 1 ? `${scan.code} の候補` : undefined}
+                  onPick={() => pick({ type: "food", food: f })}
+                  onAdd={canQuickAdd ? () => void quickAdd(`f${f.id}`, { foodId: f.id }, f.name, 100) : undefined}
+                  addState={addState(`f${f.id}`)}
+                />
+              ))
+            ) : (
+              <li key={scan.code} className="meal-scan">
+                <p className="note">
+                  {scan.off?.status === "found"
+                    ? `${scan.code}: Open Food Facts に「${scan.off.product.name ?? "名前の無い商品"}」がありました(まだ家族の食品には登録されていません)`
+                    : `${scan.code}: ${scan.off?.status === "not_found" ? "家族の食品にも Open Food Facts にも見つかりませんでした" : "まだ登録されていません"}`}
+                </p>
+                {scan.off?.status === "error" && <p className="message message--error">{scan.off.error}</p>}
+                <div className="meal-scan__actions">
+                  {scan.off?.status === "found" && (
+                    <button type="button" onClick={() => scan.off?.status === "found" && (setScanning(false), setRegistering({ code: scan.code, off: scan.off.product }))}>
+                      値を確かめて登録
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={scan.off?.status === "found" ? "button--secondary" : undefined}
+                    onClick={() => {
+                      setScanning(false);
+                      setRegistering({ code: scan.code, off: null });
+                    }}
+                  >
+                    手入力で登録
+                  </button>
+                  <button
+                    type="button"
+                    className="button--secondary"
+                    onClick={() => {
+                      setScanning(false);
+                      setTab("search");
+                      setLinking(scan.code);
+                    }}
+                  >
+                    探して選ぶ
+                  </button>
+                </div>
+              </li>
+            ),
+          )}
+        </ul>
+        <div className="meal-scan__foot">
+          {!scanning && (
+            <button type="button" className="button--secondary" disabled={photoBarcode.reading} onClick={openScanner}>
+              {photoBarcode.reading ? "読んでいます…" : "続けて読む"}
+            </button>
+          )}
+          {!picker && back && (
+            <button type="button" className="button--secondary" onClick={() => navigate(back)}>
+              {shortDate(date)}の画面に戻る
+            </button>
+          )}
+          <button
+            type="button"
+            className="meal-link-button"
+            onClick={() => {
+              setScans([]);
+              setLinking(null);
+            }}
+          >
+            一覧を消す
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  const toastLine = toast && (
+    <p className="meal-toast" role="status">
+      {toast}
+    </p>
+  );
+
   if (scanning) {
     return (
       <div className="meal-screen">
         <BarcodeScanner
-          onCode={lookupBarcode}
+          onCode={(code) => void lookupBarcode(code)}
           onCancel={() => {
             setScanning(false);
             setScanFailure(null);
           }}
           initialMessage={scanFailure ?? undefined}
-        />
+          continuous={!picker}
+        >
+          {scanPanel}
+        </BarcodeScanner>
+        {toastLine}
+      </div>
+    );
+  }
+
+  if (registering) {
+    const { code, off } = registering;
+    const label = picker ? undefined : `登録して${recordLabel}`;
+    return (
+      <div className="meal-screen">
+        {off ? (
+          <OffConfirm apiFetch={apiFetch} product={off} saveLabel={label} onCancel={() => setRegistering(null)} onSaved={(food) => registered(code, food)} />
+        ) : (
+          <FoodForm apiFetch={apiFetch} barcode={code} saveLabel={label} onCancel={() => setRegistering(null)} onSaved={(food) => registered(code, food)} />
+        )}
+        {error && <p className="message message--error">{error}</p>}
       </div>
     );
   }
@@ -685,7 +870,7 @@ export function AddFood({
         ))}
       </nav>
 
-      {(tab === "history" || (tab === "search" && !manual && !offProduct)) && (
+      {(tab === "history" || (tab === "search" && !manual)) && (
         <div className="meal-search-row">
           <input
             type="search"
@@ -700,15 +885,8 @@ export function AddFood({
             type="button"
             className="button--secondary meal-search-row__scan"
             disabled={photoBarcode.reading}
-            onClick={() => {
-              setScanFailure(null);
-              // 写真のときは、画面を変えずにカメラを開く(入力欄が作り直されると、撮った写真を受け取れないため)
-              if (barcodeMode() === "photo") photoBarcode.open();
-              else {
-                setTab("search");
-                setScanning(true);
-              }
-            }}
+            // 写真のときは、画面を変えずにカメラを開く(入力欄が作り直されると、撮った写真を受け取れないため)
+            onClick={openScanner}
           >
             {photoBarcode.reading ? "読んでいます…" : "バーコード"}
           </button>
@@ -778,64 +956,17 @@ export function AddFood({
         </>
       )}
 
-      {tab === "search" && !manual && offProduct && (
-        <OffConfirm
-          apiFetch={apiFetch}
-          product={offProduct}
-          onCancel={() => setOffProduct(null)}
-          onSaved={(food) => {
-            // サーバーがバーコードも結びつけたので、ここで終わり
-            setOffProduct(null);
-            setBarcode(null);
-            pick({ type: "food", food });
-          }}
-        />
-      )}
-      {tab === "search" && !manual && !offProduct && (
+      {tab === "search" && !manual && (
         <>
-          {barcode && (
+          {scanPanel}
+          {linking && (
             <div className="panel meal-barcode" role="status">
-              {barcode.foods === null && <p className="note">バーコード {barcode.code} を探しています…</p>}
-              {barcode.foods && barcode.foods.length > 1 && (
-                <>
-                  <h3 className="meal-label">バーコード {barcode.code} の商品(選んでください)</h3>
-                  <ul className="meal-foods">
-                    {barcode.foods.map((f) => (
-                      <FoodRow
-                        key={f.id}
-                        food={f}
-                        onPick={() => pick({ type: "food", food: f })}
-                        onAdd={canQuickAdd ? () => void quickAdd(`f${f.id}`, { foodId: f.id }, f.name, 100) : undefined}
-                        addState={addState(`f${f.id}`)}
-                      />
-                    ))}
-                  </ul>
-                </>
-              )}
-              {pendingBarcode && barcode.off?.status === "found" && (
-                <>
-                  <p className="note">
-                    Open Food Facts に「{barcode.off.product.name ?? "名前の無い商品"}」がありました(まだ家族の食品には登録されていません)。
-                  </p>
-                  <div className="buttons">
-                    <button type="button" className="button--secondary" onClick={() => barcode.off?.status === "found" && setOffProduct(barcode.off.product)}>
-                      値を確かめて登録
-                    </button>
-                  </div>
-                </>
-              )}
-              {pendingBarcode && barcode.off?.status === "error" && <p className="message message--error">{barcode.off.error}</p>}
-              {pendingBarcode && (
-                <p className="note">
-                  バーコード {pendingBarcode} の食品は、{barcode.off?.status === "not_found" ? "家族の食品にも Open Food Facts にも見つかりませんでした" : "まだ登録されていません"}。
-                  下で探すか「手入力で登録」で選んだ食品に、このバーコードを結びつけます(次からはすぐ出ます)。
-                </p>
-              )}
-              {barcode.foods !== null && (
-                <button type="button" className="meal-link-button" onClick={() => setBarcode(null)}>
-                  バーコードをやめる
-                </button>
-              )}
+              <p className="note">
+                バーコード {linking} を、このあと選ぶ食品に結びつけます(次からはバーコードですぐ出ます)。食品名で探すか「手入力で登録」してください。
+              </p>
+              <button type="button" className="meal-link-button" onClick={() => setLinking(null)}>
+                結びつけるのをやめる
+              </button>
             </div>
           )}
           {error && <p className="message message--error">{error}</p>}
@@ -931,18 +1062,19 @@ export function AddFood({
           apiFetch={apiFetch}
           initialName={query}
           barcode={pendingBarcode}
+          // バーコードを結びつけるときは、登録と同時に記録する
+          saveLabel={pendingBarcode && !picker ? `登録して${recordLabel}` : undefined}
           onCancel={() => setManual(false)}
-          onSaved={(food) => {
+          onSaved={async (food) => {
             setManual(false);
-            pick({ type: "food", food });
+            if (pendingBarcode && !picker) {
+              setLinking(null);
+              await registered(pendingBarcode, food);
+            } else pick({ type: "food", food });
           }}
         />
       )}
-      {toast && (
-        <p className="meal-toast" role="status">
-          {toast}
-        </p>
-      )}
+      {toastLine}
     </div>
   );
 }

@@ -128,7 +128,8 @@ export function EnergyPanel({
   };
 
   const exercised = ready && state.exercised;
-  const exKcal = ready && state.exercise.status === "ok" ? state.exercise.kcal : null;
+  // 帯に出すのは、幅が十分に狭いときだけ(まだ幅が広いうちは、その日の推定消費にも使わない)
+  const exKcal = ready && state.exercise.status === "ok" && state.exercise.precise ? state.exercise.kcal : null;
   const band = (
     <section className="meal-slot meal-slot--exercise" aria-label="運動">
       <div className="meal-slot__band">
@@ -200,30 +201,35 @@ export function EnergyPanel({
     est === null
       ? ""
       : [
-          `${est.exercise === "averaged" ? "歩かない日(運動の平均込み)" : "歩行も運動もしない日"} ${kcal(est.kcal - (state.walking?.kcal ?? 0) - (state.exercised && ex.status === "ok" && est.exercise === null ? ex.kcal : 0))}`,
+          `${est.exercise === "averaged" ? "歩かない日(運動の平均込み)" : "歩行も運動もしない日"} ${kcal(est.kcal - (state.walking?.kcal ?? 0) - (state.exercised && exKcal !== null && est.exercise === null ? exKcal : 0))}`,
           state.walking ? `+ 歩行 ${kcal(state.walking.kcal)}` : null,
-          state.exercised && ex.status === "ok" ? `+ 運動 ${kcal(ex.kcal)}` : null,
+          state.exercised && exKcal !== null ? `+ 運動 ${kcal(exKcal)}` : null,
         ]
           .filter(Boolean)
           .join(" ") +
         (est.exercise === "averaged"
-          ? `(1回の運動の分がわかるまでは、運動の分を4週の平均で含めています)`
+          ? `(1回の運動の分が確かになるまでは、運動の分を4週の平均で含めています)`
           : est.exercise === "missing"
-            ? `(1回の運動の分がまだわからないので、${day}の運動の分は入っていません)`
+            ? `(1回の運動の分がまだ確かでないので、${day}の運動の分は入っていません)`
             : "") +
         (isToday ? `。歩数は受け取った時点まで${a ? `(${time(a.updatedAt)})` : "(まだ届いていません)"}` : "");
 
   const exerciseNote: ReactNode =
     ex.status === "ok" ? (
-      `幅 ${kcal(ex.low)}〜${kcal(ex.high)} kcal ・ ${ex.source === "active" ? "ヘルスケアのアクティブエネルギーから" : "食事と体重の記録から"}(${EXERCISE_PERIOD_LABEL}・運動した${ex.exerciseDays}日)`
+      <>
+        {!ex.precise && <b>まだ幅が広い ・ </b>}幅 {kcal(ex.low)}〜{kcal(ex.high)} kcal ・{" "}
+        {ex.source === "active" ? "ヘルスケアのアクティブエネルギーから" : "体重の変化・食べた量・運動した日から"}({ex.days}日・運動した{ex.exerciseDays}日)
+        {!ex.precise && "。幅が狭くなるまでは、その日の推定消費には入れません(記録が半年ほどたまると狭くなります)"}
+      </>
     ) : ex.status === "no_exercise" ? (
       `運動した日に、上の「運動」の帯の「した」を押すと、${EXERCISE_PERIOD_LABEL}の記録から1回あたりを推定します`
     ) : ex.status === "too_few" ? (
       `運動した日と、しなかった日が、それぞれ4日以上要ります(いま ${ex.exerciseDays}日・${ex.restDays}日)`
     ) : (
       <>
-        まだ幅が広すぎるので出しません(運動した{ex.exerciseDays}日)。食事と体重の記録だけだと、半年ほどかかります。Apple Watch
-        などのアクティブエネルギーも送ると、運動した日が数日あれば出せます(
+        {`体重の変化・食べた量・運動した日から出しますが、まだ幅が広すぎます(${ex.days}日・運動した${ex.exerciseDays}日)。`}
+        {"体重の日々の揺れが運動の分より大きいので、幅つきで出るまで3〜4か月、確かになるまで半年ほどかかります。"}
+        Apple Watch などのアクティブエネルギーも送ると、運動した日が数日あれば出せます(
         <Link href={featureSettingsPath(featureId)}>ショートカットの設定</Link>)
       </>
     );
@@ -313,7 +319,7 @@ export function EnergyPanel({
               base.status === "ok"
                 ? `推定維持カロリー − 歩行 ${kcal(base.walkAvg)}${base.exerciseDays > 0 ? ` − 運動 ${kcal(base.exerciseAvg)}(4週で${base.exerciseDays}回)` : ""}(1日の平均)${base.stepsDays === 0 ? "。歩数が届いていないので、歩行の分は引いていません" : ""}`
                 : base.status === "exercise_unknown"
-                  ? `1回の運動の分がわかると出ます(運動の分を含めた値は ${kcal(base.kcal)} kcal = 推定維持カロリー − 歩行 ${kcal(base.walkAvg)})`
+                  ? `1回の運動の分が確かになると出ます(運動の分を含めた値は ${kcal(base.kcal)} kcal = 推定維持カロリー − 歩行 ${kcal(base.walkAvg)})`
                   : "推定維持カロリーが出ると出ます"
             }
           />
