@@ -1,5 +1,5 @@
 /**
- * 食事記録: 消費カロリーの内訳(運動した日・1回の運動の分・歩行も運動もしない日)と、グラフの期間・ページ(2026-12-10)のテスト。
+ * 食事記録: 消費カロリーの内訳(筋トレ1回の分・運動しない日の維持カロリー。2026-12-11 にメッツで出す形に作り直した)と、グラフの期間・ページ(2026-12-10)のテスト。
  * 架空のデータだけを使う。
  */
 import { describe, expect, it } from "vitest";
@@ -10,40 +10,21 @@ import { applyMigrations } from "../src/core/server/db/migrate";
 import { features } from "../src/features/registry";
 import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
-import { addDays, KCAL_PER_KG } from "../src/features/meal/shared/analysis";
-import { estimateBase, estimateExercise, preciseExercise, trimToTracked, walkingExtraKcal, type EnergyDay } from "../src/features/meal/shared/energy";
+import { addDays } from "../src/features/meal/shared/analysis";
+import { estimateBase, EXERCISE_METS_DEFAULT, EXERCISE_MINUTES_DEFAULT, exerciseKcal, isExerciseMets, walkingExtraKcal, type EnergyDay } from "../src/features/meal/shared/energy";
 import { bucketize, bucketPoint, chunkRange, chunksFor, summarize, TIMELINE_MAX_BUCKETS, timelineBuckets, TREND_MAX_DAYS, trendPeriod } from "../src/features/meal/shared/trend";
 import type { EnergyState, Person, TrendDay } from "../src/features/meal/shared/types";
 import { createFakeD1 } from "./helpers/fake-d1";
 
-/** 決まった並びの「ゆらぎ」(-1〜1)。テストの結果が毎回同じになるように */
-const wobble = (i: number) => Math.sin(i * 12.9898) * 0.5 + Math.sin(i * 4.1414) * 0.5;
-
-/**
- * 架空の人の56日: 歩行も運動もしない日の消費 B、1回の運動 E。体重は消費との差の積み重ね + 日々の揺れ。
- * 運動の回数は週によって変える(週0回〜5回)。
- */
-function simulate({ B, E, kg = 70, noiseKg = 0.15, active = false }: { B: number; E: number; kg?: number; noiseKg?: number; active?: boolean }): EnergyDay[] {
-  const perWeek = [0, 5, 1, 4, 0, 3, 5, 1];
-  const days: EnergyDay[] = [];
-  let fat = 0;
-  for (let i = 0; i < 56; i += 1) {
-    const week = Math.floor(i / 7);
-    const exercised = i % 7 < perWeek[week]!;
-    const steps = 6000 + Math.round(wobble(i) * 2500);
-    const intake = 2300 + Math.round(wobble(i + 100) * 250);
-    const weight = Math.round((kg + fat / KCAL_PER_KG + wobble(i + 200) * noiseKg) * 10) / 10;
-    days.push({
-      date: addDays("2026-10-01", i),
-      intake,
-      weight,
-      steps,
-      active: active ? Math.round(80 + walkingExtraKcal(steps, kg) + (exercised ? E : 0) + wobble(i + 300) * 40) : null,
-      exercised,
-    });
-    fat += intake - (B + walkingExtraKcal(steps, kg) + (exercised ? E : 0));
-  }
-  return days;
+/** 架空の4週: 歩数と筋トレの有無(週3回)。体重は 70kg 前後 */
+function fourWeeks({ steps = true }: { steps?: boolean } = {}): EnergyDay[] {
+  return Array.from({ length: 28 }, (_, i) => ({
+    date: addDays("2026-10-01", i),
+    weight: i % 5 === 0 ? null : 70,
+    steps: steps ? 6000 + (i % 4) * 1000 : null,
+    exercised: i % 7 < 3,
+    exerciseMinutes: null,
+  }));
 }
 
 describe("消費カロリーの内訳", () => {
@@ -52,83 +33,51 @@ describe("消費カロリーの内訳", () => {
     expect(walkingExtraKcal(0, 72)).toBe(0);
   });
 
-  it("アクティブエネルギーがあれば、運動した日に歩数から見込める分より多かった量で、1回の運動の分を出す", () => {
-    const result = estimateExercise(simulate({ B: 2100, E: 350, active: true }), 70);
-    expect(result).toMatchObject({ status: "ok", source: "active" });
-    if (result.status !== "ok") throw new Error();
-    expect(Math.abs(result.kcal - 350)).toBeLessThan(40);
-    expect(result.low).toBeLessThanOrEqual(result.kcal);
-    expect(result.high).toBeGreaterThanOrEqual(result.kcal);
+  it("1回の筋トレの分は (メッツ − 1) × 時間 × 体重。時間の記録が無ければ 1.5 時間", () => {
+    expect(EXERCISE_MINUTES_DEFAULT).toBe(90);
+    expect(exerciseKcal(EXERCISE_METS_DEFAULT, null, 70)).toBe(263); // 2.5 × 1.5 × 70 = 262.5
+    expect(exerciseKcal(6, null, 70)).toBe(525);
+    // 筋トレ記録機能から時間が入れば、その時間で数える
+    expect(exerciseKcal(3.5, 60, 70)).toBe(175);
   });
 
-  it("アクティブエネルギーが無ければ、食事と体重の記録から最小二乗法で出す", () => {
-    const result = estimateExercise(simulate({ B: 2100, E: 400, noiseKg: 0.1 }), 70);
-    expect(result).toMatchObject({ status: "ok", source: "records" });
-    if (result.status !== "ok") throw new Error();
-    expect(Math.abs(result.kcal - 400)).toBeLessThan(100);
+  it("メッツは 1.5〜12 の数だけ受け付ける", () => {
+    expect(isExerciseMets(3.5)).toBe(true);
+    expect(isExerciseMets(1.5)).toBe(true);
+    expect(isExerciseMets(12)).toBe(true);
+    expect(isExerciseMets(1)).toBe(false);
+    expect(isExerciseMets(13)).toBe(false);
+    expect(isExerciseMets("3.5")).toBe(false);
+    expect(isExerciseMets(Number.NaN)).toBe(false);
   });
 
-  it("体重の揺れが大きくて幅が広すぎるときは、出さない(推測で埋めない)", () => {
-    const result = estimateExercise(simulate({ B: 2100, E: 400, noiseKg: 1.2 }), 70);
-    expect(result).toMatchObject({ status: "unclear", days: 49 }) // 最初の週は「した」が無いので除く;
-  });
-
-  it("幅がやや広いときは「まだ幅が広い」(precise: false)として出し、その日の推定消費には使わない", () => {
-    const narrow = estimateExercise(simulate({ B: 2100, E: 400, noiseKg: 0.1 }), 70);
-    expect(narrow).toMatchObject({ status: "ok", precise: true });
-    expect(preciseExercise(narrow)).not.toBeNull();
-    const rough = estimateExercise(simulate({ B: 2100, E: 400, noiseKg: 0.45 }), 70);
-    expect(rough).toMatchObject({ status: "ok", source: "records", precise: false });
-    expect(preciseExercise(rough)).toBeNull();
-    if (rough.status !== "ok") throw new Error();
-    expect(rough.low).toBeLessThan(rough.kcal);
-    expect(rough.high - rough.low).toBeGreaterThan(4 * 120);
-    // 4週に運動した日があって、1回の分がまだ幅が広いなら、B は「運動の平均込み」で返す
-    const days = simulate({ B: 2100, E: 400 }).slice(-28);
-    expect(estimateBase(2500, days, 70, rough).status).toBe("exercise_unknown");
-  });
-
-  it("期間は、食事を記録し始めた日と「した」を押し始めた日の、遅いほうから", () => {
-    const days = simulate({ B: 2100, E: 400 }).map((d, i) => ({ ...d, intake: i < 5 ? null : d.intake, exercised: i < 10 ? false : d.exercised }));
-    const firstExercise = days.findIndex((d) => d.exercised);
-    expect(trimToTracked(days)[0]!.date).toBe(days[Math.max(5, firstExercise)]!.date);
-    const result = estimateExercise(days, 70);
-    if (result.status === "ok" || result.status === "unclear") expect(result.days).toBe(56 - Math.max(5, firstExercise));
-    else throw new Error(result.status);
-  });
-
-  it("運動した日が無い・少ないときは、その旨を返す", () => {
-    const none = simulate({ B: 2100, E: 0 }).map((d) => ({ ...d, exercised: false }));
-    expect(estimateExercise(none, 70)).toEqual({ status: "no_exercise" });
-    const few = none.map((d, i) => ({ ...d, exercised: i < 2 }));
-    expect(estimateExercise(few, 70)).toEqual({ status: "too_few", exerciseDays: 2, restDays: 54 });
-  });
-
-  it("歩行も運動もしない日 = 推定維持カロリー − 4週の歩行の分と運動の分の平均", () => {
-    const days = simulate({ B: 2100, E: 400 }).slice(-28);
+  it("運動しない日 = 推定維持カロリー − 4週の歩行の分の平均 − 4週の筋トレの分の平均", () => {
+    const days = fourWeeks();
+    const walkAvg = days.reduce((s, d) => s + walkingExtraKcal(d.steps!, d.weight ?? 70), 0) / 28;
     const exerciseDays = days.filter((d) => d.exercised).length;
-    const walkAvg = days.reduce((s, d) => s + walkingExtraKcal(d.steps!, 70), 0) / days.length;
-    const base = estimateBase(2500, days, 70, { status: "ok", kcal: 400, low: 300, high: 500, source: "records", exerciseDays, days: 182, precise: true });
-    expect(base).toEqual({
+    expect(exerciseDays).toBe(12);
+    const exerciseAvg = (exerciseKcal(3.5, null, 70) * exerciseDays) / 28;
+    expect(estimateBase(2500, days, 70, 3.5)).toEqual({
       status: "ok",
-      kcal: Math.round(2500 - walkAvg - (400 * exerciseDays) / 28),
+      kcal: Math.round(2500 - walkAvg - exerciseAvg),
       walkAvg: Math.round(walkAvg),
-      exerciseAvg: Math.round((400 * exerciseDays) / 28),
+      exerciseAvg: Math.round(exerciseAvg),
       exerciseDays,
       stepsDays: 28,
     });
-    // 4週に運動した日があるのに、1回の分がわからなければ B は出さない。運動しなかったなら、わからなくても出す
-    // (代わりに、運動の分を4週の平均で含めた値を返す)
-    expect(estimateBase(2500, days, 70, { status: "unclear", exerciseDays, days: 182 })).toEqual({
-      status: "exercise_unknown",
-      kcal: Math.round(2500 - walkAvg),
-      walkAvg: Math.round(walkAvg),
-      exerciseDays,
-      stepsDays: 28,
-    });
-    const rest = days.map((d) => ({ ...d, exercised: false }));
-    expect(estimateBase(2500, rest, 70, { status: "no_exercise" })).toMatchObject({ status: "ok", kcal: Math.round(2500 - walkAvg), exerciseAvg: 0 });
-    expect(estimateBase(null, rest, 70, { status: "no_exercise" })).toEqual({ status: "no_measured" });
+    // メッツを上げると、筋トレの分が増えて、運動しない日の分が減る
+    const high = estimateBase(2500, days, 70, 6);
+    expect(high.status === "ok" && high.exerciseAvg).toBe(Math.round((525 * exerciseDays) / 28));
+    // 時間の記録がある日は、その時間で数える
+    const timed = days.map((d) => (d.exercised ? { ...d, exerciseMinutes: 60 } : d));
+    const t = estimateBase(2500, timed, 70, 3.5);
+    expect(t.status === "ok" && t.exerciseAvg).toBe(Math.round((175 * exerciseDays) / 28));
+  });
+
+  it("歩数が無ければ歩行の分は 0。推定維持カロリーが無ければ出さない", () => {
+    const days = fourWeeks({ steps: false });
+    expect(estimateBase(2500, days, 70, 3.5)).toMatchObject({ status: "ok", walkAvg: 0, stepsDays: 0 });
+    expect(estimateBase(null, days, 70, 3.5)).toEqual({ status: "no_measured" });
   });
 });
 
@@ -242,8 +191,13 @@ describe("運動した・グラフの API", () => {
     const { api, self } = await setup();
     const today = jstToday();
     const on = await api<EnergyState>("/exercise", "PUT", { personId: self.id, date: today, done: true });
-    // 今日の印は、今日が終わるまで推定には使わない
-    expect(on).toMatchObject({ exercised: true, exercise: { status: "no_exercise" } });
+    // 記録が無いので推定はまだ出ない。筋トレの分は標準のメッツと 1.5 時間で、体重が無いので出ない
+    expect(on).toMatchObject({
+      exercised: true,
+      exercise: { mets: EXERCISE_METS_DEFAULT, metsIsDefault: true, minutes: 90, minutesRecorded: false, kcal: null },
+      base: { status: "no_measured" },
+      dayEstimate: null,
+    });
     expect((await api<EnergyState>(`/energy?person=${self.id}&date=${today}`)).exercised).toBe(true);
     // 同じ印を2回付けても1つ
     await api("/exercise", "PUT", { personId: self.id, date: today, done: true });
@@ -251,6 +205,51 @@ describe("運動した・グラフの API", () => {
     expect(off.exercised).toBe(false);
     await expect(api("/exercise", "PUT", { personId: self.id, date: today, done: "yes" })).rejects.toThrow("400");
     await expect(api("/exercise", "PUT", { personId: self.id, date: "x", done: true })).rejects.toThrow("400");
+  });
+
+  it("筋トレのメッツを人ごとに変える。体重があれば1回の分を出す", async () => {
+    const { api, self } = await setup();
+    const today = jstToday();
+    await api("/weights", "POST", { personId: self.id, date: today, time: "07:00", kg: 70 });
+    await api("/exercise", "PUT", { personId: self.id, date: today, done: true });
+    const before = await api<EnergyState>(`/energy?person=${self.id}&date=${today}`);
+    expect(before.exercise).toMatchObject({ mets: 3.5, kcal: 263 });
+    const people = await api<Person[]>(`/people/${self.id}`, "PATCH", { exerciseMets: 6 });
+    expect(people.find((p) => p.id === self.id)!.exerciseMets).toBe(6);
+    const after = await api<EnergyState>(`/energy?person=${self.id}&date=${today}`);
+    expect(after.exercise).toMatchObject({ mets: 6, metsIsDefault: false, kcal: 525 });
+    await expect(api(`/people/${self.id}`, "PATCH", { exerciseMets: 20 })).rejects.toThrow("400");
+    await expect(api(`/people/${self.id}`, "PATCH", { exerciseMets: "6" })).rejects.toThrow("400");
+    // null で標準に戻す
+    const reset = await api<Person[]>(`/people/${self.id}`, "PATCH", { exerciseMets: null });
+    expect(reset.find((p) => p.id === self.id)!.exerciseMets).toBeNull();
+    expect((await api<EnergyState>(`/energy?person=${self.id}&date=${today}`)).exercise.metsIsDefault).toBe(true);
+  });
+
+  it("4週の記録から、運動しない日の維持カロリーと、その日の消費の内訳を出す", async () => {
+    const { api, self } = await setup();
+    const today = jstToday();
+    const header = "日付\t曜日\tタンパク質目標(g)\tタンパク質記録(g)\t脂質目標(g)\t脂質記録(g)\t炭水化物目標(g)\t炭水化物記録(g)\tPFC換算目標(kcal)\tPFC換算記録(kcal)\t筋トレ有無";
+    const dates = Array.from({ length: 28 }, (_, i) => addDays(today, i - 28));
+    const rows = dates.map((d, i) => `${d.replaceAll("-", "/")}\t\t150\t150\t60\t60\t300\t300\t2,400\t2,400\t${i % 7 < 3 ? "⚪︎" : ""}`);
+    await api("/health/sheet", "POST", { text: [header, ...rows].join("\n") });
+    // 体重は変わらない(= 食べた分を全部使っている)
+    for (const date of [dates[0]!, dates[13]!, dates[27]!, today]) await api("/weights", "POST", { personId: self.id, date, time: "07:00", kg: 70 });
+    await api("/exercise", "PUT", { personId: self.id, date: today, done: true });
+    const state = await api<EnergyState>(`/energy?person=${self.id}&date=${today}`);
+    expect(state.measured).toMatchObject({ status: "ok", kcal: 2400 });
+    const exerciseDays = dates.filter((_, i) => i % 7 < 3).length;
+    const exerciseAvg = (263 * exerciseDays) / 28;
+    expect(state.base).toEqual({ status: "ok", kcal: Math.round(2400 - exerciseAvg), walkAvg: 0, exerciseAvg: Math.round(exerciseAvg), exerciseDays, stepsDays: 0 });
+    const base = Math.round(2400 - exerciseAvg);
+    expect(state.dayEstimate).toEqual({ kcal: base + 263, base, walking: 0, exercise: 263 });
+    // 今日はまだ何も食べていない
+    expect(state.intake).toBe(0);
+    // 筋トレしない日は、運動しない日の維持カロリーだけ
+    await api("/exercise", "PUT", { personId: self.id, date: today, done: false });
+    expect((await api<EnergyState>(`/energy?person=${self.id}&date=${today}`)).dayEstimate).toEqual({ kcal: base, base, walking: 0, exercise: 0 });
+    // 先の日は、食べた分が無い
+    expect((await api<EnergyState>(`/energy?person=${self.id}&date=${addDays(today, 1)}`)).intake).toBeNull();
   });
 
   it("グラフは to で過去の期間を読み、いちばん古い記録の日を返す", async () => {

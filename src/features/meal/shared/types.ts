@@ -1,5 +1,5 @@
 /** 食事記録の画面とサーバーで共通の型(引き継ぎメモ 13 節) */
-import type { BaseEstimate, ExerciseEstimate } from "./energy";
+import type { BaseEstimate } from "./energy";
 import type { GoalTemplateId } from "./goal";
 import type { ActivityLevel } from "./activity";
 import type { HealthIntakeDay } from "./health";
@@ -25,6 +25,8 @@ export interface Person {
   hasLogin: boolean;
   snackAm: boolean;
   snackPm: boolean;
+  /** 筋トレのメッツ(空なら標準。設定で変える。shared/energy.ts) */
+  exerciseMets: number | null;
 }
 
 export type FoodKind = "mext" | "kalori" | "off" | "manual" | "photo" | "menu" | "recipe";
@@ -165,18 +167,19 @@ export interface EnergyState {
   measured: TdeeResult;
   /** その日の目標カロリー */
   goalKcal: number | null;
-  /** その日に「運動した」の印があるか */
+  /** その日に筋トレした(「した」の印がある)か */
   exercised: boolean;
-  /** 1回の運動の分(8週の記録から) */
-  exercise: ExerciseEstimate;
-  /** 歩行も運動もしない日の維持カロリー(4週の推定維持カロリーから) */
-  base: BaseEstimate;
   /**
-   * その日の推定消費(歩行も運動もしない日 + その日の歩行 + 運動した日は運動の分)。
-   * exercise: 1回の運動の分がまだわからないとき。averaged = 運動の分を4週の平均で含めた、
-   * missing = その日の運動の分を含めていない(4週の間に運動した日が無く、1回の分もわからない)
+   * 1回の筋トレの分 = (メッツ − 1) × 時間 × 体重(shared/energy.ts)。その日の時間の記録が無ければ標準の時間。
+   * kcal: 体重がわからなければ null。minutesRecorded: その日の時間の記録があるか
    */
-  dayEstimate: { kcal: number; exercise: "averaged" | "missing" | null } | null;
+  exercise: { mets: number; metsIsDefault: boolean; minutes: number; minutesRecorded: boolean; kcal: number | null };
+  /** 運動しない日の維持カロリー(基礎代謝 + 生活。4週の推定維持カロリーから、歩行と筋トレの平均を引く) */
+  base: BaseEstimate;
+  /** その日の推定消費(運動しない日 + その日の歩行 + 筋トレした日は1回の分) */
+  dayEstimate: { kcal: number; base: number; walking: number; exercise: number } | null;
+  /** その日に食べた量(kcal。SABU6 の記録、無ければ取り込んだ合計。先の日は null) */
+  intake: number | null;
 }
 
 export interface SlotInfo {

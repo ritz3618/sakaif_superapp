@@ -54,7 +54,7 @@ export function HealthSync({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
     if (await call("/health/sheet", { method: "POST", body: JSON.stringify({ text: sheet }) })) setSheet("");
   };
   const removeIntake = () => {
-    if (!window.confirm("取り込んだ1日の合計と、スプレッドシートから取り込んだ目標を、全部消しますか?(SABU6 で記録した分・決めた目標と「運動した」の印は消えません)")) return;
+    if (!window.confirm("取り込んだ1日の合計と、スプレッドシートから取り込んだ目標を、全部消しますか?(SABU6 で記録した分・決めた目標と「筋トレした」の印は消えません)")) return;
     void call("/health/intake", { method: "DELETE" });
   };
 
@@ -87,7 +87,7 @@ export function HealthSync({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
         <h5 className="meal-health-settings__sub">スプレッドシートから取り込む</h5>
         <p className="note">
           スプレッドシートを、見出しの行ごと全部選んでコピーし、下に貼り付けます。使う列は「日付」「タンパク質記録」「脂質記録」「炭水化物記録」「…記録(kcal)」「筋トレ有無」と、目標の4つの列です。
-          目標は、変わった日からの目標として入れます(SABU6 で決めた目標の最初の日より前だけ)。同じ日をもう一度取り込むと、新しい値で上書きします。筋トレの印がある日は「運動した」にします(印の無い日の「運動した」は消しません)。
+          目標は、変わった日からの目標として入れます(SABU6 で決めた目標の最初の日より前だけ)。同じ日をもう一度取り込むと、新しい値で上書きします。筋トレの印がある日は「筋トレした」にします(印の無い日の「筋トレした」は消しません)。
         </p>
         <textarea
           className="meal-health-settings__paste"
