@@ -1,7 +1,7 @@
 /** 食事記録のテーブルの読み書き(D1)。 */
 import { healthIntakeBetween } from "./health";
 import { importedNutrients } from "../shared/health";
-import { escapeLike, normalizeSearch, searchTokens, tokenAlternatives } from "../shared/search";
+import { escapeLike, matchTier, normalizeSearch, searchGroups } from "../shared/search";
 import { MEXT_POPULAR } from "./mext-popular";
 import { recipePerServing } from "../shared/nutrition";
 import { isGoalTemplateId } from "../shared/goal";
@@ -211,18 +211,29 @@ export async function getFoods(db: D1Database, ids: readonly number[]): Promise<
 
 export const SEARCH_LIMIT = 50;
 
+/** 並べ替える前に読む候補の数(合うものを全部読んでから、名前の合い方で並べる) */
+const SEARCH_CANDIDATES = 400;
+/** 同じくらい合うときの食品の種類の順(家族が作った食品 → 成分表 → バーコードの商品 → Kalori) */
+/** よく食べる食品の順(リストの前ほど、ふだんの食品) */
+const POPULAR_ORDER = new Map(MEXT_POPULAR.map((code, i) => [code, i]));
+const KIND_ORDER: Record<string, number> = { manual: 0, photo: 0, menu: 0, recipe: 0, mext: 1, off: 2, kalori: 3 };
+
 /**
  * 自前の食品のデータ(家族が入れた食品と、食品成分表)から探す。検索語を空白で分け、すべてを含むものを返す。
- * 1語ごとに言い換え(ごはん → 水稲めし など)でも探す。
- * 並びは、名前が検索語で始まるもの → よく記録したもの → よく食べる食品(成分表) → 名前の短いもの。
+ * 1語ごとに言い換え(ごはん → 水稲めし など)と漢字の読み(醤油 → しょうゆ)でも探す。
+ * 並び(2026-12-11 に作り直した。カロミルのように、その食品そのものを上に):
+ *   1. 名前の合い方(shared/search.ts の matchTier)。その食品そのもの(区切った語と同じ・語の終わり)→ 語の始まり → 途中。
+ *      記録したことのある食品は1段上に上げる(よく使うものを探しやすく)。
+ *   2. よく食べる食品(成分表) 3. 最初の語で合うもの(成分表は最初の語が食品) 4. 記録した回数
+ *   5. 種類(家族の食品 → 成分表 → …) 6. 名前の短いもの。
  * kalori の食品は、ログインしている人が自分で記録したことのあるものだけを出す(画面は「記録したことのある商品」と分かるように出す)。
  * kalori の規約 第4条の2第2項の「本人が同じ商品を再び記録するための候補として、本人に表示」に当たるようにするため。
  * ほかの人が記録しただけの商品は出さない(同条第3項の「他の末端ユーザーへの表示」に当たるため。13-12)。
  */
 export async function searchFoods(db: D1Database, query: string, userId: number, limit = SEARCH_LIMIT): Promise<Food[]> {
-  const tokens = searchTokens(query);
-  if (tokens.length === 0) return [];
-  const groups = tokens.map(tokenAlternatives);
+  // 検索語は5語まで、SQL に渡す語は80個まで(D1 の上限は100個)
+  const groups = searchGroups(query);
+  if (groups.length === 0) return [];
   const like = "f.search_key LIKE ? ESCAPE '\\'";
   const where = groups.map((alts) => `(${alts.map((all) => `(${all.map(() => like).join(" AND ")})`).join(" OR ")})`).join(" AND ");
   const values = groups.flatMap((alts) => alts.flat().map((t) => `%${escapeLike(t)}%`));
@@ -235,16 +246,33 @@ export async function searchFoods(db: D1Database, query: string, userId: number,
       // 名前の途中も探すので、食品(成分表の約2,500行 + 家族の食品)は全部なめる(行数はほぼ一定で、使っても増えない)。
       // よく記録した回数(uses)は、見つかった食品ごとに索引 meal_entries_food で数える
       `/* plan-ok: 部分一致の検索。食品の行数はほぼ一定 */ SELECT ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")},
-         (SELECT COUNT(*) FROM meal_entries e WHERE e.food_id = f.id) AS uses
+         (SELECT COUNT(*) FROM meal_entries e WHERE e.food_id = f.id) AS uses,
+         (f.kind = 'mext' AND f.source_ref IN (${popular})) AS popular
        FROM meal_foods f
        WHERE f.deleted_at IS NULL AND ${where}
          AND (f.kind <> 'kalori' OR EXISTS (SELECT 1 FROM meal_entries m WHERE m.food_id = f.id AND m.created_by = ?))
-       ORDER BY (f.search_key LIKE ? ESCAPE '\\') DESC, uses DESC, (f.kind = 'mext' AND f.source_ref IN (${popular})) DESC, length(f.name), f.id
+       ORDER BY uses DESC, popular DESC, length(f.name), f.id
        LIMIT ?`,
     )
-    .bind(...values, userId, `${escapeLike(tokens[0]!)}%`, limit)
-    .all<FoodRow>();
-  return rows.results.map(toFood);
+    .bind(...values, userId, SEARCH_CANDIDATES)
+    .all<FoodRow & { uses: number; popular: number }>();
+  const popularOrder = (r: FoodRow & { popular: number }) => (r.popular ? (POPULAR_ORDER.get(r.source_ref ?? "") ?? 999) : 1000);
+  // 合い方は「その食品そのもの → 語の始まり → 途中」の段(記録したことがあれば1段上)、同じ段の中は よく食べる食品 → 最初の語で合うもの
+  const ranked = rows.results.map((r) => {
+    const tier = matchTier(r.name, r.brand, groups);
+    return { row: r, level: Math.max(0, (tier >> 1) - (r.uses > 0 ? 1 : 0)), later: tier & 1 };
+  });
+  ranked.sort(
+    (a, b) =>
+      a.level - b.level ||
+      popularOrder(a.row) - popularOrder(b.row) ||
+      a.later - b.later ||
+      b.row.uses - a.row.uses ||
+      (KIND_ORDER[a.row.kind] ?? 9) - (KIND_ORDER[b.row.kind] ?? 9) ||
+      a.row.name.length - b.row.name.length ||
+      a.row.id - b.row.id,
+  );
+  return ranked.slice(0, limit).map((r) => toFood(r.row));
 }
 
 /**
@@ -338,7 +366,7 @@ export async function listHistory(
   query = "",
 ): Promise<HistoryItem[]> {
   const slotWhere = slots && slots.length > 0 ? ` AND slot IN (${slots.map(() => "?").join(", ")})` : "";
-  const groups = searchTokens(query).map(tokenAlternatives);
+  const groups = searchGroups(query);
   const like = "f.search_key LIKE ? ESCAPE '\\'";
   const queryWhere = groups.length > 0 ? ` WHERE ${groups.map((alts) => `(${alts.map((all) => `(${all.map(() => like).join(" AND ")})`).join(" OR ")})`).join(" AND ")}` : "";
   const queryValues = groups.flatMap((alts) => alts.flat().map((t) => `%${escapeLike(t)}%`));

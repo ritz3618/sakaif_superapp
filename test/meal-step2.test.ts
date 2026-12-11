@@ -16,7 +16,7 @@ import {
   saveKaloriFood,
   searchFoods,
 } from "../src/features/meal/server/repo";
-import { isKaloriQuery, MAX_TOKEN_CHARS, normalizeSearch, searchTokens, tokenAlternatives } from "../src/features/meal/shared/search";
+import { isKaloriQuery, matchesSearch, MAX_TOKEN_CHARS, normalizeSearch, readingWords, searchGroups, searchTokens, tokenAlternatives } from "../src/features/meal/shared/search";
 import type { KaloriItem } from "../src/features/meal/shared/types";
 import { createFakeD1 } from "./helpers/fake-d1";
 
@@ -118,6 +118,29 @@ describe("食品成分表の取り込み", () => {
     // 分類の見出しでも探せる
     expect((await searchFoods(db, "畜肉類", 1)).length).toBeGreaterThan(0);
   });
+  it("漢字でも、成分表のかなの名前が見つかる。その食品そのものを上に出す(2026-12-11)", async () => {
+    const db = await freshDb();
+    for (let i = 0; i < 3; i++) await importMextChunk(db, MEXT_TSV);
+    await insertFood(db, { kind: "manual", name: "醤油ラーメン", brand: null, baseLabel: "1杯", baseGrams: null, kcal: 500, protein: 20, fat: 15, carbs: 70 }, 1);
+    const names = async (q: string) => (await searchFoods(db, q, 1)).map((f) => f.name);
+    // 「醤油」で調味料の醤油が先。醤油ラーメンは、醤油の仲間より後
+    const soy = await names("醤油");
+    expect(soy[0]).toBe("こいくちしょうゆ");
+    expect(soy.indexOf("醤油ラーメン")).toBeGreaterThan(soy.indexOf("うすくちしょうゆ"));
+    // かなで探しても同じ。漢字で書いた家族の食品も出る
+    expect((await names("しょうゆ"))[0]).toBe("こいくちしょうゆ");
+    expect(await names("しょうゆ")).toContain("醤油ラーメン");
+    expect((await names("濃口醤油"))[0]).toBe("こいくちしょうゆ");
+    expect((await names("味噌"))[0]).toBe("米みそ 淡色辛みそ");
+    expect((await names("砂糖"))[0]).toBe("車糖 上白糖");
+    expect((await names("大根"))[0]).toBe("だいこん 根 皮なし 生");
+    expect((await names("鮭"))[0]).toBe("しろさけ 生");
+    expect((await names("豆腐")).slice(0, 2)).toEqual(["だいず 木綿豆腐", "だいず 絹ごし豆腐"]);
+    expect((await names("米"))[0]).toBe("こめ 水稲めし 精白米 うるち米");
+    expect((await names("パン"))[0]).toBe("こむぎ 角形食パン 食パン");
+    // 語の終わりで合うもの(醤油ラーメン は ラーメン)は、語の始まりで合うもの(ラーメンスープ)より先
+    expect((await names("ラーメン"))[0]).toBe("醤油ラーメン");
+  });
 });
 
 describe("検索語", () => {
@@ -133,6 +156,20 @@ describe("検索語", () => {
     expect(tokenAlternatives(normalizeSearch("豚"))).toEqual([[normalizeSearch("豚")], [normalizeSearch("ぶた")]]);
     expect(tokenAlternatives(normalizeSearch("鶏むね"))).toEqual([[normalizeSearch("鶏むね")], [normalizeSearch("にわとり"), normalizeSearch("むね")]]);
     expect(tokenAlternatives(normalizeSearch("プロテイン"))).toEqual([[normalizeSearch("プロテイン")]]);
+  });
+  it("漢字の読み: 置きかえた所で語を分ける。読みと同じ語なら漢字でも探す。言い過ぎで SQL の値の上限を超えない", () => {
+    expect(readingWords(normalizeSearch("濃口醤油"))).toEqual([normalizeSearch("こいくち"), normalizeSearch("しょうゆ")]);
+    expect(readingWords(normalizeSearch("醤油ラーメン"))).toEqual([normalizeSearch("しょうゆ"), normalizeSearch("ラーメン")]);
+    expect(readingWords(normalizeSearch("プロテイン"))).toBeNull();
+    expect(tokenAlternatives(normalizeSearch("しょうゆ"))).toContainEqual(["醤油"]);
+    const groups = searchGroups("濃口醤油 鶏むね 豚バラ 玉ねぎ 大根おろし");
+    expect(groups.reduce((n, alts) => n + alts.flat().length, 0)).toBeLessThanOrEqual(80);
+    expect(groups.every((alts) => alts.length >= 1)).toBe(true);
+  });
+  it("画面の中で絞る(マイメニュー): どの語も、言い換え・読みのどれかで含む", () => {
+    expect(matchesSearch("こいくちしょうゆ キッコーマン", "醤油")).toBe(true);
+    expect(matchesSearch("プロテイン チョコ味", "ぷろていん ちょこ")).toBe(true);
+    expect(matchesSearch("プロテイン チョコ味", "バニラ")).toBe(false);
   });
   it("kalori に送らない語(かな・英字の1文字、空、100文字を超える)", () => {
     expect(isKaloriQuery("あ")).toBe(false);
