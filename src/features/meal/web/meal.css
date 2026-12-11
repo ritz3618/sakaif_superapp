@@ -2184,102 +2184,7 @@
 }
 
 /* ---- 1日の画面: 消費カロリー(2026-12-11 に作り直した) ---- */
-[data-feature="meal"] .meal-energy {
-  margin-top: 12px;
-}
-
-.meal-energy--loading {
-  min-height: 160px;
-}
-
-[data-feature="meal"] .meal-energy__title {
-  margin: 0 0 6px;
-  font-size: var(--font-md);
-}
-
-[data-feature="meal"] .meal-energy__day {
-  margin: 0;
-  font-size: var(--font-sm);
-  color: var(--muted);
-}
-
-/* その日: 食べた − 使った */
-.meal-energy__diff {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  margin: 2px 0 6px;
-}
-
-.meal-energy__diff-value {
-  font-size: 34px;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-}
-
-.meal-energy__diff-value small {
-  font-size: var(--font-sm);
-  font-weight: 400;
-  color: var(--muted);
-}
-
-.meal-energy__diff-value--less {
-  color: var(--trend-less);
-}
-
-.meal-energy__diff-value--more {
-  color: var(--trend-more);
-}
-
-.meal-energy__pace {
-  padding: 2px 10px;
-  border-radius: 999px;
-  background: var(--meal-track);
-  font-size: var(--font-xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.meal-energy__bars {
-  margin: 6px 0 2px;
-}
-
-.meal-energy__bar-row {
-  display: grid;
-  grid-template-columns: 3.5em 1fr 4em;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.meal-energy__bar-label {
-  font-size: var(--font-sm);
-  color: var(--muted);
-}
-
-.meal-energy__bar-track {
-  min-width: 0;
-}
-
-.meal-energy__bar {
-  display: flex;
-  gap: 2px;
-  height: 16px;
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.meal-energy__bar--intake {
-  background: var(--accent);
-}
-
-.meal-energy__bar-value {
-  text-align: right;
-  font-size: var(--font-sm);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
+/* 内訳の色(収支の消費の棒と、維持カロリーの棒で同じ) */
 .meal-energy__seg {
   flex-basis: 0;
   min-width: 4px;
@@ -2297,15 +2202,30 @@
   background: var(--meal-ok);
 }
 
+/* 筋トレは紫(摂取の棒・機能の色のオレンジと見分ける) */
 .meal-energy__seg--exercise {
-  background: #e07a2e;
+  background: #7048e8;
+}
+
+@media (prefers-color-scheme: dark) {
+  .meal-energy__seg--exercise {
+    background: #b197fc;
+  }
+
+  .meal-energy__seg--bmr {
+    background: #7c8696;
+  }
+
+  .meal-energy__seg--life {
+    background: #4a525e;
+  }
 }
 
 .meal-energy__legend {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 12px;
-  margin: 2px 0 0;
+  margin: 6px 0 0;
   padding: 0;
   list-style: none;
   font-size: var(--font-xs);
@@ -2325,61 +2245,248 @@
   border-radius: 50%;
 }
 
-[data-feature="meal"] .meal-energy__note,
-[data-feature="meal"] .meal-energy__missing {
-  margin: 4px 0 0;
-  font-size: var(--font-xs);
-  color: var(--muted);
+/* 栄養サマリーの中の「収支」 */
+.meal-kcal-balance {
+  margin: 10px 0 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 
-[data-feature="meal"] .meal-energy__missing {
+.meal-kcal-balance--loading {
+  min-height: 96px;
+}
+
+.meal-kcal-balance__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin-bottom: 6px;
+}
+
+[data-feature="meal"] .meal-kcal-balance__title {
+  margin: 0;
   font-size: var(--font-sm);
 }
 
-/* 維持カロリー: 2つの箱 */
-[data-feature="meal"] .meal-energy__sub {
-  margin: 14px 0 6px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-  font-size: var(--font-xs);
-  font-weight: 700;
-  color: var(--muted);
-}
-
-.meal-energy__boxes {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.meal-energy__box {
-  display: flex;
-  flex-direction: column;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--meal-track);
-}
-
-.meal-energy__box-label {
-  font-size: var(--font-xs);
-  color: var(--muted);
-}
-
-.meal-energy__box-value {
+.meal-kcal-balance__diff {
   font-size: var(--font-lg);
   font-variant-numeric: tabular-nums;
 }
 
-.meal-energy__box-value small {
+.meal-kcal-balance__diff small {
   font-size: var(--font-xs);
   font-weight: 400;
   color: var(--muted);
 }
 
-.meal-energy__box-note {
+.meal-kcal-balance__diff--less {
+  color: var(--trend-less);
+}
+
+.meal-kcal-balance__diff--more {
+  color: var(--trend-more);
+}
+
+.meal-kcal-balance__pace {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--meal-track);
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-kcal-balance__row {
+  display: grid;
+  grid-template-columns: 2.5em 1fr 3.6em;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.meal-kcal-balance__label {
   font-size: var(--font-xs);
   color: var(--muted);
+}
+
+.meal-kcal-balance__track {
+  position: relative;
+  height: 12px;
+  min-width: 0;
+}
+
+.meal-kcal-balance__bar {
+  display: flex;
+  gap: 2px;
+  height: 100%;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.meal-kcal-balance__bar--intake {
+  background: var(--feature-color);
+}
+
+/* 消費より多く食べた分 */
+.meal-kcal-balance__over {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 0 6px 6px 0;
+  background: var(--alert);
+}
+
+/* 消費に足りない分 */
+.meal-kcal-balance__short {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: 1px dashed var(--trend-less);
+  border-radius: 0 6px 6px 0;
+  background: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in srgb, var(--trend-less) 35%, transparent) 3px 5px);
+}
+
+.meal-kcal-balance__value {
+  text-align: right;
+  font-size: var(--font-sm);
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+[data-feature="meal"] .meal-kcal-balance__note {
+  margin: 4px 0 0;
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+/* 筋トレの帯の下: 維持カロリー */
+[data-feature="meal"] .meal-energy {
+  margin-top: 12px;
+}
+
+.meal-energy--loading {
+  min-height: 160px;
+}
+
+[data-feature="meal"] .meal-energy__title {
+  margin: 0;
+  font-size: var(--font-md);
+}
+
+[data-feature="meal"] .meal-energy__lead {
+  margin: 0 0 8px;
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.meal-energy__stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.meal-energy__stats > div {
+  display: flex;
+  flex-direction: column;
+}
+
+.meal-energy__stats > div:last-child {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.meal-energy__stats span {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.meal-energy__stats strong {
+  font-size: var(--font-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-energy__stats small {
+  font-size: var(--font-xs);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* 1本の棒。運動しない日 | 運動 の境目に区切り */
+.meal-energy__maint-bar,
+.meal-energy__maint-brackets {
+  display: flex;
+  align-items: center;
+}
+
+.meal-energy__maint-group {
+  display: flex;
+  flex-basis: 0;
+  gap: 2px;
+  height: 18px;
+  overflow: hidden;
+}
+
+.meal-energy__maint-group:first-child {
+  border-radius: 9px 0 0 9px;
+}
+
+.meal-energy__maint-group:last-child {
+  border-radius: 0 9px 9px 0;
+}
+
+.meal-energy__maint-cut {
+  flex: 0 0 3px;
+  align-self: stretch;
+  height: 28px;
+  margin: -5px 3px;
+  border-radius: 2px;
+  background: var(--text);
+}
+
+.meal-energy__maint-cut--gap {
+  height: 0;
+  margin: 0 3px;
+  background: none;
+}
+
+.meal-energy__maint-brackets {
+  align-items: flex-start;
+  margin: 6px 0 20px;
+}
+
+.meal-energy__bracket {
+  position: relative;
+  flex-basis: 0;
+  min-width: 0;
+  height: 6px;
+  border: 1px solid var(--muted);
+  border-top: none;
+  border-radius: 0 0 4px 4px;
+}
+
+.meal-energy__bracket-label {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: var(--font-xs);
+  line-height: 1.2;
+  color: var(--muted);
+}
+
+/* 運動の側は狭いので、名前を右端にそろえる */
+.meal-energy__bracket--moving .meal-energy__bracket-label {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+[data-feature="meal"] .meal-energy__missing {
+  margin: 4px 0 0;
+  font-size: var(--font-sm);
+  color: var(--muted);
 }
 
 /* 筋トレ1回の式・くわしく */
@@ -2420,16 +2527,6 @@
 
 .meal-energy__detail dd {
   margin: 2px 0 0;
-}
-
-@media (prefers-color-scheme: dark) {
-  .meal-energy__seg--bmr {
-    background: #7c8696;
-  }
-
-  .meal-energy__seg--life {
-    background: #4a525e;
-  }
 }
 
 /* 設定: 筋トレのメッツ(2026-12-11) */

@@ -1,11 +1,11 @@
 /**
  * 1日の画面(カロミルのメイン画面の使い勝手に合わせる。13-3)。
- * 上から: 人のタブ → 日付(‹ 今日 12/5(土) ›) → 栄養サマリー(PFC バランスを含む) → 食事区分ごとの帯と記録。
+ * 上から: 人のタブ → 日付(‹ 今日 12/5(土) ›) → 栄養サマリー(収支・PFC バランスを含む) → 食事区分ごとの帯と記録。
  * 右下に「食事を記録」のボタン(今の時刻に合う食事区分で開く)。各区分の帯の「記録」は、その区分で開く。
  * kalori と食品成分表のデータを含む日は、画面の下に出典を1か所だけ出す(kalori の規約で、記録の一覧は画面に1か所で足りる)。
  * 「まとめて操作」(13-13): 記録を選んで(1品ずつ、または食事区分ごとに全部)、家族にコピー・メニューグループに保存・削除する。
  * 第二段階: 月曜は上に先週のふりかえり、サマリーの下にさぶろーのひとこと。
- * 食事区分の記録の下に「筋トレ」の帯と「消費カロリー」(2026-12-09。2026-12-11 に作り直した)、「体重とグラフ」、さらにその下にチートデイ・切れ食いの切り替え(ユーザー指定 2026-12-08)。
+ * 食事区分の記録の下に「筋トレ」の帯と「維持カロリー」(2026-12-09。2026-12-11 に作り直し、その日の収支は栄養サマリーに移した)、「体重とグラフ」、さらにその下にチートデイ・切れ食いの切り替え(ユーザー指定 2026-12-08)。
  * 左右にスワイプすると、前後の日に移る(左へ払うと次の日、右へ払うと前の日。カロミルと同じ向き。ユーザー指定 2026-12-09)。
  */
 import { useEffect, useRef, useState, type TouchEvent } from "react";
@@ -22,7 +22,7 @@ import type { DayState, Entry, SlotId } from "../shared/types";
 import { BulkBar } from "./BulkBar";
 import { addDays, dayTitle, grams, kcal, slotForNow } from "./format";
 import { Summary } from "./Summary";
-import { EnergyPanel } from "./EnergyPanel";
+import { EnergyBalance, EnergyPanel, useEnergy } from "./EnergyPanel";
 import { SlotIcon } from "./SlotIcon";
 import { DayModePanel, goalBadge, Saburo, WeeklyReviewPanel } from "./DayPlan";
 
@@ -431,6 +431,8 @@ export function DayView({
   const nowSlot = slotForNow();
   const fabSlot = state.slots.some((s) => s.id === nowSlot) ? nowSlot : "snack";
   const flip = usePageFlip(state, onDate);
+  // 消費カロリーの目安は1回だけ読み、栄養サマリーの収支と、下の筋トレ・維持カロリーで使う
+  const energy = useEnergy(apiFetch, state.personId, state.date);
   return (
     <div className="meal-screen meal-screen--day" {...flip.handlers}>
       <PersonTabs state={state} onSelect={onSelectPerson} />
@@ -454,6 +456,7 @@ export function DayView({
           badge={goalBadge(state)}
           relaxed={state.dayMode?.mode === "free"}
           weekAverage={state.weekAverage}
+          balance={<EnergyBalance energy={energy} intake={intake.kcal} isToday={state.date === state.today} />}
         />
         <HealthNote state={state} />
         <Saburo state={state} />
@@ -552,6 +555,7 @@ export function DayView({
           );
         })}
         <EnergyPanel
+          energy={energy}
           apiFetch={apiFetch}
           featureId={featureId}
           personId={state.personId}

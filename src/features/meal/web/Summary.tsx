@@ -5,8 +5,10 @@
  * 達成の判定は 13-5(確定): タンパク質は目標以上、脂質と炭水化物は目標の ±10% 以内。
  * PFC バランス(いま・目標)は、同じカードの下に出す(2026-12-08 に別のカードからまとめた。2列だと炭水化物の右が空いていたため)。
  * あわせて「7日平均」(その日の前の7日のうち、記録のあった日の平均。2026-12-09)も出す。
+ * カロリーの棒の下に「収支」(その日の消費と摂取。2026-12-11。中身は EnergyPanel.tsx の EnergyBalance)。
  * 第二段階: 目標の出どころ(曜日別・チートデイ・切れ食い)を見出しの横に出す。切れ食いの日は、超えても警告の色にしない(relaxed)。
  */
+import type { ReactNode } from "react";
 import { Link } from "../../../core/web/feature-api";
 import { pfcAchievement, pfcBalance } from "../shared/nutrition";
 import type { Achievement, Goal, Nutrients } from "../shared/types";
@@ -57,6 +59,7 @@ export function Summary({
   badge = null,
   relaxed = false,
   weekAverage = null,
+  balance = null,
 }: {
   intake: Nutrients;
   goal: Goal | null;
@@ -64,6 +67,7 @@ export function Summary({
   badge?: string | null;
   relaxed?: boolean;
   weekAverage?: { intake: Nutrients; days: number } | null;
+  balance?: ReactNode;
 }) {
   const left = goal ? goal.kcal - intake.kcal : 0;
   const achievement = goal ? pfcAchievement(intake, goal) : null;
@@ -95,6 +99,7 @@ export function Summary({
           目標を設定すると、あと何 kcal・何 g 食べられるかが出ます
         </Link>
       )}
+      {balance}
       <ul className="meal-macros">
         {MACROS.map((m) => {
           const raw = achievement?.[m.key];
