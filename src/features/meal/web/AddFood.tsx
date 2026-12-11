@@ -7,7 +7,8 @@
  * 2026-12-10(ユーザー指定): 読めても閉じずに続けて読み、読んだものを一覧にして、その場の「＋」で記録する。
  * 見つからなかったものは「登録して(日付)の(区分)に記録」で、登録と記録を1回で済ませる(材料を選ぶ部品では、これまでどおり選ぶだけ)。
  * タブ: マイメニュー(家族が作った食品とメニューグループ。13-13)/ 履歴(その人が記録した食品。新しい順・同じ食品は最新の1件)/ 検索(家族の食品と食品成分表。あわせて kalori の外食・コンビニの商品も毎回自動で探して下に並べる)。
- * カロミルに合わせて(ユーザー指定 2026-12-09): タブの並びは マイメニュー・履歴・検索 で、初めは「履歴」。探す欄は履歴と検索で共通で、履歴では履歴の中を名前で絞る。
+ * カロミルに合わせて(ユーザー指定 2026-12-09): タブの並びは マイメニュー・履歴・検索 で、初めは「履歴」。探す欄は3つのタブで共通で、
+ * マイメニュー・履歴では、その中を名前で絞る(マイメニューは 2026-12-11 から。タブを切り替えても入れた語は残る)。
  * 一覧の右の「＋」を押すと、その量(履歴は前回の量、ほかは基準量)ですぐ記録し、この画面に残る(続けて記録できる)。
  * 記録する人は、上の「記録する人」で選ぶ(初めは開いていた人だけ。家族を選ぶと、＋1回で全員の分を記録する)。行そのものを押すと、量を決める画面を開く。
  * kalori の結果は保存しない。記録したときだけ記録として保存する(サーバーが kalori から読み直す。規約 第4条の2)。
@@ -48,6 +49,13 @@ import { isEstimate, OffSourceLine, PROVENANCE_LABELS, SourceNote } from "./Sour
 
 type Picked = { type: "food"; food: Food } | { type: "kalori"; item: KaloriItem };
 type Tab = "search" | "history" | "my";
+
+const SEARCH_PLACEHOLDERS: Record<Tab, string> = {
+  my: "マイメニューから探す",
+  history: "履歴から探す(例: ごはん)",
+  search: "食品名で探す(例: ごはん、サラダチキン)",
+};
+const SEARCH_LABELS: Record<Tab, string> = { my: "マイメニューから探す", history: "履歴から探す", search: "食品名で探す" };
 
 /** 読んだバーコード1つ(探している間は foods が null) */
 interface Scan {
@@ -509,6 +517,37 @@ export function AddFood({
   };
   const canQuickAdd = !picker && !!personId;
 
+  /** メニューグループの「＋」: 中身を全部、それぞれの量ですぐ記録して、この画面に残る */
+  const quickAddGroup = async (g: MenuGroup) => {
+    const key = `g${g.id}`;
+    if (!personId || noOneChosen || g.items.length === 0) return;
+    setAdding(key);
+    setError(null);
+    try {
+      const ids = quickPeople.map((p) => p.id);
+      const view = ids.length === 0 || ids.includes(personId) ? personId : ids[0]!;
+      const response = await apiFetch("/entries/batch", {
+        method: "POST",
+        body: JSON.stringify({
+          personId: view,
+          date,
+          slot,
+          items: g.items.map((i) => ({ foodId: i.food.id, ratio: i.ratio })),
+          ...(ids.length > 0 ? { personIds: ids } : {}),
+        }),
+      });
+      const next = (await response.json()) as DayState;
+      if (view === personId) onAdded?.(next);
+      setAdded((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1));
+      const who = quickPeople.length > 1 ? `(${quickPeople.map((p) => (p.isSelf ? "自分" : p.name)).join("・")})` : "";
+      showToast(`${g.name}(${g.items.length}品)を${slotName}に記録しました${who}`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setAdding(null);
+    }
+  };
+
   if (picked) {
     const base = picked.type === "food" ? picked.food : kaloriNutrients(picked.item);
     const title = picked.type === "food" ? picked.food.name : picked.item.name;
@@ -870,15 +909,16 @@ export function AddFood({
         ))}
       </nav>
 
-      {(tab === "history" || (tab === "search" && !manual)) && (
+      {/* 探す欄は3つのタブで共通。タブを切り替えても、入れた語は残る(2026-12-11 ユーザー指定) */}
+      {!(tab === "search" && manual) && (
         <div className="meal-search-row">
           <input
             type="search"
             className="meal-search"
-            placeholder={tab === "history" ? "履歴から探す(例: ごはん)" : "食品名で探す(例: ごはん、サラダチキン)"}
+            placeholder={SEARCH_PLACEHOLDERS[tab]}
             value={q}
             enterKeyHint="search"
-            aria-label={tab === "history" ? "履歴から探す" : "食品名で探す"}
+            aria-label={SEARCH_LABELS[tab]}
             onChange={(e) => setQ(e.target.value)}
           />
           <button
@@ -902,6 +942,10 @@ export function AddFood({
           editable={!picker}
           onPickFood={(food) => pick({ type: "food", food })}
           onPickGroup={picker ? undefined : (g) => setGroup({ group: g, checked: g.items.map(() => true) })}
+          query={q}
+          onAddFood={canQuickAdd ? (f) => void quickAdd(`f${f.id}`, { foodId: f.id }, f.name, 100) : undefined}
+          onAddGroup={canQuickAdd ? (g) => void quickAddGroup(g) : undefined}
+          addState={addState}
         />
       )}
 

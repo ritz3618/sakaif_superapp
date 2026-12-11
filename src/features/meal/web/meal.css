@@ -1162,7 +1162,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 10px;
+  margin: 10px 0;
 }
 
 .meal-my section + section {
