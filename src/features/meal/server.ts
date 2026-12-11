@@ -41,6 +41,7 @@ import { addDays, ageOn, DEFAULT_TDEE_PERIOD, TDEE_PERIODS } from "./shared/anal
 import { TREND_MAX_DAYS } from "./shared/trend";
 import { bodyProfileOf, buildAnalysis, buildEnergy, dayGoal } from "./server/analysis";
 import { saveActivity, setExercised } from "./server/activity";
+import { EXERCISE_METS_MAX, EXERCISE_METS_MIN, isExerciseMets } from "./shared/energy";
 import { ACTIVITY_SAMPLES_MAX, isActivityLevel, isActivityType, parseActivitySamples, stepsGoal } from "./shared/activity";
 import { accessKeyStatus, bearerKey, isKeyPurpose, issueAccessKey, revokeAccessKey, userForAccessKey } from "./server/keys";
 import { handleMcpRequest } from "./server/mcp";
@@ -700,7 +701,7 @@ export default defineFeatureServer({
       return c.json(await buildAnalysis(ctx.db, person, period, jstDate(new Date())));
     });
 
-    // 1日の画面の「消費カロリーの目安」(推定基礎代謝・標準的な維持カロリー・推定維持カロリー・歩行・歩数)
+    // 1日の画面の「消費カロリー」(その日の食べた − 使った・維持カロリー・筋トレ1回・歩行・基礎代謝)
     app.get("/energy", async (c) => {
       const ctx = featureContext(c);
       const personId = await personOr404(ctx, c.req.query("person"));
@@ -712,7 +713,7 @@ export default defineFeatureServer({
       return c.json(await buildEnergy(ctx.db, person, date, today));
     });
 
-    // 「運動した」の印を付ける・外す(1日の画面の「消費カロリーの目安」のボタン)。新しい目安を返す
+    // 「運動した」の印を付ける・外す(1日の画面の「筋トレ」の帯のボタン)。新しい目安を返す
     app.put("/exercise", async (c) => {
       const ctx = featureContext(c);
       const input = await body<{ personId: number; date: string; done: unknown }>(c);
@@ -891,6 +892,7 @@ export default defineFeatureServer({
         heightCm: unknown;
         bmrFormula: unknown;
         activityLevel: unknown;
+        exerciseMets: unknown;
       }>(c);
       let name: string | undefined;
       if (input.name !== undefined) {
@@ -900,7 +902,14 @@ export default defineFeatureServer({
       }
       const flag = (v: unknown) => (typeof v === "boolean" ? v : undefined);
       // 基礎代謝の計算に使う体のデータ(空にもできる。第二段階)
-      const body2: { sex?: string | null; birthDate?: string | null; heightCm?: number | null; bmrFormula?: string | null; activityLevel?: string | null } = {};
+      const body2: {
+        sex?: string | null;
+        birthDate?: string | null;
+        heightCm?: number | null;
+        bmrFormula?: string | null;
+        activityLevel?: string | null;
+        exerciseMets?: number | null;
+      } = {};
       if (input.sex !== undefined) {
         if (input.sex !== null && input.sex !== "male" && input.sex !== "female") return c.json({ error: "性別が正しくありません" }, 400);
         body2.sex = input.sex;
@@ -923,6 +932,13 @@ export default defineFeatureServer({
       if (input.activityLevel !== undefined) {
         if (!isActivityLevel(input.activityLevel)) return c.json({ error: "身体活動レベルが正しくありません" }, 400);
         body2.activityLevel = input.activityLevel;
+      }
+      // 筋トレのメッツ(空にすると標準。2026-12-11)
+      if (input.exerciseMets !== undefined) {
+        if (input.exerciseMets !== null && !isExerciseMets(input.exerciseMets)) {
+          return c.json({ error: `筋トレのメッツは ${EXERCISE_METS_MIN}〜${EXERCISE_METS_MAX} で入れてください` }, 400);
+        }
+        body2.exerciseMets = input.exerciseMets;
       }
       await updatePerson(ctx.db, id, { name, snackAm: flag(input.snackAm), snackPm: flag(input.snackPm), ...body2 });
       return c.json(await peopleFor(ctx));

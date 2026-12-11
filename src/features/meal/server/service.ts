@@ -39,6 +39,7 @@ export function toPerson(row: PersonRow, selfUserId: number): Person {
     hasLogin: row.user_id !== null,
     snackAm: row.snack_am === 1,
     snackPm: row.snack_pm === 1,
+    exerciseMets: row.exercise_mets,
   };
 }
 

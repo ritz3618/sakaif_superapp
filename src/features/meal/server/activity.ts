@@ -55,8 +55,11 @@ export async function setExercised(db: D1Database, personId: number, date: strin
   }
 }
 
-/** from〜to の「運動した」日 */
-export async function exerciseDates(db: D1Database, personId: number, from: string, to: string): Promise<Set<string>> {
-  const rows = await db.prepare("SELECT date FROM meal_exercise WHERE person_id = ? AND date BETWEEN ? AND ?").bind(personId, from, to).all<{ date: string }>();
-  return new Set(rows.results.map((r) => r.date));
+/** from〜to の「運動した」日と、その日の筋トレの時間(分。記録が無ければ null) */
+export async function exerciseBetween(db: D1Database, personId: number, from: string, to: string): Promise<Map<string, number | null>> {
+  const rows = await db
+    .prepare("SELECT date, minutes FROM meal_exercise WHERE person_id = ? AND date BETWEEN ? AND ?")
+    .bind(personId, from, to)
+    .all<{ date: string; minutes: number | null }>();
+  return new Map(rows.results.map((r) => [r.date, r.minutes]));
 }

@@ -1,19 +1,20 @@
 /**
- * 1日の画面の「運動」の帯と「消費カロリーの目安」(「体重とグラフ」の上)。2026-12-10 に並びを変えた(ユーザー指定)。
+ * 1日の画面の「筋トレ」の帯と「消費カロリー」(「体重とグラフ」の上)。2026-12-11 に作り直した(ユーザー指定)。
  *
- * 運動の帯: 食事の区分と同じ形の帯で、その日に運動したかの印を付ける・外す(印の効き目が、すぐ下の目安に出る)。
- * 目安(上から):
- *   1. 推定維持カロリー(食事と体重の記録から。昨日までの4週の平均)。積み上げの帯で、基礎代謝・生活・歩行・運動の内訳。
- *   2. 推定基礎代謝(式から)。参考として、標準的な維持カロリー(推定基礎代謝 × 活動レベルの係数)。
- *   3. 歩数による消費カロリー(その日の歩数から、歩行で増えた分)・運動による推定消費カロリー(1回あたり)。
- *   4. その他: その日の推定消費・歩行も運動もしない日・目標との差・歩数のくわしい値。
+ * 筋トレの帯: 食事の区分と同じ形の帯で、その日に筋トレしたかの印を付ける・外す(印の効き目が、すぐ下に出る)。
+ * 消費カロリー(上から):
+ *   1. その日: 食べた量 − 使った量(見込み)を大きく。毎日この差なら1週間で何 kg のペースか。
+ *      「食べた」「使った」の2本の帯。「使った」は 基礎代謝・生活・歩行・筋トレ の内訳。
+ *   2. 維持カロリー: 運動しない日(基礎代謝 + 生活)と、運動込み(食事と体重の4週の記録から出した実測)。
+ *   3. 筋トレ1回の式(メッツ・時間・体重。メッツは設定で変える)と、くわしい値(畳んでおく)。
+ * 計算は shared/energy.ts。
  */
 import { useEffect, useState, type ReactNode } from "react";
 import { featureSettingsPath } from "../../../core/shared/feature";
 import { Link, type FeatureScreenProps } from "../../../core/web/feature-api";
 import { ACTIVITY_LEVELS, MINUTES_PER_1000_STEPS, WALKING_METS } from "../shared/activity";
 import { KCAL_PER_KG } from "../shared/analysis";
-import { EXERCISE_PERIOD_LABEL, WALKING_EXTRA_METS } from "../shared/energy";
+import { EXERCISE_METS_PRESETS, WALKING_EXTRA_METS } from "../shared/energy";
 import type { EnergyState } from "../shared/types";
 import { errorText, kcal } from "./format";
 
@@ -21,56 +22,101 @@ const FORMULA_LABELS = { mifflin: "ミフリン・セントジョー式", katch:
 
 const steps = (n: number) => n.toLocaleString("ja-JP");
 const sign = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "±");
+const signed = (n: number) => `${sign(n)}${kcal(Math.abs(n))}`;
+/** 毎日この差なら、1週間で何 kg か */
+const weeklyKg = (diff: number) => `${sign(diff)}${(Math.abs(diff * 7) / KCAL_PER_KG).toFixed(1)}`;
+const hours = (minutes: number) => `${Math.round((minutes / 60) * 100) / 100}時間`;
 
 function time(iso: string): string {
   return new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 }
 
-function Row({ label, value, note }: { label: string; value: string; note?: ReactNode }) {
-  return (
-    <div className="meal-energy__row">
-      <dt>{label}</dt>
-      <dd>
-        <strong>{value}</strong>
-        {note && <small>{note}</small>}
-      </dd>
-    </div>
-  );
+function monthDay(date: string): string {
+  const [, m, d] = date.split("-").map(Number);
+  return `${m}/${d}`;
 }
 
-/** 積み上げの帯(その日の推定消費の内訳) */
-function Breakdown({ parts }: { parts: { key: string; label: string; kcal: number }[] }) {
-  const total = parts.reduce((s, p) => s + p.kcal, 0);
-  if (total <= 0) return null;
+type Part = { key: "bmr" | "life" | "walk" | "exercise"; label: string; kcal: number; note?: string };
+
+/** 「食べた」「使った」の2本の帯。長いほうを幅いっぱいにする */
+function Bars({ intake, parts }: { intake: number | null; parts: Part[] }) {
+  const used = parts.reduce((s, p) => s + p.kcal, 0);
+  const max = Math.max(intake ?? 0, used, 1);
   return (
-    <div className="meal-energy__breakdown">
-      <div className="meal-energy__bar" role="img" aria-label={parts.map((p) => `${p.label} ${kcal(p.kcal)} kcal`).join("、")}>
-        {parts.map((p) => (
-          <span key={p.key} className={`meal-energy__seg meal-energy__seg--${p.key}`} style={{ flexGrow: p.kcal }} />
-        ))}
+    <div className="meal-energy__bars">
+      {intake !== null && (
+        <div className="meal-energy__bar-row">
+          <span className="meal-energy__bar-label">食べた</span>
+          <div className="meal-energy__bar-track">
+            <div className="meal-energy__bar meal-energy__bar--intake" style={{ width: `${(intake / max) * 100}%` }} />
+          </div>
+          <span className="meal-energy__bar-value">{kcal(intake)}</span>
+        </div>
+      )}
+      <div className="meal-energy__bar-row">
+        <span className="meal-energy__bar-label">使った</span>
+        <div className="meal-energy__bar-track">
+          <div
+            className="meal-energy__bar"
+            style={{ width: `${(used / max) * 100}%` }}
+            role="img"
+            aria-label={parts.map((p) => `${p.label} ${kcal(p.kcal)} kcal`).join("、")}
+          >
+            {parts
+              .filter((p) => p.kcal > 0)
+              .map((p) => (
+                <span key={p.key} className={`meal-energy__seg meal-energy__seg--${p.key}`} style={{ flexGrow: p.kcal }} />
+              ))}
+          </div>
+        </div>
+        <span className="meal-energy__bar-value">{kcal(used)}</span>
       </div>
       <ul className="meal-energy__legend">
-        {parts.map((p) => (
-          <li key={p.key}>
-            <span className={`meal-energy__dot meal-energy__seg--${p.key}`} aria-hidden="true" />
-            {p.label} <strong>{kcal(p.kcal)}</strong>
-          </li>
-        ))}
+        {parts
+          .filter((p) => p.kcal > 0 || p.key === "bmr" || p.key === "life")
+          .map((p) => (
+            <li key={p.key}>
+              <span className={`meal-energy__dot meal-energy__seg--${p.key}`} aria-hidden="true" />
+              {p.label} <strong>{kcal(p.kcal)}</strong>
+              {p.note && <span>{p.note}</span>}
+            </li>
+          ))}
       </ul>
     </div>
   );
 }
 
-/** 運動の帯の絵(走る人) */
-function RunIcon() {
+function Box({ label, value, note }: { label: string; value: number; note: ReactNode }) {
+  return (
+    <div className="meal-energy__box">
+      <span className="meal-energy__box-label">{label}</span>
+      <strong className="meal-energy__box-value">
+        {kcal(value)}
+        <small> kcal</small>
+      </strong>
+      <small className="meal-energy__box-note">{note}</small>
+    </div>
+  );
+}
+
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="meal-energy__detail">
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+/** 筋トレの帯の絵(ダンベル) */
+function DumbbellIcon() {
   return (
     <svg width={22} height={22} viewBox="0 0 24 24" aria-hidden="true" className="meal-slot__icon">
-      <circle cx="14.5" cy="4.5" r="2" fill="currentColor" />
       <path
-        d="M7 21l3.5-5 2.5 2v3M10.5 16l1.5-6 3 2.5h3.5M12 10l-3.5 1L7 14"
+        d="M3 9.5v5M6 7v10M18 7v10M21 9.5v5M6 12h12"
         fill="none"
         stroke="currentColor"
-        strokeWidth="2"
+        strokeWidth="2.2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -112,6 +158,7 @@ export function EnergyPanel({
   const ready = state !== null && state.personId === personId && state.date === date;
   const isToday = date === today;
   const day = isToday ? "今日" : "この日";
+  const settingsHref = `${featureSettingsPath(featureId)}#meal-mets`;
 
   const toggleExercise = async () => {
     if (!ready) return;
@@ -128,30 +175,28 @@ export function EnergyPanel({
   };
 
   const exercised = ready && state.exercised;
-  // 帯に出すのは、幅が十分に狭いときだけ(まだ幅が広いうちは、その日の推定消費にも使わない)
-  const exKcal = ready && state.exercise.status === "ok" && state.exercise.precise ? state.exercise.kcal : null;
   const band = (
-    <section className="meal-slot meal-slot--exercise" aria-label="運動">
+    <section className="meal-slot meal-slot--exercise" aria-label="筋トレ">
       <div className="meal-slot__band">
-        <RunIcon />
-        <h2 className="meal-slot__title">運動</h2>
-        <span className="meal-slot__count">{exercised ? `${day}は運動した` : ""}</span>
+        <DumbbellIcon />
+        <h2 className="meal-slot__title">筋トレ</h2>
+        <span className="meal-slot__count">{exercised ? `${day}は筋トレした` : ""}</span>
         <button
           type="button"
           className={exercised ? "meal-slot__record meal-slot__record--on" : "meal-slot__record"}
           aria-pressed={exercised}
-          aria-label={`${day}に運動した`}
+          aria-label={`${day}に筋トレした`}
           disabled={!ready || busy}
           onClick={() => void toggleExercise()}
         >
           {exercised ? "✓ した" : "した"}
         </button>
-        <span className="meal-slot__kcal">{exercised && exKcal !== null ? `${kcal(exKcal)}kcal` : ""}</span>
+        <span className="meal-slot__kcal">{exercised && state.exercise.kcal !== null ? `${kcal(state.exercise.kcal)}kcal` : ""}</span>
       </div>
     </section>
   );
 
-  if (error && !state) return <p className="meal-error">消費カロリーの目安を読み込めませんでした: {error}</p>;
+  if (error && !state) return <p className="meal-error">消費カロリーを読み込めませんでした: {error}</p>;
   if (!ready)
     return (
       <>
@@ -165,202 +210,194 @@ export function EnergyPanel({
   const measured = state.measured;
   const ex = state.exercise;
   const base = state.base;
-
-  // 1. 推定維持カロリーの内訳(4週の平均)。基礎代謝 + 生活 + 歩行 + 運動 = 推定維持カロリー
-  const parts =
-    measured.status === "ok" && (base.status === "ok" || base.status === "exercise_unknown")
-      ? (() => {
-          const life = base.kcal;
-          const lifeLabel = base.status === "exercise_unknown" ? "生活(運動込み)" : "生活";
-          const walk = { key: "walk", label: "歩行", kcal: base.walkAvg };
-          const exercise = base.status === "ok" && base.exerciseAvg > 0 ? [{ key: "exercise", label: "運動", kcal: base.exerciseAvg }] : [];
-          const bmrKcal = state.bmr.kcal;
-          const head =
-            bmrKcal !== null && bmrKcal <= life
-              ? [
-                  { key: "bmr", label: "基礎代謝", kcal: bmrKcal },
-                  { key: "life", label: lifeLabel, kcal: life - bmrKcal },
-                ]
-              : [{ key: "life", label: lifeLabel, kcal: life }];
-          return [...head, ...(walk.kcal > 0 ? [walk] : []), ...exercise];
-        })()
-      : [];
-
-  // 4. その日の推定消費と、目標との差(推定消費 → 推定維持カロリー → 標準的な維持カロリーの順に、出せるもので比べる)
   const est = state.dayEstimate;
-  const compare =
+  const bmrKcal = state.bmr.kcal;
+  // 基礎代謝が、運動しない日の維持カロリーより大きいとき(記録が少ない・式が合わない)は、分けずに1本で出す
+  const splitBmr = bmrKcal !== null && base.status === "ok" && bmrKcal <= base.kcal;
+
+  // 1. その日: 食べた − 使った
+  const walkNote = a?.steps != null ? `(${steps(a.steps)}歩)` : undefined;
+  const parts: Part[] =
     est !== null
-      ? { kcal: est.kcal, label: `${day}の推定消費` }
-      : measured.status === "ok"
-        ? { kcal: measured.kcal, label: "推定維持カロリー" }
-        : state.maintenance !== null
-          ? { kcal: state.maintenance, label: "標準的な維持カロリー" }
-          : null;
-  const gap = state.goalKcal !== null && compare ? state.goalKcal - compare.kcal : null;
-  const estimateNote =
-    est === null
-      ? ""
-      : [
-          `${est.exercise === "averaged" ? "歩かない日(運動の平均込み)" : "歩行も運動もしない日"} ${kcal(est.kcal - (state.walking?.kcal ?? 0) - (state.exercised && exKcal !== null && est.exercise === null ? exKcal : 0))}`,
-          state.walking ? `+ 歩行 ${kcal(state.walking.kcal)}` : null,
-          state.exercised && exKcal !== null ? `+ 運動 ${kcal(exKcal)}` : null,
+      ? [
+          ...(splitBmr
+            ? [
+                { key: "bmr" as const, label: "基礎代謝", kcal: bmrKcal! },
+                { key: "life" as const, label: "生活", kcal: est.base - bmrKcal! },
+              ]
+            : [{ key: "life" as const, label: "基礎代謝+生活", kcal: est.base }]),
+          { key: "walk", label: "歩行", kcal: est.walking, note: walkNote },
+          { key: "exercise", label: "筋トレ", kcal: est.exercise },
         ]
-          .filter(Boolean)
-          .join(" ") +
-        (est.exercise === "averaged"
-          ? `(1回の運動の分が確かになるまでは、運動の分を4週の平均で含めています)`
-          : est.exercise === "missing"
-            ? `(1回の運動の分がまだ確かでないので、${day}の運動の分は入っていません)`
-            : "") +
-        (isToday ? `。歩数は受け取った時点まで${a ? `(${time(a.updatedAt)})` : "(まだ届いていません)"}` : "");
+      : [];
+  const ate = state.intake !== null && state.intake > 0 ? state.intake : null;
+  const diff = est !== null && ate !== null ? ate - est.kcal : null;
+  const goalGap = est !== null && state.goalKcal !== null ? state.goalKcal - est.kcal : null;
 
-  const exerciseNote: ReactNode =
-    ex.status === "ok" ? (
-      <>
-        {!ex.precise && <b>まだ幅が広い ・ </b>}幅 {kcal(ex.low)}〜{kcal(ex.high)} kcal ・{" "}
-        {ex.source === "active" ? "ヘルスケアのアクティブエネルギーから" : "体重の変化・食べた量・運動した日から"}({ex.days}日・運動した{ex.exerciseDays}日)
-        {!ex.precise && "。幅が狭くなるまでは、その日の推定消費には入れません(記録が半年ほどたまると狭くなります)"}
-      </>
-    ) : ex.status === "no_exercise" ? (
-      `運動した日に、上の「運動」の帯の「した」を押すと、${EXERCISE_PERIOD_LABEL}の記録から1回あたりを推定します`
-    ) : ex.status === "too_few" ? (
-      `運動した日と、しなかった日が、それぞれ4日以上要ります(いま ${ex.exerciseDays}日・${ex.restDays}日)`
-    ) : (
-      <>
-        {`体重の変化・食べた量・運動した日から出しますが、まだ幅が広すぎます(${ex.days}日・運動した${ex.exerciseDays}日)。`}
-        {"体重の日々の揺れが運動の分より大きいので、幅つきで出るまで3〜4か月、確かになるまで半年ほどかかります。"}
-        Apple Watch などのアクティブエネルギーも送ると、運動した日が数日あれば出せます(
-        <Link href={featureSettingsPath(featureId)}>ショートカットの設定</Link>)
-      </>
-    );
+  const measuredMissing =
+    measured.status === "too_few_records"
+      ? `食事の記録が ${measured.needed} 日分たまると出ます(いま ${measured.recordedDays} 日)`
+      : measured.status === "too_few_weights"
+        ? "体重の記録が足りません(7日以上あけて2日分以上)"
+        : null;
 
-  const walkNote = a
-    ? a.steps != null
-      ? `${day}の${steps(a.steps)}歩(約${state.walking?.minutes ?? 0}分)から。座って休んでいるときより増えた分`
-      : `${day}の歩数は届いていません`
-    : state.receivesSteps
-      ? `${day}の歩数はまだ届いていません`
-      : "ログインのない家族は、歩数を受け取れません";
+  const todayNote = [
+    est !== null ? `「使った」は${day}1日分の見込み` : null,
+    isToday ? (a ? `歩数は ${time(a.updatedAt)} に届いた分まで` : state.receivesSteps ? "歩数はまだ届いていません" : null) : null,
+    ate === null && state.intake !== null ? `${day}の食事の記録はまだありません` : null,
+  ]
+    .filter(Boolean)
+    .join("。");
+
+  const preset = EXERCISE_METS_PRESETS.find((p) => p.mets === ex.mets);
 
   return (
     <>
       {band}
-      <section className="panel meal-energy" aria-label="消費カロリーの目安">
-        <h2 className="meal-energy__title">消費カロリーの目安</h2>
+      <section className="panel meal-energy" aria-label="消費カロリー">
+        <h2 className="meal-energy__title">消費カロリー</h2>
         {error && <p className="meal-error">{error}</p>}
 
-        {/* 1. 推定維持カロリー */}
-        <div className="meal-energy__top">
-          <span className="meal-energy__top-label">推定維持カロリー</span>
-          <strong className="meal-energy__top-value">
-            {measured.status === "ok" ? kcal(measured.kcal) : "—"}
-            <small> kcal</small>
-          </strong>
-          <small className="meal-energy__top-note">
-            {measured.status === "ok" ? (
-              <>
-                食事と体重の記録から出した、昨日までの4週の1日の平均(歩行・運動も込み)
-                {measured.lowAccuracy ? "。記録のない日が多く、精度が低め" : ""} ・ <Link href={weightHref}>くわしく</Link>
-              </>
-            ) : measured.status === "too_few_records" ? (
-              `食事の記録が ${measured.needed} 日分たまると出ます(いま ${measured.recordedDays} 日)。それまでは下の標準的な維持カロリーを参考に`
-            ) : (
-              "体重の記録が足りません(7日以上あけて2日分以上)。それまでは下の標準的な維持カロリーを参考に"
-            )}
-          </small>
-        </div>
-        <Breakdown parts={parts} />
+        {/* 1. その日 */}
+        <p className="meal-energy__day">
+          {day}({monthDay(date)}
+          {state.exercised ? "・筋トレした日" : ""})
+        </p>
+        {diff !== null && (
+          <div className="meal-energy__diff">
+            <strong className={diff < 0 ? "meal-energy__diff-value meal-energy__diff-value--less" : "meal-energy__diff-value meal-energy__diff-value--more"}>
+              {signed(diff)}
+              <small> kcal</small>
+            </strong>
+            <span className="meal-energy__pace">1週間で {weeklyKg(diff)} kg ペース</span>
+          </div>
+        )}
+        {est !== null ? (
+          <Bars intake={ate} parts={parts} />
+        ) : (
+          <p className="meal-energy__missing">
+            {measuredMissing ?? "体重の記録が無いので出せません"}
+            {state.maintenance !== null ? "。それまでは下の標準的な維持カロリーを参考に" : ""}
+            {ate !== null ? `(${day}食べた量 ${kcal(ate)} kcal)` : ""}
+          </p>
+        )}
+        {todayNote && <p className="meal-energy__note">{todayNote}。</p>}
+        {goalGap !== null && (
+          <p className="meal-energy__note">
+            目標 {kcal(state.goalKcal!)} kcal どおり食べると {signed(goalGap)} kcal(1週間で {weeklyKg(goalGap)} kg)
+          </p>
+        )}
 
-        {/* 2. 推定基礎代謝(参考: 標準的な維持カロリー) */}
-        <dl className="meal-energy__list">
-          {state.bmr.kcal !== null ? (
-            <Row
-              label="推定基礎代謝"
-              value={`${kcal(state.bmr.kcal)} kcal`}
+        {/* 2. 維持カロリー */}
+        <h3 className="meal-energy__sub">維持カロリー(これを食べると体重が変わらない量)</h3>
+        {base.status === "ok" && measured.status === "ok" ? (
+          <div className="meal-energy__boxes">
+            <Box
+              label="運動しない日"
+              value={base.kcal}
+              note={splitBmr ? `基礎代謝 ${kcal(bmrKcal!)} + 生活 ${kcal(base.kcal - bmrKcal!)}` : "基礎代謝 + 生活"}
+            />
+            <Box
+              label="運動込み(4週の平均)"
+              value={measured.kcal}
               note={
                 <>
-                  {FORMULA_LABELS[state.bmr.formula]}・体重 {state.weight} kg
-                  <br />
-                  {state.maintenance !== null ? (
+                  + 歩行 {kcal(base.walkAvg)} + 筋トレ {kcal(base.exerciseAvg)}
+                  {base.exerciseDays > 0 && ex.kcal !== null && (
                     <>
-                      参考: 標準的な維持カロリー <b>{kcal(state.maintenance)} kcal</b>(基礎代謝 × {state.activityFactor}・活動レベル「{level.label}」・
-                      <Link href={goalHref}>変える</Link>)
+                      <br />
+                      (週{(base.exerciseDays / 4).toFixed(1)}回 × {kcal(ex.kcal)})
                     </>
-                  ) : (
-                    "参考の標準的な維持カロリーは、18歳未満は係数が別なので出しません"
                   )}
                 </>
               }
             />
-          ) : (
-            <div className="meal-energy__row meal-energy__row--missing">
-              <dt>推定基礎代謝</dt>
-              <dd>
-                <small>
-                  {state.bmr.missing.join("・")}が要ります(<Link href={goalHref}>目標の画面で入れる</Link>)
-                </small>
-              </dd>
-            </div>
-          )}
+          </div>
+        ) : (
+          <p className="meal-energy__missing">
+            {state.maintenance !== null ? (
+              <>
+                標準的な維持カロリー <b>{kcal(state.maintenance)} kcal</b>(基礎代謝 × {state.activityFactor}・活動レベル「{level.label}」)。
+              </>
+            ) : null}
+            記録から出す値は、{measuredMissing ?? "体重を記録すると出ます"}
+          </p>
+        )}
 
-          {/* 3. 歩数・運動による消費 */}
-          <Row label="歩数による消費カロリー" value={state.walking ? `+${kcal(state.walking.kcal)} kcal` : "—"} note={walkNote} />
-          <Row label="運動による推定消費カロリー" value={ex.status === "ok" ? `約 ${kcal(ex.kcal)} kcal/回` : "—"} note={exerciseNote} />
-        </dl>
-
-        {/* 4. その他 */}
-        <h3 className="meal-energy__sub">その他</h3>
-        <dl className="meal-energy__list">
-          <Row label={`${day}の推定消費`} value={est ? `${kcal(est.kcal)} kcal` : "—"} note={est ? estimateNote : "推定維持カロリーが出ると出ます"} />
-          <Row
-            label="歩行も運動もしない日"
-            value={base.status === "ok" ? `${kcal(base.kcal)} kcal` : "—"}
-            note={
-              base.status === "ok"
-                ? `推定維持カロリー − 歩行 ${kcal(base.walkAvg)}${base.exerciseDays > 0 ? ` − 運動 ${kcal(base.exerciseAvg)}(4週で${base.exerciseDays}回)` : ""}(1日の平均)${base.stepsDays === 0 ? "。歩数が届いていないので、歩行の分は引いていません" : ""}`
-                : base.status === "exercise_unknown"
-                  ? `1回の運動の分が確かになると出ます(運動の分を含めた値は ${kcal(base.kcal)} kcal = 推定維持カロリー − 歩行 ${kcal(base.walkAvg)})`
-                  : "推定維持カロリーが出ると出ます"
-            }
-          />
-          {gap !== null && compare && (
-            <Row
-              label="目標との差"
-              value={`${sign(gap)}${kcal(Math.abs(gap))} kcal`}
-              note={`${compare.label}と比べて。毎日この差なら、1週間で ${sign(gap)}${(Math.abs(gap * 7) / KCAL_PER_KG).toFixed(1)} kg の目安`}
-            />
-          )}
-          {a && (
-            <Row
-              label="歩数(実測)"
-              value={a.steps != null ? `${steps(a.steps)} 歩` : "—"}
-              note={[
-                a.distanceKm != null ? `${a.distanceKm.toFixed(1)} km` : null,
-                a.activeKcal != null ? `アクティブエネルギー ${kcal(a.activeKcal)} kcal` : null,
-                state.stepsAvg7 !== null ? `前の7日の平均 ${steps(state.stepsAvg7)} 歩` : null,
-                `受け取り ${time(a.updatedAt)}`,
-              ]
-                .filter(Boolean)
-                .join(" ・ ")}
-            />
-          )}
-          {!a && state.receivesSteps && (
-            <div className="meal-energy__row meal-energy__row--missing">
-              <dt>歩数(実測)</dt>
-              <dd>
-                <small>
-                  {day}の歩数はまだ届いていません
-                  {state.stepsAvg7 !== null ? `(前の7日の平均 ${steps(state.stepsAvg7)} 歩)` : ""}。
-                  <Link href={featureSettingsPath(featureId)}>ショートカットの設定</Link>
-                </small>
-              </dd>
-            </div>
-          )}
-        </dl>
-        <p className="note meal-energy__foot">
-          歩数による消費は、1,000歩 ≒ {MINUTES_PER_1000_STEPS}分・{WALKING_METS}メッツ(「健康づくりのための身体活動・運動ガイド2023」)から、座って休んでいるときの1メッツ分を除いた
-          {WALKING_EXTRA_METS}メッツ × 時間 × 体重 です。標準的な維持カロリーの係数は、計算サイトで広く使われる5段階の値です。どれも目安で、記録が多いほど、記録から出した値が確かになります。
-        </p>
+        {/* 3. 筋トレ1回の式・くわしく */}
+        <div className="meal-energy__foot">
+          <p>
+            筋トレ1回 {ex.kcal !== null ? `${kcal(ex.kcal)} kcal` : ""} = ({ex.mets} メッツ − 1) × {hours(ex.minutes)} ×{" "}
+            {state.weight !== null ? `${state.weight} kg` : "体重(記録すると出ます)"} ・ <Link href={settingsHref}>メッツを変える</Link>
+          </p>
+          <details className="meal-energy__more">
+            <summary>くわしく</summary>
+            <dl>
+              <Detail label="運動込み(実測)">
+                {measured.status === "ok" ? (
+                  <>
+                    食事と体重の記録から出した、昨日までの4週の1日の平均。食べた量の平均 {kcal(measured.avgIntake)} kcal、体重の傾き 1週間で{" "}
+                    {sign(measured.kgPerWeek)}
+                    {Math.abs(measured.kgPerWeek)} kg{measured.lowAccuracy ? "。記録のない日が多く、精度が低め" : ""}(
+                    <Link href={weightHref}>体重とグラフ</Link>)
+                  </>
+                ) : (
+                  measuredMissing
+                )}
+              </Detail>
+              <Detail label="運動しない日">
+                {base.status === "ok"
+                  ? `運動込み − 4週の歩行の平均 ${kcal(base.walkAvg)} − 4週の筋トレの平均 ${kcal(base.exerciseAvg)}(4週で${base.exerciseDays}回)${base.stepsDays === 0 ? "。歩数が届いていないので、歩行の分は引いていません" : ""}`
+                  : "運動込みの値が出ると出ます"}
+              </Detail>
+              <Detail label="筋トレ">
+                {preset ? `${preset.label}。` : ""}
+                (メッツ − 1) × 時間 × 体重。座って休んでいるときの1メッツ分は「運動しない日」に入っているので除いています。
+                {ex.minutesRecorded ? "時間はその日の記録から。" : "時間の記録が無い日は、一律 1.5 時間で数えます。"}
+                {ex.metsIsDefault ? "メッツは標準の値です。" : ""}
+              </Detail>
+              <Detail label="歩行">
+                {state.walking && a?.steps != null ? (
+                  `${day}の${steps(a.steps)}歩(約${state.walking.minutes}分)で +${kcal(state.walking.kcal)} kcal。`
+                ) : state.receivesSteps ? (
+                  <>
+                    {day}の歩数はまだ届いていません(<Link href={featureSettingsPath(featureId)}>ショートカットの設定</Link>)。
+                  </>
+                ) : (
+                  "ログインのない家族は、歩数を受け取れません。"
+                )}
+                1,000歩 ≒ {MINUTES_PER_1000_STEPS}分・{WALKING_METS}メッツ(「健康づくりのための身体活動・運動ガイド2023」)から、休んでいるときの1メッツ分を除いた
+                {WALKING_EXTRA_METS}メッツ × 時間 × 体重。
+                {a
+                  ? [
+                      a.distanceKm != null ? `${a.distanceKm.toFixed(1)} km` : null,
+                      a.activeKcal != null ? `アクティブエネルギー ${kcal(a.activeKcal)} kcal(計算には使っていません)` : null,
+                      state.stepsAvg7 !== null ? `前の7日の平均 ${steps(state.stepsAvg7)} 歩` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" ・ ")
+                  : state.stepsAvg7 !== null
+                    ? `前の7日の平均 ${steps(state.stepsAvg7)} 歩`
+                    : ""}
+              </Detail>
+              <Detail label="基礎代謝">
+                {bmrKcal !== null ? (
+                  <>
+                    {kcal(bmrKcal)} kcal({FORMULA_LABELS[state.bmr.formula]}・体重 {state.weight} kg)。
+                    {state.maintenance !== null
+                      ? `参考の標準的な維持カロリーは ${kcal(state.maintenance)} kcal(基礎代謝 × ${state.activityFactor}・活動レベル「${level.label}」)。`
+                      : "18歳未満は係数が別なので、標準的な維持カロリーは出しません。"}
+                    <Link href={goalHref}>体のデータ・活動レベルを変える</Link>
+                  </>
+                ) : (
+                  <>
+                    {state.bmr.missing.join("・")}が要ります(<Link href={goalHref}>目標の画面で入れる</Link>)。基礎代謝が無いときは、「基礎代謝+生活」を1本で出します
+                  </>
+                )}
+              </Detail>
+            </dl>
+          </details>
+        </div>
       </section>
     </>
   );

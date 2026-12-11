@@ -24,9 +24,11 @@ export interface PersonRow {
   height_cm: number | null;
   bmr_formula: string | null;
   activity_level: string | null;
+  /** 筋トレのメッツ(空なら標準。shared/energy.ts) */
+  exercise_mets: number | null;
 }
 
-const PERSON_COLUMNS = "id, user_id, name, snack_am, snack_pm, sort, sex, birth_date, height_cm, bmr_formula, activity_level";
+const PERSON_COLUMNS = "id, user_id, name, snack_am, snack_pm, sort, sex, birth_date, height_cm, bmr_formula, activity_level, exercise_mets";
 
 export async function listPeople(db: D1Database): Promise<PersonRow[]> {
   const rows = await db
@@ -105,6 +107,7 @@ export async function updatePerson(
     heightCm?: number | null;
     bmrFormula?: string | null;
     activityLevel?: string | null;
+    exerciseMets?: number | null;
   },
 ): Promise<void> {
   const sets: string[] = [];
@@ -115,6 +118,7 @@ export async function updatePerson(
     ["height_cm", change.heightCm],
     ["bmr_formula", change.bmrFormula],
     ["activity_level", change.activityLevel],
+    ["exercise_mets", change.exerciseMets],
   ] as const;
   for (const [column, value] of columns) {
     if (value === undefined) continue;
