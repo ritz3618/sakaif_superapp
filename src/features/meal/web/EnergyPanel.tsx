@@ -1,13 +1,11 @@
 /**
- * 1日の画面の「筋トレ」の帯と「消費カロリー」(「体重とグラフ」の上)。2026-12-11 に作り直した(ユーザー指定)。
+ * 1日の画面の消費カロリーまわり(計算は shared/energy.ts)。2026-12-11 に2回作り直した(ユーザー指定)。
  *
- * 筋トレの帯: 食事の区分と同じ形の帯で、その日に筋トレしたかの印を付ける・外す(印の効き目が、すぐ下に出る)。
- * 消費カロリー(上から):
- *   1. その日: 食べた量 − 使った量(見込み)を大きく。毎日この差なら1週間で何 kg のペースか。
- *      「食べた」「使った」の2本の帯。「使った」は 基礎代謝・生活・歩行・筋トレ の内訳。
- *   2. 維持カロリー: 運動しない日(基礎代謝 + 生活)と、運動込み(食事と体重の4週の記録から出した実測)。
- *   3. 筋トレ1回の式(メッツ・時間・体重。メッツは設定で変える)と、くわしい値(畳んでおく)。
- * 計算は shared/energy.ts。
+ * - useEnergy: その日の消費カロリーの目安(GET /energy)を読む。1日の画面が1回だけ読み、下の2か所で使う。
+ * - EnergyBalance: 栄養サマリーの中の「収支」。その日の消費(基礎代謝・生活・歩行・筋トレ)と摂取を同じ目盛りの2本の棒で並べ、
+ *   差(食べた − 使った)と、毎日この差なら1週間で何 kg のペースかを出す。
+ * - EnergyPanel: 「筋トレ」の帯(した日の印)と「維持カロリー」。維持カロリーは1本の棒で、基礎代謝・生活・歩行・筋トレを色分けし、
+ *   生活と歩行の境目(運動しない日 | 運動)に区切りを入れる。棒の上には数を書かない。下に筋トレ1回の式と「くわしく」。
  */
 import { useEffect, useState, type ReactNode } from "react";
 import { featureSettingsPath } from "../../../core/shared/feature";
@@ -31,70 +29,159 @@ function time(iso: string): string {
   return new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 }
 
-function monthDay(date: string): string {
-  const [, m, d] = date.split("-").map(Number);
-  return `${m}/${d}`;
-}
-
 type Part = { key: "bmr" | "life" | "walk" | "exercise"; label: string; kcal: number; note?: string };
 
-/** 「食べた」「使った」の2本の帯。長いほうを幅いっぱいにする */
-function Bars({ intake, parts }: { intake: number | null; parts: Part[] }) {
-  const used = parts.reduce((s, p) => s + p.kcal, 0);
-  const max = Math.max(intake ?? 0, used, 1);
+/** 基礎代謝が運動しない日の分より大きいとき(記録が少ない・式が合わない)は、分けずに1本で出す */
+function baseParts(state: EnergyState, base: number): Part[] {
+  const bmr = state.bmr.kcal;
+  return bmr !== null && bmr <= base
+    ? [
+        { key: "bmr", label: "基礎代謝", kcal: bmr },
+        { key: "life", label: "生活", kcal: base - bmr },
+      ]
+    : [{ key: "life", label: "基礎代謝+生活", kcal: base }];
+}
+
+function Legend({ parts }: { parts: Part[] }) {
   return (
-    <div className="meal-energy__bars">
-      {intake !== null && (
-        <div className="meal-energy__bar-row">
-          <span className="meal-energy__bar-label">食べた</span>
-          <div className="meal-energy__bar-track">
-            <div className="meal-energy__bar meal-energy__bar--intake" style={{ width: `${(intake / max) * 100}%` }} />
-          </div>
-          <span className="meal-energy__bar-value">{kcal(intake)}</span>
-        </div>
-      )}
-      <div className="meal-energy__bar-row">
-        <span className="meal-energy__bar-label">使った</span>
-        <div className="meal-energy__bar-track">
-          <div
-            className="meal-energy__bar"
-            style={{ width: `${(used / max) * 100}%` }}
-            role="img"
-            aria-label={parts.map((p) => `${p.label} ${kcal(p.kcal)} kcal`).join("、")}
-          >
-            {parts
-              .filter((p) => p.kcal > 0)
-              .map((p) => (
-                <span key={p.key} className={`meal-energy__seg meal-energy__seg--${p.key}`} style={{ flexGrow: p.kcal }} />
-              ))}
-          </div>
-        </div>
-        <span className="meal-energy__bar-value">{kcal(used)}</span>
-      </div>
-      <ul className="meal-energy__legend">
-        {parts
-          .filter((p) => p.kcal > 0 || p.key === "bmr" || p.key === "life")
-          .map((p) => (
-            <li key={p.key}>
-              <span className={`meal-energy__dot meal-energy__seg--${p.key}`} aria-hidden="true" />
-              {p.label} <strong>{kcal(p.kcal)}</strong>
-              {p.note && <span>{p.note}</span>}
-            </li>
-          ))}
-      </ul>
-    </div>
+    <ul className="meal-energy__legend">
+      {parts.map((p) => (
+        <li key={p.key}>
+          <span className={`meal-energy__dot meal-energy__seg--${p.key}`} aria-hidden="true" />
+          {p.label} <strong>{kcal(p.kcal)}</strong>
+          {p.note && <span>{p.note}</span>}
+        </li>
+      ))}
+    </ul>
   );
 }
 
-function Box({ label, value, note }: { label: string; value: number; note: ReactNode }) {
+function Segments({ parts }: { parts: Part[] }) {
   return (
-    <div className="meal-energy__box">
-      <span className="meal-energy__box-label">{label}</span>
-      <strong className="meal-energy__box-value">
-        {kcal(value)}
-        <small> kcal</small>
-      </strong>
-      <small className="meal-energy__box-note">{note}</small>
+    <>
+      {parts
+        .filter((p) => p.kcal > 0)
+        .map((p) => (
+          <span key={p.key} className={`meal-energy__seg meal-energy__seg--${p.key}`} style={{ flexGrow: p.kcal }} />
+        ))}
+    </>
+  );
+}
+
+/** その日の消費カロリーの目安を読む。人・日が変わったら読み直す。前の人・日の値は返さない */
+export function useEnergy(apiFetch: FeatureScreenProps["apiFetch"], personId: number, date: string) {
+  const [state, setState] = useState<EnergyState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setError(null);
+    void (async () => {
+      try {
+        const response = await apiFetch(`/energy?person=${personId}&date=${date}`);
+        const next = (await response.json()) as EnergyState;
+        if (!cancelled) setState(next);
+      } catch (e) {
+        if (!cancelled) setError(errorText(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiFetch, personId, date]);
+  const ready = state !== null && state.personId === personId && state.date === date;
+  return { state: ready ? state : null, error, setState, setError };
+}
+
+export type Energy = ReturnType<typeof useEnergy>;
+
+/**
+ * 栄養サマリーの中の「収支」。摂取は画面の記録の合計(記録を足すとすぐ変わる)。
+ * 消費の棒と摂取の棒は同じ目盛り。足りない分は摂取の棒の先に斜線、超えた分は色を変える。
+ */
+export function EnergyBalance({ energy, intake, isToday }: { energy: Energy; intake: number; isToday: boolean }) {
+  const state = energy.state;
+  if (!state) {
+    return energy.error ? (
+      <p className="meal-error">消費カロリーを読み込めませんでした: {energy.error}</p>
+    ) : (
+      <div className="meal-kcal-balance meal-kcal-balance--loading" aria-busy="true" />
+    );
+  }
+  const day = isToday ? "今日" : "この日";
+  const est = state.dayEstimate;
+  const measured = state.measured;
+  if (!est) {
+    return (
+      <div className="meal-kcal-balance">
+        <h3 className="meal-kcal-balance__title">収支</h3>
+        <p className="meal-kcal-balance__note">
+          {measured.status === "too_few_records"
+            ? `食事の記録が ${measured.needed} 日分たまると、消費カロリーと比べた収支が出ます(いま ${measured.recordedDays} 日)`
+            : measured.status === "too_few_weights"
+              ? "体重の記録が足りないので、収支はまだ出せません(7日以上あけて2日分以上)"
+              : "体重を記録すると、収支が出ます"}
+        </p>
+      </div>
+    );
+  }
+  const a = state.activity;
+  const parts: Part[] = [
+    ...baseParts(state, est.base),
+    { key: "walk", label: "歩行", kcal: est.walking, note: a?.steps != null ? `(${steps(a.steps)}歩)` : undefined },
+    { key: "exercise", label: "筋トレ", kcal: est.exercise, note: state.exercised ? undefined : "(しない日)" },
+  ];
+  const burn = est.kcal;
+  const max = Math.max(burn, intake, 1);
+  const pct = (n: number) => `${(n / max) * 100}%`;
+  const diff = intake - burn;
+  const ate = intake > 0;
+  const note = [
+    `消費は${day}1日分の見込み`,
+    isToday ? (a ? `歩数は ${time(a.updatedAt)} に届いた分まで` : state.receivesSteps ? "歩数はまだ届いていません" : null) : null,
+  ]
+    .filter(Boolean)
+    .join("。");
+  return (
+    <div className="meal-kcal-balance">
+      <div className="meal-kcal-balance__head">
+        <h3 className="meal-kcal-balance__title">収支</h3>
+        {ate ? (
+          <>
+            <strong className={`meal-kcal-balance__diff meal-kcal-balance__diff--${diff < 0 ? "less" : "more"}`}>
+              {signed(diff)}
+              <small> kcal</small>
+            </strong>
+            <span className="meal-kcal-balance__pace">1週間で {weeklyKg(diff)} kg ペース</span>
+          </>
+        ) : (
+          <span className="meal-kcal-balance__pace">{day}の食事の記録はまだありません</span>
+        )}
+      </div>
+      <div className="meal-kcal-balance__row">
+        <span className="meal-kcal-balance__label">消費</span>
+        <div className="meal-kcal-balance__track">
+          <div
+            className="meal-kcal-balance__bar"
+            style={{ width: pct(burn) }}
+            role="img"
+            aria-label={`消費 ${kcal(burn)} kcal: ${parts.map((p) => `${p.label} ${kcal(p.kcal)}`).join("、")}`}
+          >
+            <Segments parts={parts} />
+          </div>
+        </div>
+        <span className="meal-kcal-balance__value">{kcal(burn)}</span>
+      </div>
+      <div className="meal-kcal-balance__row">
+        <span className="meal-kcal-balance__label">摂取</span>
+        <div className="meal-kcal-balance__track" role="img" aria-label={`摂取 ${kcal(intake)} kcal`}>
+          <div className="meal-kcal-balance__bar meal-kcal-balance__bar--intake" style={{ width: pct(Math.min(intake, burn)) }} />
+          {diff > 0 && <div className="meal-kcal-balance__over" style={{ left: pct(burn), width: pct(diff) }} />}
+          {diff < 0 && <div className="meal-kcal-balance__short" style={{ left: pct(intake), width: pct(-diff) }} />}
+        </div>
+        <span className="meal-kcal-balance__value">{kcal(intake)}</span>
+      </div>
+      <Legend parts={parts} />
+      <p className="meal-kcal-balance__note">{note}。</p>
     </div>
   );
 }
@@ -124,7 +211,41 @@ function DumbbellIcon() {
   );
 }
 
+/** 維持カロリーの1本の棒。運動しない日(基礎代謝・生活)と運動(歩行・筋トレ)の境目に区切りを入れる */
+function MaintenanceBar({ rest, moving }: { rest: Part[]; moving: Part[] }) {
+  const restKcal = rest.reduce((s, p) => s + p.kcal, 0);
+  const movingKcal = moving.reduce((s, p) => s + p.kcal, 0);
+  const label = [...rest, ...moving].map((p) => `${p.label} ${kcal(p.kcal)}`).join("、");
+  return (
+    <div className="meal-energy__maint" role="img" aria-label={`維持カロリーの内訳: ${label}。生活と歩行の間が運動の境目`}>
+      <div className="meal-energy__maint-bar">
+        <div className="meal-energy__maint-group" style={{ flexGrow: restKcal }}>
+          <Segments parts={rest} />
+        </div>
+        <span className="meal-energy__maint-cut" />
+        {movingKcal > 0 && (
+          <div className="meal-energy__maint-group" style={{ flexGrow: movingKcal }}>
+            <Segments parts={moving} />
+          </div>
+        )}
+      </div>
+      <div className="meal-energy__maint-brackets" aria-hidden="true">
+        <span className="meal-energy__bracket" style={{ flexGrow: restKcal }}>
+          <span className="meal-energy__bracket-label">運動しない日</span>
+        </span>
+        <span className="meal-energy__maint-cut meal-energy__maint-cut--gap" />
+        {movingKcal > 0 && (
+          <span className="meal-energy__bracket meal-energy__bracket--moving" style={{ flexGrow: movingKcal }}>
+            <span className="meal-energy__bracket-label">運動</span>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function EnergyPanel({
+  energy,
   apiFetch,
   featureId,
   personId,
@@ -132,49 +253,36 @@ export function EnergyPanel({
   today,
   goalHref,
   weightHref,
-}: Pick<FeatureScreenProps, "apiFetch"> & { featureId: string; personId: number; date: string; today: string; goalHref: string; weightHref: string }) {
-  const [state, setState] = useState<EnergyState | null>(null);
-  const [error, setError] = useState<string | null>(null);
+}: Pick<FeatureScreenProps, "apiFetch"> & {
+  energy: Energy;
+  featureId: string;
+  personId: number;
+  date: string;
+  today: string;
+  goalHref: string;
+  weightHref: string;
+}) {
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    setError(null);
-    void (async () => {
-      try {
-        const response = await apiFetch(`/energy?person=${personId}&date=${date}`);
-        const next = (await response.json()) as EnergyState;
-        if (!cancelled) setState(next);
-      } catch (e) {
-        if (!cancelled) setError(errorText(e));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [apiFetch, personId, date]);
-
-  // 前の人・日の値は出さない(読み込みが終わるまで、場所だけ取る)
-  const ready = state !== null && state.personId === personId && state.date === date;
+  const state = energy.state;
   const isToday = date === today;
   const day = isToday ? "今日" : "この日";
   const settingsHref = `${featureSettingsPath(featureId)}#meal-mets`;
 
   const toggleExercise = async () => {
-    if (!ready) return;
+    if (!state) return;
     setBusy(true);
     try {
       const response = await apiFetch("/exercise", { method: "PUT", body: JSON.stringify({ personId, date, done: !state.exercised }) });
-      setState((await response.json()) as EnergyState);
-      setError(null);
+      energy.setState((await response.json()) as EnergyState);
+      energy.setError(null);
     } catch (e) {
-      setError(errorText(e));
+      energy.setError(errorText(e));
     } finally {
       setBusy(false);
     }
   };
 
-  const exercised = ready && state.exercised;
+  const exercised = !!state?.exercised;
   const band = (
     <section className="meal-slot meal-slot--exercise" aria-label="筋トレ">
       <div className="meal-slot__band">
@@ -186,22 +294,25 @@ export function EnergyPanel({
           className={exercised ? "meal-slot__record meal-slot__record--on" : "meal-slot__record"}
           aria-pressed={exercised}
           aria-label={`${day}に筋トレした`}
-          disabled={!ready || busy}
+          disabled={!state || busy}
           onClick={() => void toggleExercise()}
         >
           {exercised ? "✓ した" : "した"}
         </button>
-        <span className="meal-slot__kcal">{exercised && state.exercise.kcal !== null ? `${kcal(state.exercise.kcal)}kcal` : ""}</span>
+        <span className="meal-slot__kcal">{exercised && state?.exercise.kcal != null ? `${kcal(state.exercise.kcal)}kcal` : ""}</span>
       </div>
     </section>
   );
 
-  if (error && !state) return <p className="meal-error">消費カロリーを読み込めませんでした: {error}</p>;
-  if (!ready)
+  if (!state)
     return (
       <>
         {band}
-        <section className="panel meal-energy meal-energy--loading" aria-busy="true" />
+        {energy.error ? (
+          <p className="meal-error">消費カロリーを読み込めませんでした: {energy.error}</p>
+        ) : (
+          <section className="panel meal-energy meal-energy--loading" aria-busy="true" />
+        )}
       </>
     );
 
@@ -210,109 +321,59 @@ export function EnergyPanel({
   const measured = state.measured;
   const ex = state.exercise;
   const base = state.base;
-  const est = state.dayEstimate;
   const bmrKcal = state.bmr.kcal;
-  // 基礎代謝が、運動しない日の維持カロリーより大きいとき(記録が少ない・式が合わない)は、分けずに1本で出す
-  const splitBmr = bmrKcal !== null && base.status === "ok" && bmrKcal <= base.kcal;
-
-  // 1. その日: 食べた − 使った
-  const walkNote = a?.steps != null ? `(${steps(a.steps)}歩)` : undefined;
-  const parts: Part[] =
-    est !== null
-      ? [
-          ...(splitBmr
-            ? [
-                { key: "bmr" as const, label: "基礎代謝", kcal: bmrKcal! },
-                { key: "life" as const, label: "生活", kcal: est.base - bmrKcal! },
-              ]
-            : [{ key: "life" as const, label: "基礎代謝+生活", kcal: est.base }]),
-          { key: "walk", label: "歩行", kcal: est.walking, note: walkNote },
-          { key: "exercise", label: "筋トレ", kcal: est.exercise },
-        ]
-      : [];
-  const ate = state.intake !== null && state.intake > 0 ? state.intake : null;
-  const diff = est !== null && ate !== null ? ate - est.kcal : null;
-  const goalGap = est !== null && state.goalKcal !== null ? state.goalKcal - est.kcal : null;
 
   const measuredMissing =
     measured.status === "too_few_records"
       ? `食事の記録が ${measured.needed} 日分たまると出ます(いま ${measured.recordedDays} 日)`
       : measured.status === "too_few_weights"
         ? "体重の記録が足りません(7日以上あけて2日分以上)"
-        : null;
+        : "体重を記録すると出ます";
 
-  const todayNote = [
-    est !== null ? `「使った」は${day}1日分の見込み` : null,
-    isToday ? (a ? `歩数は ${time(a.updatedAt)} に届いた分まで` : state.receivesSteps ? "歩数はまだ届いていません" : null) : null,
-    ate === null && state.intake !== null ? `${day}の食事の記録はまだありません` : null,
-  ]
-    .filter(Boolean)
-    .join("。");
+  const rest = base.status === "ok" ? baseParts(state, base.kcal) : [];
+  const moving: Part[] =
+    base.status === "ok"
+      ? [
+          { key: "walk", label: "歩行", kcal: base.walkAvg },
+          {
+            key: "exercise",
+            label: "筋トレ",
+            kcal: base.exerciseAvg,
+            note: base.exerciseDays > 0 && ex.kcal !== null ? `(週${(base.exerciseDays / 4).toFixed(1)}回 × ${kcal(ex.kcal)})` : undefined,
+          },
+        ]
+      : [];
 
   const preset = EXERCISE_METS_PRESETS.find((p) => p.mets === ex.mets);
 
   return (
     <>
       {band}
-      <section className="panel meal-energy" aria-label="消費カロリー">
-        <h2 className="meal-energy__title">消費カロリー</h2>
-        {error && <p className="meal-error">{error}</p>}
-
-        {/* 1. その日 */}
-        <p className="meal-energy__day">
-          {day}({monthDay(date)}
-          {state.exercised ? "・筋トレした日" : ""})
-        </p>
-        {diff !== null && (
-          <div className="meal-energy__diff">
-            <strong className={diff < 0 ? "meal-energy__diff-value meal-energy__diff-value--less" : "meal-energy__diff-value meal-energy__diff-value--more"}>
-              {signed(diff)}
-              <small> kcal</small>
-            </strong>
-            <span className="meal-energy__pace">1週間で {weeklyKg(diff)} kg ペース</span>
-          </div>
-        )}
-        {est !== null ? (
-          <Bars intake={ate} parts={parts} />
-        ) : (
-          <p className="meal-energy__missing">
-            {measuredMissing ?? "体重の記録が無いので出せません"}
-            {state.maintenance !== null ? "。それまでは下の標準的な維持カロリーを参考に" : ""}
-            {ate !== null ? `(${day}食べた量 ${kcal(ate)} kcal)` : ""}
-          </p>
-        )}
-        {todayNote && <p className="meal-energy__note">{todayNote}。</p>}
-        {goalGap !== null && (
-          <p className="meal-energy__note">
-            目標 {kcal(state.goalKcal!)} kcal どおり食べると {signed(goalGap)} kcal(1週間で {weeklyKg(goalGap)} kg)
-          </p>
-        )}
-
-        {/* 2. 維持カロリー */}
-        <h3 className="meal-energy__sub">維持カロリー(これを食べると体重が変わらない量)</h3>
+      <section className="panel meal-energy" aria-label="維持カロリー">
+        <h2 className="meal-energy__title">維持カロリー</h2>
+        <p className="meal-energy__lead">これを食べると体重が変わらない量(1日あたり)</p>
+        {energy.error && <p className="meal-error">{energy.error}</p>}
         {base.status === "ok" && measured.status === "ok" ? (
-          <div className="meal-energy__boxes">
-            <Box
-              label="運動しない日"
-              value={base.kcal}
-              note={splitBmr ? `基礎代謝 ${kcal(bmrKcal!)} + 生活 ${kcal(base.kcal - bmrKcal!)}` : "基礎代謝 + 生活"}
-            />
-            <Box
-              label="運動込み(4週の平均)"
-              value={measured.kcal}
-              note={
-                <>
-                  + 歩行 {kcal(base.walkAvg)} + 筋トレ {kcal(base.exerciseAvg)}
-                  {base.exerciseDays > 0 && ex.kcal !== null && (
-                    <>
-                      <br />
-                      (週{(base.exerciseDays / 4).toFixed(1)}回 × {kcal(ex.kcal)})
-                    </>
-                  )}
-                </>
-              }
-            />
-          </div>
+          <>
+            <div className="meal-energy__stats">
+              <div>
+                <span>運動しない日</span>
+                <strong>
+                  {kcal(base.kcal)}
+                  <small> kcal</small>
+                </strong>
+              </div>
+              <div>
+                <span>運動込み(4週の平均)</span>
+                <strong>
+                  {kcal(measured.kcal)}
+                  <small> kcal</small>
+                </strong>
+              </div>
+            </div>
+            <MaintenanceBar rest={rest} moving={moving} />
+            <Legend parts={[...rest, ...moving]} />
+          </>
         ) : (
           <p className="meal-energy__missing">
             {state.maintenance !== null ? (
@@ -320,11 +381,10 @@ export function EnergyPanel({
                 標準的な維持カロリー <b>{kcal(state.maintenance)} kcal</b>(基礎代謝 × {state.activityFactor}・活動レベル「{level.label}」)。
               </>
             ) : null}
-            記録から出す値は、{measuredMissing ?? "体重を記録すると出ます"}
+            記録から出す値は、{measuredMissing}
           </p>
         )}
 
-        {/* 3. 筋トレ1回の式・くわしく */}
         <div className="meal-energy__foot">
           <p>
             筋トレ1回 {ex.kcal !== null ? `${kcal(ex.kcal)} kcal` : ""} = ({ex.mets} メッツ − 1) × {hours(ex.minutes)} ×{" "}
@@ -368,17 +428,13 @@ export function EnergyPanel({
                 )}
                 1,000歩 ≒ {MINUTES_PER_1000_STEPS}分・{WALKING_METS}メッツ(「健康づくりのための身体活動・運動ガイド2023」)から、休んでいるときの1メッツ分を除いた
                 {WALKING_EXTRA_METS}メッツ × 時間 × 体重。
-                {a
-                  ? [
-                      a.distanceKm != null ? `${a.distanceKm.toFixed(1)} km` : null,
-                      a.activeKcal != null ? `アクティブエネルギー ${kcal(a.activeKcal)} kcal(計算には使っていません)` : null,
-                      state.stepsAvg7 !== null ? `前の7日の平均 ${steps(state.stepsAvg7)} 歩` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" ・ ")
-                  : state.stepsAvg7 !== null
-                    ? `前の7日の平均 ${steps(state.stepsAvg7)} 歩`
-                    : ""}
+                {[
+                  a?.distanceKm != null ? `${a.distanceKm.toFixed(1)} km` : null,
+                  a?.activeKcal != null ? `アクティブエネルギー ${kcal(a.activeKcal)} kcal(計算には使っていません)` : null,
+                  state.stepsAvg7 !== null ? `前の7日の平均 ${steps(state.stepsAvg7)} 歩` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" ・ ")}
               </Detail>
               <Detail label="基礎代謝">
                 {bmrKcal !== null ? (
