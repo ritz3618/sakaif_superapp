@@ -1047,7 +1047,7 @@
   display: flex;
   gap: 6px;
   overflow-x: auto;
-  margin-bottom: 6px;
+  margin: 8px 0 6px;
   scrollbar-width: none;
 }
 
