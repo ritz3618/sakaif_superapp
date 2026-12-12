@@ -2,12 +2,21 @@
  * 各機能の画面の外枠。共通ヘッダーの下に、機能の画面を読み込んで表示する。
  * 左上の戻るボタン(引き継ぎメモ 14 節): 機能のトップ → ホーム、機能の設定・機能の中の画面 → 機能のトップ。
  * 機能の中の画面は、useBackLink で戻り先を変えられる。
+ * 機能の設定画面には「この機能をホーム画面に追加」を置き、押すと機能のトップの上に手順を出す(2026-12-12)。
  */
-import { Component, lazy, Suspense, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import {
+  addToHomeGuidePath,
+  hasAddToHomeParam,
+  shouldShowAddToHomeGuide,
+  withoutAddToHomeParam,
+} from "../shared/add-to-home";
 import { FEATURE_SETTINGS_SUBPATH, featureSettingsPath, headerLinkIconId, type FeatureMeta } from "../shared/feature";
+import { AddToHomeGuide } from "./AddToHomeGuide";
 import { apiFetch } from "./api";
 import type { FeatureScreenProps } from "./feature-api";
 import { BackLinkContext, type BackTarget } from "./back-link";
+import { isStandalone } from "./device";
 import { Header, HOME_BACK, type BackLink } from "./Header";
 import { Link } from "./router";
 import { SettingsSections } from "./settings/SettingsSections";
@@ -43,6 +52,28 @@ class ScreenErrorBoundary extends Component<{ children: ReactNode }, { error: st
   }
 }
 
+/** 設定画面のボタンから来たかの印(ホーム画面のアイコンから開いているときに、案内を出すかの判断に使う) */
+const ADD_TO_HOME_FLAG = "sabu6.addToHome";
+
+function markOpenedFromSettings(): void {
+  try {
+    sessionStorage.setItem(ADD_TO_HOME_FLAG, "1");
+  } catch {
+    // 保存できない環境では、印を付けないだけ
+  }
+}
+
+/** 印を読み、読んだら消す */
+function takeOpenedFromSettings(): boolean {
+  try {
+    const value = sessionStorage.getItem(ADD_TO_HOME_FLAG) === "1";
+    sessionStorage.removeItem(ADD_TO_HOME_FLAG);
+    return value;
+  } catch {
+    return false;
+  }
+}
+
 function Empty(_props: FeatureScreenProps) {
   return null;
 }
@@ -67,6 +98,7 @@ export function FeatureShell({
   );
   const subPath = path.slice(`/${feature.id}`.length) || "/";
   const [override, setOverride] = useState<BackTarget | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
   const featureLabel = feature.shortName ?? feature.name;
   const featureTop: BackLink = feature.kind === "internal" ? { label: featureLabel, href: `/${feature.id}/` } : HOME_BACK;
   const featureApi = useMemo(
@@ -77,6 +109,18 @@ export function FeatureShell({
   // 設定や通知がある機能は、右上に、その機能の設定画面への入口を出す
   const hasSettings = (feature.settings?.length ?? 0) > 0 || (feature.notifications?.length ?? 0) > 0;
   const onSettings = subPath === FEATURE_SETTINGS_SUBPATH;
+
+  // 案内の印が付いた URL で機能のトップを開いたら、手順を出し、印は URL からすぐ消す
+  useEffect(() => {
+    if (subPath !== "/") {
+      setGuideOpen(false);
+      return;
+    }
+    const { pathname, search, hash } = window.location;
+    if (!hasAddToHomeParam(search)) return;
+    if (shouldShowAddToHomeGuide(isStandalone(), takeOpenedFromSettings())) setGuideOpen(true);
+    window.history.replaceState(null, "", `${pathname}${withoutAddToHomeParam(search)}${hash}`);
+  }, [subPath]);
 
   if (onSettings) {
     return (
@@ -94,6 +138,19 @@ export function FeatureShell({
               </div>
             </Suspense>
           </ScreenErrorBoundary>
+          {feature.kind === "internal" && (
+            <section className="panel">
+              <h2>ホーム画面</h2>
+              <ul className="link-list">
+                <li>
+                  <Link href={addToHomeGuidePath(feature.id)} onClick={markOpenedFromSettings}>
+                    この機能をホーム画面に追加
+                  </Link>
+                  <span className="note">「{featureLabel}」だけのアイコンを、iPhone のホーム画面に置く手順です。</span>
+                </li>
+              </ul>
+            </section>
+          )}
         </main>
       </div>
     );
@@ -117,6 +174,7 @@ export function FeatureShell({
       />
       {/* data-feature と --feature-color で、機能ごとの見た目の調整を、この機能の画面の中だけに限る */}
       <main className="feature" data-feature={feature.id} style={{ ["--feature-color" as string]: feature.color }}>
+        {guideOpen && subPath === "/" && <AddToHomeGuide feature={feature} onClose={() => setGuideOpen(false)} />}
         <BackLinkContext.Provider value={setOverride}>
           <ScreenErrorBoundary key={subPath}>
             <Suspense fallback={<p className="message">読み込み中…</p>}>

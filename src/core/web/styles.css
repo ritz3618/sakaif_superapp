@@ -1401,6 +1401,46 @@ button.button--small {
   overflow-wrap: anywhere;
 }
 
+/* 機能をホーム画面に追加する手順(機能のトップの上に出す) */
+.add-home {
+  border-color: var(--feature-color, var(--accent));
+}
+
+.add-home__steps {
+  margin: 6px 0 8px;
+  padding-left: 1.4em;
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.add-home__steps li {
+  margin-bottom: 8px;
+}
+
+.add-home__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  margin-right: 2px;
+}
+
+.add-home__icon {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: middle;
+}
+
+.add-home__url {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 .widget-url {
   overflow-wrap: anywhere;
 }
