@@ -492,6 +492,8 @@ select {
 }
 
 select {
+  /* iPhone の Safari は、16px より小さい入力欄に触れると画面を拡大する(戻らない)。入力欄はすべて 16px 以上にする */
+  font-size: 16px;
   background: var(--surface);
   color: var(--text);
   border-color: var(--border);
@@ -613,6 +615,10 @@ button:disabled {
 input[type="time"],
 input[type="date"],
 input[type="text"],
+input[type="search"],
+input[type="email"],
+input[type="url"],
+input[type="tel"],
 input[type="number"],
 input[type="password"] {
   font: inherit;
@@ -623,6 +629,12 @@ input[type="password"] {
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
+}
+
+/* 複数行の入力欄も 16px(iPhone の Safari が拡大しないように) */
+textarea {
+  font: inherit;
+  font-size: 16px;
 }
 
 .time-range {
