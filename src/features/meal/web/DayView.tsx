@@ -20,7 +20,7 @@ import { entryNutrients, sumEntries } from "../shared/nutrition";
 import { EXPORT_DELAY_DAYS, EXPORT_SHORTCUT_NAME, exportOneProblem, exportShortcutUrl, importedNutrients } from "../shared/health";
 import type { DayState, Entry, SlotId } from "../shared/types";
 import { BulkBar } from "./BulkBar";
-import { addDays, dayTitle, grams, kcal, slotForNow } from "./format";
+import { addDays, dayTitle, errorText, grams, kcal, slotForNow } from "./format";
 import { Summary } from "./Summary";
 import { EnergyBalance, EnergyPanel, useEnergy } from "./EnergyPanel";
 import { SlotIcon } from "./SlotIcon";
@@ -465,7 +465,7 @@ export function DayView({
           weekAverage={state.weekAverage}
           balance={<EnergyBalance energy={energy} intake={intake.kcal} isToday={state.date === state.today} />}
         />
-        <HealthNote state={state} />
+        <HealthNote state={state} apiFetch={apiFetch} onChanged={onChanged} />
         <Saburo state={state} />
         {notice && (
           <p className="message meal-notice" role="status">
@@ -616,10 +616,17 @@ export function DayView({
   );
 }
 
+/** ヘルスケアに書いた日時(「12/13 20:05」) */
+const sentWhen = (iso: string) =>
+  new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+
 /**
  * ヘルスケアとのやりとり(2026-12-10): 取り込んだ合計(読むだけ)と、ヘルスケアに書いたあとの直しの知らせ。
+ * 2026-12-13(ユーザー指定): 書いた日には「書いた覚えを取り消す」を出す(ショートカットの設定の誤りなどで、正しく書けなかった日を書き直せるように)。
  */
-function HealthNote({ state }: { state: DayState }) {
+function HealthNote({ state, apiFetch, onChanged }: { state: DayState } & Pick<FeatureScreenProps, "apiFetch"> & { onChanged(state: DayState): void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   // 古い版が保存した1日の状態には health が無い(読み直すまでのあいだ、何も出さない)
   if (!state.health) return null;
   const { imported, sent, exportFrom } = state.health;
@@ -628,7 +635,26 @@ function HealthNote({ state }: { state: DayState }) {
   // 今すぐヘルスケアに書く(自分の、終わった日で、まだ書いていない日。2日後の朝を待たずに書きたいとき。ユーザー指定)
   const self = state.people.find((p) => p.id === state.personId)?.isSelf ?? false;
   const canSend = self && !sent && !used && exportFrom !== null && exportOneProblem(state.date, state.today, exportFrom) === null;
-  if (!shown && !(sent && sent.gap !== null) && !canSend) return null;
+  const canUndo = self && !!sent;
+  if (!shown && !canUndo && !canSend) return null;
+  const undo = async () => {
+    if (
+      !window.confirm(
+        "この日をヘルスケアに書いた覚えを取り消して、もう一度書けるようにします。\n\nヘルスケアに書いた値は消えません。正しく書けていなかった値は、先にヘルスケアのアプリで消してください(消さずにもう一度書くと、二重になります)。\n\n取り消しますか?",
+      )
+    )
+      return;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await apiFetch(`/health/sent?date=${state.date}`, { method: "DELETE" });
+      onChanged((await response.json()) as DayState);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <section className="panel meal-health" aria-label="ヘルスケアの食事のデータ">
       {shown && (
@@ -666,6 +692,17 @@ function HealthNote({ state }: { state: DayState }) {
           {sent.gap > 0 ? "多い" : "少ない"}です(ヘルスケアには一度しか書きません。合わせるときは、ヘルスケアのアプリで直してください)
         </p>
       )}
+      {canUndo && sent && (
+        <div className="meal-health__sent">
+          <p className="note">
+            ヘルスケアに書いた日です({sentWhen(sent.sentAt)} ・ {kcal(sent.kcal)} kcal)。
+          </p>
+          <button type="button" className="meal-link-button" disabled={busy} onClick={() => void undo()}>
+            書いた覚えを取り消す
+          </button>
+        </div>
+      )}
+      {error && <p className="message message--error">{error}</p>}
     </section>
   );
 }

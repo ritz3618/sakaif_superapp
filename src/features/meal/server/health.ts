@@ -152,6 +152,14 @@ export async function markExported(db: D1Database, personId: number, days: reado
   );
 }
 
+/**
+ * 書いた覚えを取り消す(1日の画面のボタン。2026-12-13 ユーザー指定)。
+ * ショートカットの設定の誤りなどで、ヘルスケアに正しく書けなかった日を、もう一度書けるようにする。ヘルスケアの値は消えない
+ */
+export async function unmarkExported(db: D1Database, personId: number, date: string): Promise<void> {
+  await db.prepare("DELETE FROM meal_health_sent WHERE person_id = ? AND date = ?").bind(personId, date).run();
+}
+
 /** その日に書いた値(書いていなければ null) */
 export async function sentOn(db: D1Database, personId: number, date: string): Promise<{ kcal: number; sentAt: string } | null> {
   const row = await db.prepare("SELECT kcal, sent_at FROM meal_health_sent WHERE person_id = ? AND date = ?").bind(personId, date).first<{ kcal: number; sent_at: string }>();

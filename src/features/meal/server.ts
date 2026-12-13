@@ -19,6 +19,7 @@
  *   手順5(体重): GET /weights?person=&from=&to=・POST /weights・DELETE /weights/:id(手入力と一覧)、GET /trend?person=&days=(グラフ)。
  *   GET /keys・POST /keys/:purpose・DELETE /keys/:purpose(Access の外の口の合言葉。weight = 体重のショートカット、mcp = Claude のコネクタ)
  *   GET /health・PUT /health/export-from・DELETE /health/intake(ヘルスケアとのやりとりの状態・書き始める日・取り込んだ分を消す。自分の分)
+ *   DELETE /health/sent?date=(その日をヘルスケアに書いた覚えを取り消す。もう一度書けるようにする。自分の分。1日の画面の状態を返す)
  *   POST /health/sheet(スプレッドシートの食事の記録を貼り付けて取り込む。1日の合計と筋トレの日。自分の分)
  *   手順6: PUT /goal は mode(free / pro)と template(プロモードのテンプレート)も受け取る。
  * Access の外の口(/api/open/<機能ID>/。合言葉を Authorization: Bearer で送る):
@@ -56,6 +57,7 @@ import {
   pendingExportOne,
   saveHealthIntake,
   setExportFrom,
+  unmarkExported,
 } from "./server/health";
 import { ackText, INTAKE_SAMPLES_MAX, isIntakeType, parseAck, parseIntakeSamples } from "./shared/health";
 import { parseSheet, sheetSummary } from "./shared/sheet-import";
@@ -840,6 +842,17 @@ export default defineFeatureServer({
       if (!self) return c.json({ error: "記録する人が見つかりません" }, 404);
       await deleteHealthIntake(ctx.db, self.id);
       return c.json(await healthStatus(ctx));
+    });
+
+    // その日をヘルスケアに書いた覚えを取り消す(もう一度書けるようにする。ヘルスケアの値は消えない。2026-12-13)
+    app.delete("/health/sent", async (c) => {
+      const ctx = featureContext(c);
+      const date = c.req.query("date") ?? "";
+      if (!isDate(date)) return c.json({ error: "日付の形式が正しくありません" }, 400);
+      const self = (await peopleFor(ctx)).find((p) => p.isSelf);
+      if (!self) return c.json({ error: "記録する人が見つかりません" }, 404);
+      await unmarkExported(ctx.db, self.id, date);
+      return c.json(await buildDay(ctx, date, self.id));
     });
 
     // ---- Access の外の口の合言葉(人ごと。作った直後に1回だけ返す) ----

@@ -198,6 +198,13 @@ describe("ヘルスケアに書く", () => {
     expect((await open<ExportResponse>(`/health-export?date=${yesterday}`)).body.message).toMatch("もう");
     expect((await open<ExportResponse>("/health-export")).body.days).toEqual([]);
     expect((await api<DayState>(`/day?date=${yesterday}`)).health.sent).toMatchObject({ kcal: 700, gap: null });
+
+    // 書いた覚えを取り消すと、もう一度書ける(ショートカットの設定の誤りで、正しく書けなかったとき。2026-12-13)
+    const undone = await api<DayState>(`/health/sent?date=${yesterday}`, "DELETE");
+    expect(undone.health.sent).toBeNull();
+    expect(undone.date).toBe(yesterday);
+    expect((await open<ExportResponse>(`/health-export?date=${yesterday}`)).body.days.map((d) => d.date)).toEqual([yesterday]);
+    expect((await api<HealthStatus>("/health")).export.days).toBe(0);
   });
 });
 
