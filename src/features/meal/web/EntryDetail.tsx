@@ -1,7 +1,8 @@
 /**
  * 記録の詳細「メニューの栄養素」(/<機能ID>/entry/<id>/。カロミルの記録の詳細に合わせる。13-3)。
  * 上から: ブランド・名前・栄養素 → 食べた量を変更 → 食べた時間を変更(日付と食事区分のボタン、「10時頃」)→ 備考 → 出典 → 削除する・更新する。
- * 左上の × で、変えずに1日の画面へ戻る。
+ * 左上の × で、変えずに1日の画面へ戻る。戻るときは、その記録の食事区分のところまで送る(2026-12-13 ユーザー指定)。
+ * 削除する・更新するのボタンは、画面の下に付けておく(下までスクロールしなくても押せる。2026-12-13 ユーザー指定)。
  */
 import { useEffect, useState } from "react";
 import { navigate, useBackLink, type FeatureScreenProps } from "../../../core/web/feature-api";
@@ -76,22 +77,23 @@ export function EntryDetail({
   }, [apiFetch, entryId]);
 
   // 左上の戻るボタンは、この記録の日の画面へ(読み込むまでは機能のトップ)
-  useBackLink(detail ? { href: dayHref(featureId, detail.date, detail.personId) } : null);
+  useBackLink(detail ? { href: dayHref(featureId, detail.date, detail.personId, detail.slot) } : null);
   if (!detail) return error ? <p className="message message--error">{error}</p> : <p className="message">読み込み中…</p>;
-  const back = dayHref(featureId, detail.date, detail.personId);
+  const back = dayHref(featureId, detail.date, detail.personId, detail.slot);
   const food = detail.food;
   // 記録の名前は「名前(ブランド)」の写し。ブランドは食品から出す
   const brand = food?.brand ?? null;
   const name = brand && detail.name.endsWith(`(${brand})`) ? detail.name.slice(0, -(brand.length + 2)) : detail.name;
   const hours = time && !HOURS.includes(time) ? [...HOURS, time].sort() : HOURS;
 
-  const send = async (init: RequestInit) => {
+  // 戻る先の食事区分: 更新したら、直したあとの区分(削除したら、もとの区分)
+  const send = async (init: RequestInit, nextSlot: SlotId) => {
     setBusy(true);
     try {
       const response = await apiFetch(`/entries/${entryId}`, init);
       const state = (await response.json()) as DayState;
       onChanged(state);
-      navigate(dayHref(featureId, state.date, state.personId));
+      navigate(dayHref(featureId, state.date, state.personId, nextSlot));
     } catch (e) {
       setError(errorText(e));
       setBusy(false);
@@ -178,13 +180,13 @@ export function EntryDetail({
       </section>
 
       {error && <p className="message message--error">{error}</p>}
-      <div className="meal-actions">
+      <div className="meal-actions meal-actions--sticky">
         <button
           type="button"
           className="button--secondary meal-danger"
           disabled={busy}
           onClick={() => {
-            if (window.confirm(`${shortDate(detail.date)}の「${detail.name}」の記録を削除しますか?`)) void send({ method: "DELETE" });
+            if (window.confirm(`${shortDate(detail.date)}の「${detail.name}」の記録を削除しますか?`)) void send({ method: "DELETE" }, detail.slot);
           }}
         >
           削除する
@@ -192,7 +194,7 @@ export function EntryDetail({
         <button
           type="button"
           disabled={busy}
-          onClick={() => void send({ method: "PATCH", body: JSON.stringify({ ratio, date, slot, time: time || null, note }) })}
+          onClick={() => void send({ method: "PATCH", body: JSON.stringify({ ratio, date, slot, time: time || null, note }) }, slot)}
         >
           更新する
         </button>
