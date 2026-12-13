@@ -279,6 +279,10 @@ export function WidgetPage() {
               <strong>Scriptable</strong> の長方形を選びます。置いた枠をもう一度押して、<strong>Script</strong> で <strong>SABU6</strong> を選びます。
             </li>
             <li>
+              <strong>パネルを置く</strong>: 同じように Scriptable のウィジェットを置き、<strong>Script</strong> を SABU6 にして、<strong>Parameter</strong> に
+              パネルの名前(下の「ウィジェットに出るもの」。食事記録なら <strong>食事</strong>)を書きます。ホーム画面の中サイズがおすすめです。小・ロック画面の丸・長方形・時計の上の1行にも置けます。
+            </li>
+            <li>
               <strong>グラフを置く</strong>: 同じように Scriptable のウィジェットを置き、<strong>Script</strong> を SABU6 にして、<strong>Parameter</strong> に
               グラフの名前(下の「ウィジェットに出るもの」)を書きます。ホーム画面の中サイズがおすすめです。ロック画面の長方形にも置けます。
             </li>
@@ -443,6 +447,18 @@ export function WidgetPage() {
               </li>
             ))}
           </ol>
+          {state && state.panels.length > 0 && (
+            <>
+              <h3>パネル(Parameter に書く名前)</h3>
+              <ul className="widget-steps">
+                {state.panels.map((panel) => (
+                  <li key={panel.label}>
+                    <strong>{panel.label}</strong>({panel.featureName})
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           {state && state.charts.length > 0 && (
             <>
               <h3>グラフ(Parameter に書く名前)</h3>

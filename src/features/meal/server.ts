@@ -105,6 +105,7 @@ import {
   type FoodInput,
 } from "./server/repo";
 import { buildDay, isDate, peopleFor } from "./server/service";
+import { mealPanel } from "./server/widget";
 
 const MAX_NAME = 60;
 const MAX_PERSON_NAME = 12;
@@ -1106,6 +1107,11 @@ export default defineFeatureServer({
     async run(ctx) {
       await runImports(ctx.db, async () => (await import("./server/mext-data")).MEXT_TSV);
     },
+  },
+
+  /** iPhone のウィジェットの「食事」パネル(Parameter に「食事」。自分の今日の分。2026-12-13。server/widget.ts) */
+  async widget(ctx, now) {
+    return { panels: [mealPanel(await buildDay(ctx, null, null, now))] };
   },
 
   /** ホームのカード: 今日の自分の残りカロリー(カードの幅に収まるよう短く) */

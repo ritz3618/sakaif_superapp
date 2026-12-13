@@ -72,6 +72,11 @@ export function nowTime(): string {
   return new Date(Date.now() + 9 * 3_600_000).toISOString().slice(11, 16);
 }
 
+/** 今日の日付(日本時間) */
+export function todayJst(): string {
+  return new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+}
+
 /** 今の時刻に合う食事区分(朝食の画面から開いたときなどの初期値に使う) */
 export function slotForNow(): SlotId {
   const hour = Number(nowTime().slice(0, 2));

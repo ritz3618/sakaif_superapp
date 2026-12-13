@@ -134,10 +134,11 @@ export function validateFeatures(features: readonly FeatureMeta[]): string[] {
   const sources = new Map<string, string>();
   const chartLabels = new Map<string, string>();
   for (const f of features) {
-    for (const chart of f.widget?.charts ?? []) {
-      const owner = chartLabels.get(chart.label);
-      if (owner) errors.push(`ウィジェットのグラフの名前「${chart.label}」を、機能 "${owner}" と "${f.id}" の両方が使っています`);
-      chartLabels.set(chart.label, f.id);
+    // グラフとパネルは、どちらも Parameter に名前を書いて選ぶので、名前は全部を通して一意にする
+    for (const def of [...(f.widget?.charts ?? []), ...(f.widget?.panels ?? [])]) {
+      const owner = chartLabels.get(def.label);
+      if (owner) errors.push(`ウィジェットのグラフ・パネルの名前「${def.label}」を、機能 "${owner}" と "${f.id}" の両方が使っています`);
+      chartLabels.set(def.label, f.id);
     }
     for (const ds of f.dataSources ?? []) {
       if (!DATA_SOURCE_PATTERN.test(ds.id)) errors.push(`機能 "${f.id}" の共通データの名前 "${ds.id}" は英小文字で始めてください`);

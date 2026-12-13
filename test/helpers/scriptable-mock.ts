@@ -73,7 +73,7 @@ class Rect {
 
 class MockImage {
   constructor(
-    readonly kind: "drawing" | "photo",
+    readonly kind: "drawing" | "photo" | "symbol",
     readonly svg = "",
     readonly size = new Size(0, 0),
   ) {}
@@ -82,6 +82,18 @@ class MockImage {
   }
   static fromData() {
     return new MockImage("photo");
+  }
+}
+
+/** SF Symbols(名前だけ覚える。HTML では名前の文字で代わりに描く) */
+class SFSymbol {
+  constructor(readonly name: string) {}
+  static named(name: string) {
+    return new SFSymbol(name);
+  }
+  applyFont() {}
+  get image() {
+    return new MockImage("symbol", this.name);
   }
 }
 
@@ -218,6 +230,7 @@ class WidgetDate extends WidgetText {
 }
 class WidgetImage {
   imageSize?: Size;
+  tintColor?: AnyColor;
   cornerRadius = 0;
   resizable = false;
   url?: string;
@@ -302,6 +315,12 @@ class ListWidget extends WidgetStack {
   async presentAccessoryRectangular() {
     this.presented = "accessoryRectangular";
   }
+  async presentAccessoryCircular() {
+    this.presented = "accessoryCircular";
+  }
+  async presentAccessoryInline() {
+    this.presented = "accessoryInline";
+  }
 }
 
 /** ウィジェットの大きさ(6.1インチ級の iPhone。Apple の HIG の値) */
@@ -344,7 +363,14 @@ function elementHtml(e: Element, mode: Mode, now: number, accessory: boolean, pa
   }
   if (e instanceof WidgetSpacer) return e.length === null ? `<div style="flex:1 1 0"></div>` : `<div style="flex:none;${parent === "row" ? "width" : "height"}:${e.length}px"></div>`;
   if (e instanceof WidgetImage) {
-    if (e.image.kind === "drawing") return `<div style="width:100%">${e.image.svg}</div>`;
+    if (e.image.kind === "drawing") {
+      const w = e.imageSize?.width;
+      return `<div style="${w ? `width:${w}px;flex:none` : "width:100%"}">${e.image.svg}</div>`;
+    }
+    if (e.image.kind === "symbol") {
+      const s = e.imageSize?.width ?? 20;
+      return `<div title="${e.image.svg}" style="flex:none;width:${s}px;height:${s}px;border-radius:50%;background:${css(e.tintColor ?? new Color("#888888"), mode)}"></div>`;
+    }
     const s = e.imageSize?.width ?? 40;
     return `<div style="flex:none;width:${s}px;height:${s}px;border-radius:${e.cornerRadius}px;background:#c8e6c9;color:#2e7d32;font-size:10px;display:flex;align-items:center;justify-content:center">さぶろー</div>`;
   }
@@ -448,6 +474,7 @@ export async function runWidgetScript(
     Path,
     DrawContext,
     Image: MockImage,
+    SFSymbol,
     Request,
     FileManager: { local: () => fm },
     Keychain: { contains: (k: string) => keychain.has(k), get: (k: string) => keychain.get(k), set: (k: string, v: string) => keychain.set(k, v) },

@@ -12,6 +12,10 @@ export default defineFeature({
   kind: "internal",
   color: "#E07A2E",
   order: 110,
+  // iPhone のウィジェット: Scriptable のウィジェットの Parameter に「食事」と書くと、今日のカロリー・PFC と、食事区分のボタンを出す(2026-12-13 ユーザー要望)
+  widget: {
+    panels: [{ key: "today", label: "食事" }],
+  },
   settings: [
     {
       key: "kaloriApiKey",

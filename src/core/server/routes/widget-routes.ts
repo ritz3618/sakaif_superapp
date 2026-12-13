@@ -181,6 +181,7 @@ export async function buildWidgetResponse(
   const orders = new Map<string, number>();
   const charts: WidgetResponse["charts"] = [];
   const forecasts: WidgetResponse["forecasts"] = [];
+  const panels: NonNullable<WidgetResponse["panels"]> = [];
   const alerts: WidgetResponse["alerts"] = [];
   const headline: string[] = [];
   let line: { text: string; priority: number } | null = null;
@@ -202,6 +203,17 @@ export async function buildWidgetResponse(
       charts.push({ ...value, id: `${meta.id}.${value.key}`, label: def.label, path });
     }
     for (const f of data.forecasts ?? []) forecasts.push({ ...f, id: `${meta.id}.${f.key}`, path: `${path}${f.subPath ?? ""}` });
+    for (const value of data.panels ?? []) {
+      const def = meta.widget?.panels?.find((d) => d.key === value.key);
+      if (!def) continue;
+      panels.push({
+        ...value,
+        id: `${meta.id}.${value.key}`,
+        label: def.label,
+        path: `${path}${value.subPath ?? ""}`,
+        buttons: (value.buttons ?? []).slice(0, 6).map((b) => ({ ...b, path: `${path}${b.subPath}` })),
+      });
+    }
     for (const text of data.alerts ?? []) alerts.push({ text, path });
     headline.push(...(data.headline ?? []));
     for (const candidate of data.lines ?? []) {
@@ -226,6 +238,7 @@ export async function buildWidgetResponse(
     items,
     charts,
     forecasts,
+    panels,
     alerts,
     line: line?.text ?? null,
     character: version !== null ? { version } : null,
@@ -269,9 +282,12 @@ export const WIDGET_NAV_TTL_MS = 60 * 1000;
 
 const navKey = (userId: number) => `widget-nav:${userId}`;
 
-/** 開く画面のパス(「/」か「/英小文字…/」の形だけ。外のサイトへは移らない) */
+/**
+ * 開く画面のパス(「/」か「/英小文字…/」の形だけ。外のサイトへは移らない)。
+ * 後ろに「?slot=breakfast&person=1」のような検索の部分を付けてもよい(英数字と = & _ - . だけ。2026-12-13 食事のパネルのボタン)
+ */
 export function isWidgetNavPath(path: string): boolean {
-  return path === "/" || (/^\/[a-z0-9][a-z0-9/_-]*\/$/.test(path) && path.length <= 100 && !path.includes("//"));
+  return path === "/" || (/^\/[a-z0-9][a-z0-9/_-]*\/(\?[A-Za-z0-9=&_.-]*)?$/.test(path) && path.length <= 160 && !path.includes("//"));
 }
 
 /** 預かった画面を受け取る(1回だけ。古いものは捨てる) */
@@ -363,11 +379,13 @@ export function registerWidgetSettingsRoutes(app: Hono<AppBindings>, features: r
       .sort((a, b) => a.order - b.order)
       .map(({ featureName, label }) => ({ featureName, label }));
     const charts = withWidget.flatMap((f) => (f.widget?.charts ?? []).map((d) => ({ featureName: f.name, label: d.label })));
+    const panels = withWidget.flatMap((f) => (f.widget?.panels ?? []).map((d) => ({ featureName: f.name, label: d.label })));
     return c.json<WidgetSettingsResponse>({
       key: row ? { createdAt: row.created_at, lastUsedAt: row.last_used_at } : null,
       options: await readWidgetOptions(c.env.DB, user.id),
       items,
       charts,
+      panels,
       buttons: await readWidgetButtons(c.env.DB, user.id),
     });
   });
