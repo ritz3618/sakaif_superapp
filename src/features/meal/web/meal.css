@@ -2655,6 +2655,22 @@
   margin: 0;
 }
 
+/* ヘルスケアに書いた日: 書いた日時と「書いた覚えを取り消す」(2026-12-13) */
+.meal-health__sent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
+}
+
+.meal-health__sent .note {
+  margin: 0;
+}
+
+.meal-health > * + .meal-health__sent {
+  margin-top: 10px;
+}
+
 .meal-health-settings__row {
   display: flex;
   flex-wrap: wrap;
