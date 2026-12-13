@@ -20,7 +20,7 @@ export const MCP_MODERN_VERSIONS = ["2026-07-28"] as const;
 export const MCP_LEGACY_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"] as const;
 const ALL_VERSIONS: readonly string[] = [...MCP_MODERN_VERSIONS, ...MCP_LEGACY_VERSIONS];
 const ALLOWED_ORIGINS = ["https://claude.ai", "https://claude.com"];
-const SERVER_INFO = { name: "sabu6-meal", title: "SABU6 食事記録", version: "1.0.0" };
+const SERVER_INFO = { name: "sabu6-meal", title: "SABU6 サカミル", version: "1.0.0" };
 
 export interface McpTextResult {
   text: string;

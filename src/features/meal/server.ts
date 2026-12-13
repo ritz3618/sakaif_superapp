@@ -30,6 +30,8 @@
  *   POST /mcp(Claude のコネクタ。栄養成分表示の写真から読んだ値を、家族の食品に登録する)
  * 権限の差は設けない(13-2): 家族のだれの記録でも、ログインしている人が読み書きできる。
  */
+import { messages } from "./messages";
+import { runMealReminder } from "./server/reminder";
 import { defineFeatureServer, featureContext, jstDate, openFeatureContext, type FeatureRequestContext } from "../../core/server/feature-api";
 import { isSlotId, isValidRatio, PORTIONS_MAX, PROTEIN_PER_KG_MAX, PROTEIN_PER_KG_MIN, SERVINGS_MAX, SERVINGS_MIN, sumEntries } from "./shared/nutrition";
 import { normalizeBarcode } from "./shared/barcode";
@@ -262,6 +264,7 @@ async function entryDetail(ctx: FeatureRequestContext, id: number) {
 }
 
 export default defineFeatureServer({
+  messages,
   routes(app) {
     app.get("/day", async (c) => {
       const date = c.req.query("date") ?? null;
@@ -1070,7 +1073,7 @@ export default defineFeatureServer({
         count: days.length,
         ack: ackText(days),
         message: !from
-          ? "SABU6 の食事記録の設定で「ヘルスケアに書き始める日」を決めると、書き始めます"
+          ? "SABU6 のサカミルの設定で「ヘルスケアに書き始める日」を決めると、書き始めます"
           : days.length === 0
             ? "書く日はありません"
             : `${days.length}日分を書きます(${days[0]!.date}〜${days.at(-1)!.date})`,
@@ -1094,7 +1097,7 @@ export default defineFeatureServer({
     app.all("/mcp", async (c) => {
       const userId = await userForAccessKey(c.env.DB, "mcp", bearerKey(c.req.header("Authorization")));
       const ctx = userId === null ? null : await openFeatureContext(c, userId);
-      if (!ctx) return c.json({ jsonrpc: "2.0", error: { code: -32001, message: "合言葉が正しくありません(SABU6 の食事記録の設定で作った合言葉を、コネクタの API キーに入れてください)" } }, 401);
+      if (!ctx) return c.json({ jsonrpc: "2.0", error: { code: -32001, message: "合言葉が正しくありません(SABU6 のサカミルの設定で作った合言葉を、コネクタの API キーに入れてください)" } }, 401);
       return handleMcpRequest(c.req.raw, mealMcpTools(ctx, (raw) => foodInputOf(raw as Partial<FoodBody>)), MCP_INSTRUCTIONS);
     });
   },
@@ -1102,10 +1105,13 @@ export default defineFeatureServer({
   /**
    * 定期実行(5分おき): 食品成分表を、入っていなければ1回に1,000行ずつ入れる(約2,500行なので3回で終わる)。
    * 入れ終わったら、何もしない(問い合わせ1回だけ)。データは、取り込むときだけ読み込む。
+   * あわせて、21時以降に、3食の記録が無い人へ通知する(2026-12-13)。
    */
   scheduled: {
     async run(ctx) {
       await runImports(ctx.db, async () => (await import("./server/mext-data")).MEXT_TSV);
+      // 21時の「記録は済んだ？」(21時より前は何も読まない。server/reminder.ts)
+      await runMealReminder(ctx);
     },
   },
 

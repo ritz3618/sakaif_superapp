@@ -12,7 +12,7 @@ import type { McpTool } from "./mcp";
 import { getFood, insertFood, searchFoods, type FoodInput } from "./repo";
 
 export const MCP_INSTRUCTIONS =
-  "SABU6 の食事記録(家族の食品データベース)に、食品の栄養成分表示を登録するための道具です。" +
+  "SABU6 のサカミル(家族の食品データベース)に、食品の栄養成分表示を登録するための道具です。" +
   "使う人が栄養成分表示の写真を貼ったら、写真から名前・基準量(1袋・1個・100g など)・エネルギー(kcal)・たんぱく質・脂質・炭水化物を読み取り、" +
   "まず search_foods で同じ食品がないか確かめてください。そのうえで、読み取った値を表にしてチャットで見せ、" +
   "使う人が「OK」などと確認してから register_food を呼んでください。確認の前に登録してはいけません。" +
@@ -34,7 +34,7 @@ export function mealMcpTools(
       name: "search_foods",
       title: "家族の食品を探す",
       description:
-        "SABU6 の食事記録に登録済みの食品を、名前で探します(同じ食品を二重に登録しないため、register_food の前に使います)。" +
+        "SABU6 のサカミルに登録済みの食品を、名前で探します(同じ食品を二重に登録しないため、register_food の前に使います)。" +
         "Search the family's food database by name before registering a new food.",
       inputSchema: {
         type: "object",
@@ -90,7 +90,7 @@ export function mealMcpTools(
         const id = await insertFood(ctx.db, { ...input, kind: "photo" }, ctx.user.id);
         const food = await getFood(ctx.db, id);
         return {
-          text: `登録しました。\n${food ? foodLine(food) : input.name}\nSABU6 の食事記録で、食品を追加するときの検索とマイメニューに出ます(マイメニューで直せます)。`,
+          text: `登録しました。\n${food ? foodLine(food) : input.name}\nSABU6 のサカミルで、食品を追加するときの検索とマイメニューに出ます(マイメニューで直せます)。`,
         };
       },
     },

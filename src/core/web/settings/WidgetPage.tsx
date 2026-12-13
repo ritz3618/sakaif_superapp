@@ -280,7 +280,7 @@ export function WidgetPage() {
             </li>
             <li>
               <strong>パネルを置く</strong>: 同じように Scriptable のウィジェットを置き、<strong>Script</strong> を SABU6 にして、<strong>Parameter</strong> に
-              パネルの名前(下の「ウィジェットに出るもの」。食事記録なら <strong>食事</strong>)を書きます。ホーム画面の中サイズがおすすめです。小・ロック画面の丸・長方形・時計の上の1行にも置けます。
+              パネルの名前(下の「ウィジェットに出るもの」の「パネル」)を書きます。ホーム画面の中サイズがおすすめです。小・ロック画面の丸・長方形・時計の上の1行にも置けます。
             </li>
             <li>
               <strong>グラフを置く</strong>: 同じように Scriptable のウィジェットを置き、<strong>Script</strong> を SABU6 にして、<strong>Parameter</strong> に

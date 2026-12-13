@@ -165,7 +165,7 @@ export function WeightScreen({ apiFetch, featureId }: Pick<FeatureScreenProps, "
         </div>
         {person?.isSelf && (
           <p className="note">
-            iPhone のヘルスケアの体重を、ショートカットで毎朝送ることもできます(<Link href={featureSettingsPath(featureId)}>食事記録の設定</Link>)。
+            iPhone のヘルスケアの体重を、ショートカットで毎朝送ることもできます(<Link href={featureSettingsPath(featureId)}>サカミルの設定</Link>)。
           </p>
         )}
       </section>

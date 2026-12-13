@@ -8,13 +8,13 @@ import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 
 describe("機能レジストリ", () => {
-  it("ホームには、育児ログ・さぶーる(天気・気圧)・ストック管理・ダミー1〜5・食事記録の合計9個が、この順に並ぶ(食事記録はダミー6の位置の右下)", () => {
+  it("ホームには、育児ログ・さぶーる(天気・気圧)・ストック管理・ダミー1〜5・サカミル(食事記録)の合計9個が、この順に並ぶ(サカミルはダミー6の位置の右下)", () => {
     expect(features.map((f) => f.name)).toEqual([
       "育児ログ",
       "さぶーる",
       "ストック管理",
       ...Array.from({ length: 5 }, (_, i) => `ダミー${i + 1}`),
-      "食事記録(β版)",
+      "サカミル",
     ]);
   });
 
