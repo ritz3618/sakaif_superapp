@@ -134,7 +134,7 @@ export function exportShortcutUrl(date: string): string {
 
 /** 1日だけすぐ書くとき: 書ける日か(終わった日で、書き始める日より後)。書けなければ理由 */
 export function exportOneProblem(date: string, today: string, from: string | null): string | null {
-  if (!from) return "SABU6 の食事記録の設定で「ヘルスケアに書き始める日」を決めてください";
+  if (!from) return "SABU6 のサカミルの設定で「ヘルスケアに書き始める日」を決めてください";
   if (date >= today) return "まだ終わっていない日は書けません";
   if (date < from) return `書き始める日(${from})より前の日は書きません(カロミルなどが書いた分と二重になるため)`;
   return null;

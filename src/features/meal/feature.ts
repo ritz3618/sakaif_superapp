@@ -7,11 +7,14 @@ import { defineFeature } from "../../core/shared/feature";
  */
 export default defineFeature({
   id: "meal",
-  name: "食事記録(β版)",
-  shortName: "食事記録",
+  // 名前は「サカミル」(2026-12-13 ユーザー決定。以前は「食事記録(β版)」)
+  name: "サカミル",
+  shortName: "サカミル",
   kind: "internal",
   color: "#E07A2E",
   order: 110,
+  // 21時に、朝食・昼食・夕食のどれかの記録が無ければ聞く(さぶろーの口調。2026-12-13 ユーザー要望。server/reminder.ts)
+  notifications: [{ type: "unrecorded_meals", label: "21時の記録の確認" }],
   // iPhone のウィジェット: Scriptable のウィジェットの Parameter に「食事」と書くと、今日のカロリー・PFC と、食事区分のボタンを出す(2026-12-13 ユーザー要望)
   widget: {
     panels: [{ key: "today", label: "食事" }],
