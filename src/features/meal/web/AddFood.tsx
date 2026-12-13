@@ -11,6 +11,7 @@
  * マイメニュー・履歴では、その中を名前で絞る(マイメニューは 2026-12-11 から。タブを切り替えても入れた語は残る)。
  * 一覧の右の「＋」を押すと、その量(履歴は前回の量、ほかは基準量)ですぐ記録し、この画面に残る(続けて記録できる)。
  * 記録する人は、上の「記録する人」で選ぶ(家族を選ぶと、＋1回で全員の分を記録する)。行そのものを押すと、量を決める画面を開く。
+ * /add/ に date が無ければ今日(ウィジェットのボタンから開くとき)。
  * 2026-12-13(ユーザー指定): 記録する人は、前回記録したときの人を覚えておき、次に開いたときもその人を選んでおく(この端末に覚える。
  * 覚えが無ければ、開いていた人だけ)。量を決める画面・メニューグループの画面で記録したあとも、日の画面には戻らず、
  * この画面(マイメニュー・履歴・検索)に戻る(続けて記録できる。閉じるときは左上の ×)。
@@ -44,7 +45,7 @@ import { dayHref } from "./DayView";
 import { FoodForm } from "./FoodForm";
 import { FoodRow, AddButton, type AddState } from "./FoodRow";
 import { MyMenuTab } from "./MyMenu";
-import { baseText, errorText, grams, kcal, KIND_LABELS, loadCache, queryId, queryParam, saveCache, shortDate, slotForNow } from "./format";
+import { baseText, errorText, grams, kcal, KIND_LABELS, loadCache, queryId, queryParam, saveCache, shortDate, slotForNow, todayJst } from "./format";
 import { BarcodeScanner, barcodeMode, usePhotoBarcode } from "./BarcodeScanner";
 import { OffConfirm } from "./OffConfirm";
 import { initialChoice, PeoplePicker, portionsOf, type PeopleChoice } from "./PeoplePicker";
@@ -184,7 +185,8 @@ export function AddFood({
   picker,
 }: Pick<FeatureScreenProps, "apiFetch"> & { featureId: string; onAdded?(state: DayState): void; picker?: FoodPickerOptions }) {
   const personId = picker ? picker.personId : queryId("person");
-  const date = picker ? "" : (queryParam("date") ?? "");
+  // 日付が無ければ今日(ウィジェットのボタンから開いたとき。2026-12-13)
+  const date = picker ? "" : (queryParam("date") ?? todayJst());
   const slotParam = queryParam("slot");
   const [slot, setSlot] = useState<SlotId>(isSlotId(slotParam) ? slotParam : slotForNow());
   const [tab, setTab] = useState<Tab>(() => {

@@ -29,9 +29,73 @@ export interface WidgetChartDef {
   label: string;
 }
 
+/**
+ * 機能が宣言する、ウィジェットのパネル(2026-12-13 ユーザー要望。例: 食事記録の「食事」)。
+ * Scriptable のウィジェットの Parameter に label を書くと、そのパネルだけを、決まった形(合計・棒・ボタン)で出す。
+ * 中身(何の棒か、どのボタンか)は機能が決め、共通部分は並べ方だけを持つ。
+ */
+export interface WidgetPanelDef {
+  key: string;
+  /** Scriptable のウィジェットの「Parameter」に書く名前(グラフの名前も含めて全機能で一意) */
+  label: string;
+}
+
 export interface FeatureWidgetDef {
   items?: WidgetItemDef[];
   charts?: WidgetChartDef[];
+  panels?: WidgetPanelDef[];
+}
+
+/**
+ * パネルの棒(1本)。value / goal と棒、その下の一言を出す。棒は目標の 125% までを描き、目標の位置に区切りを入れる。
+ * 文字は機能が作る(単位や小数の桁、「あと〇g」の言い方は機能ごとに違うため)。
+ */
+export interface WidgetGauge {
+  /** 見出し(例: 「P」「kcal」) */
+  label: string;
+  value: number;
+  /** 目標。無ければ棒を出さない */
+  goal: number | null;
+  /** 値の文字(例: 「93.7」) */
+  valueText: string;
+  /** 目標の文字(例: 「182.0g」)。無ければ出さない */
+  goalText?: string | null;
+  /** 棒の下の一言(例: 「あと88.3g」「12g 多い」) */
+  note?: string | null;
+  /** 一言の色。ok: 達成(緑)、warn: 注意(赤)、normal: ふつう */
+  tone: "normal" | "ok" | "warn";
+  /** 棒の色(#rrggbb。明るい背景でも暗い背景でも読める色) */
+  color: string;
+}
+
+/** パネルのボタン(押すと、機能の中の画面を開く) */
+export interface WidgetPanelButton {
+  /** SF Symbols の名前(例: 「sunrise.fill」) */
+  icon: string;
+  label: string;
+  /** 開く画面(機能の中のパス。例: 「add/?slot=breakfast」→ /<機能ID>/add/?slot=breakfast) */
+  subPath: string;
+  /** 済んだもの(色を付けて目立たせる。例: 記録のある食事区分) */
+  done?: boolean;
+}
+
+/** パネルの今の値(機能の server.ts の widget が返す) */
+export interface WidgetPanelValue {
+  key: string;
+  /** 上の段の見出し(例: 「今日」) */
+  title?: string | null;
+  /** 大きく出す合計(例: カロリー)。中サイズでは上の段、ロック画面では1行目 */
+  total?: WidgetGauge | null;
+  /** 横に並べる棒(3本まで。例: P・F・C) */
+  gauges: WidgetGauge[];
+  /** 下の段に並べるボタン(6つまで。中・大サイズだけ) */
+  buttons?: WidgetPanelButton[];
+  /** ロック画面の時計の上の1行(無ければ合計から作る) */
+  inline?: string | null;
+  /** 押したときに開く画面(機能の中のパス)。無ければ機能のホーム */
+  subPath?: string | null;
+  /** 目標が無いときなどの一言(棒の代わりに出す) */
+  message?: string | null;
 }
 
 /** 項目の今の値(機能の server.ts の widget が返す) */
@@ -129,6 +193,8 @@ export interface FeatureWidgetData {
   charts?: WidgetChartValue[];
   /** 予報の段(大サイズ) */
   forecasts?: WidgetForecast[];
+  /** パネル(Parameter に名前を書いたときだけ出す) */
+  panels?: WidgetPanelValue[];
   /** 基準の外など、ふだんは出さず、そのときだけ目立たせる短い文(例: 「室温 19.2℃(下限 20℃)」) */
   alerts?: string[];
   /** さぶろーの一言の候補 */
@@ -282,6 +348,8 @@ export interface WidgetResponse {
   items: (WidgetItemValue & { id: string; path: string; lock: boolean })[];
   charts: (WidgetChartValue & { id: string; label: string; path: string })[];
   forecasts: (WidgetForecast & { id: string; path: string })[];
+  /** パネル。path は押したときに開く画面、ボタンの path も同じ形(古い Scriptable の本体は読まないので、版は上げない) */
+  panels?: (Omit<WidgetPanelValue, "buttons"> & { id: string; label: string; path: string; buttons: (WidgetPanelButton & { path: string })[] })[];
   alerts: { text: string; path: string }[];
   line: string | null;
   /** キャラクターの画像(登録が無ければ null)。version が変わったときだけ取り直す */
@@ -335,6 +403,8 @@ export interface WidgetSettingsResponse {
   /** ウィジェットに出る項目とグラフ(宣言の一覧) */
   items: { featureName: string; label: string }[];
   charts: { featureName: string; label: string }[];
+  /** 機能のパネル(Parameter に名前を書くと、その機能の画面になる) */
+  panels: { featureName: string; label: string }[];
   /** ボタンのウィジェットのボタン(人ごと) */
   buttons: WidgetButton[];
 }
@@ -342,6 +412,9 @@ export interface WidgetSettingsResponse {
 const DEF_KEY_PATTERN = /^[a-z][a-z0-9]{1,30}$/;
 
 /** 機能の宣言の誤り(feature.ts の検査から呼ぶ) */
+/** 共通部分が Parameter に使う名前(機能のパネル・グラフには使えない) */
+const RESERVED_PARAMETERS: readonly string[] = ["ボタン", "さぶろー", "グラフ"];
+
 export function validateWidgetDef(def: FeatureWidgetDef): string[] {
   const errors: string[] = [];
   const keys = new Set<string>();
@@ -357,6 +430,14 @@ export function validateWidgetDef(def: FeatureWidgetDef): string[] {
     if (chartKeys.has(chart.key)) errors.push(`ウィジェットのグラフ "${chart.key}" が重複しています`);
     if (!chart.label.trim()) errors.push(`ウィジェットのグラフ "${chart.key}" の名前が空です`);
     chartKeys.add(chart.key);
+  }
+  const panelKeys = new Set<string>();
+  for (const panel of def.panels ?? []) {
+    if (!DEF_KEY_PATTERN.test(panel.key)) errors.push(`ウィジェットのパネル "${panel.key}" の名前は英小文字で始めてください`);
+    if (panelKeys.has(panel.key)) errors.push(`ウィジェットのパネル "${panel.key}" が重複しています`);
+    if (!panel.label.trim()) errors.push(`ウィジェットのパネル "${panel.key}" の名前が空です`);
+    if (RESERVED_PARAMETERS.includes(panel.label.trim())) errors.push(`ウィジェットのパネルの名前「${panel.label}」は、共通部分が使っています`);
+    panelKeys.add(panel.key);
   }
   return errors;
 }

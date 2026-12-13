@@ -136,6 +136,33 @@ function pickChart(charts, parameter) {
   return charts.find((c) => c.label === p) || (p === "グラフ" ? charts[0] : null);
 }
 
+/**
+ * Parameter で選んだパネル(機能が宣言した名前と同じもの。例: 「食事」)。無ければ null(2026-12-13)。
+ * パネルは機能専用の見た目(合計・棒・ボタン)で、ほかの項目は出さない。
+ */
+function pickPanel(panels, parameter) {
+  const p = (parameter || "").trim();
+  if (!p || !panels || panels.length === 0) return null;
+  return panels.find((x) => x.label === p) || null;
+}
+
+/** 棒の右端は目標の 125%(目標の位置に区切りを入れる。SABU6 の栄養サマリーと同じ) */
+const GAUGE_MAX = 1.25;
+
+/** 棒の塗り(0〜1。右端が目標の 125%)と、目標の位置(0〜1)。目標が無ければ null */
+function gaugeLayout(value, goal) {
+  if (!goal || goal <= 0) return null;
+  const ratio = Math.min(GAUGE_MAX, Math.max(0, value / goal));
+  return { fill: ratio / GAUGE_MAX, normal: Math.min(1, ratio) / GAUGE_MAX, goalAt: 1 / GAUGE_MAX };
+}
+
+/** ロック画面の時計の上の1行(機能が inline を返さなければ、合計から作る) */
+function panelInline(panel) {
+  if (panel.inline) return panel.inline;
+  const t = panel.total;
+  return t ? `${t.valueText}${t.goalText ? `/${t.goalText}` : ""}` : panel.label;
+}
+
 /** グラフの時間の幅: どの大きさでも、今の2時間前から24時間後まで(2026-12-02 ユーザー決定) */
 function chartWindow(family, now) {
   return { from: now - 2 * HOUR, to: now + 24 * HOUR };
@@ -1280,8 +1307,11 @@ async function buildWidget(origin, family, parameter) {
     w.refreshAfterDate = new Date(now + HOUR);
     return w;
   }
-  const chart = pickChart(data.charts, parameter);
-  if (chart) {
+  const panel = pickPanel(data.panels, parameter);
+  const chart = panel ? null : pickChart(data.charts, parameter);
+  if (panel) {
+    renderPanelFor(w, panel, data, family || "medium");
+  } else if (chart) {
     renderChart(w, chart, data, now, family || "medium", true);
   } else if (family === "accessoryRectangular") {
     renderAccessoryRectangular(w, data, now);
@@ -1310,6 +1340,307 @@ async function buildWidget(origin, family, parameter) {
   }
   w.refreshAfterDate = new Date(nextRefresh(data, now));
   return w;
+}
+
+// ---- パネル(Parameter に機能のパネルの名前。例: 食事。2026-12-13) ----
+
+/** 一言の色(達成は緑、注意は赤、ふつうは薄い文字) */
+function toneColor(tone, c) {
+  if (tone === "ok") return Color.dynamic(new Color("#2b8a3e"), new Color("#69db7c"));
+  if (tone === "warn") return Color.dynamic(new Color("#c92a2a"), new Color("#ff6b6b"));
+  return c.sub;
+}
+
+/**
+ * 棒の絵(目標の位置に区切り、目標を超えた分は赤)。accessory なら白だけで描く(ロック画面は色が付かないため)。
+ * 絵の中ではダーク・ライトで変わる色が使えないので、どちらの背景でも読める色にする(imagePalette と同じ考え)。
+ */
+function drawGauge(gauge, width, height, accessory) {
+  const scale = 3;
+  const W = Math.max(1, Math.round(width * scale));
+  const H = Math.max(1, Math.round(height * scale));
+  const ctx = new DrawContext();
+  ctx.size = new Size(W, H);
+  ctx.opaque = false;
+  ctx.respectScreenScale = false;
+  const r = H / 2;
+  const rounded = (x, w, color) => {
+    if (w <= 0) return;
+    const p = new Path();
+    p.addRoundedRect(new Rect(x, 0, w, H), r, r);
+    ctx.addPath(p);
+    ctx.setFillColor(color);
+    ctx.fillPath();
+  };
+  rounded(0, W, accessory ? new Color("#ffffff", 0.25) : new Color("#8e8e93", 0.25));
+  const g = gaugeLayout(gauge.value, gauge.goal);
+  if (g) {
+    rounded(0, Math.max(H, W * g.fill), accessory ? Color.white() : new Color(gauge.color || "#8e8e93"));
+    if (g.fill > g.normal) {
+      // 目標を超えた分(ロック画面は白のまま。区切りで分かる)
+      ctx.setFillColor(accessory ? Color.white() : new Color("#e03131"));
+      ctx.fillRect(new Rect(W * g.normal, 0, W * (g.fill - g.normal), H));
+    }
+    ctx.setFillColor(accessory ? new Color("#000000", 0.6) : new Color("#8e8e93", 0.9));
+    ctx.fillRect(new Rect(W * g.goalAt - scale / 2, 0, scale, H));
+  }
+  return ctx.getImage();
+}
+
+function addGaugeImage(stack, gauge, width, height, accessory) {
+  const img = stack.addImage(drawGauge(gauge, width, height, accessory));
+  img.resizable = true;
+  img.imageSize = new Size(width, height);
+  return img;
+}
+
+/** 「93.7 / 182.0g」(値は太く、目標は小さく) */
+function addGaugeValue(stack, gauge, size, c) {
+  addLabel(stack, gauge.valueText, Font.boldRoundedSystemFont(size), c.text);
+  if (gauge.goalText) addLabel(stack, ` / ${gauge.goalText}`, Font.systemFont(Math.round(size * 0.68)), c.sub);
+}
+
+/** ボタンの絵(SF Symbols)。無い名前なら null */
+function symbolImage(name, size) {
+  if (typeof SFSymbol === "undefined") return null;
+  const sym = SFSymbol.named(name);
+  if (!sym) return null;
+  sym.applyFont(Font.systemFont(size));
+  return sym.image;
+}
+
+/**
+ * パネル(中・大): 上の段に合計(「1,234 / 2,100kcal」と一言)、その下に棒を横に並べた枠(カロミルのウィジェットと同じ形)、
+ * 下の段にボタン。押すと、枠と上の段はパネルの画面、ボタンはそのボタンの画面を開く。
+ */
+function renderPanel(w, panel, data, family) {
+  const c = palette(false);
+  const inner = widgetSize(family) || { width: 310, height: family === "large" ? 330 : 134 };
+  const large = family === "large" || family === "extraLarge";
+  w.url = itemUrl(data, panel.path);
+  const total = panel.total;
+  if (total) {
+    const head = w.addStack();
+    head.layoutHorizontally();
+    head.bottomAlignContent();
+    if (panel.title) {
+      addLabel(head, panel.title, Font.semiboldSystemFont(11), c.sub);
+      head.addSpacer(6);
+    }
+    addGaugeValue(head, total, large ? 22 : 17, c);
+    if (!total.goalText) addLabel(head, ` ${total.label}`, Font.systemFont(11), c.sub);
+    head.addSpacer();
+    if (total.note) addLabel(head, total.note, Font.semiboldSystemFont(11), toneColor(total.tone, c));
+    if (total.goal) {
+      w.addSpacer(3);
+      addGaugeImage(w, total, inner.width, 5, false);
+    }
+    w.addSpacer(large ? 10 : 5);
+  }
+  // 棒を並べた枠
+  const gauges = (panel.gauges || []).slice(0, 3);
+  if (gauges.length > 0) {
+    const card = w.addStack();
+    card.layoutHorizontally();
+    card.backgroundColor = c.chip;
+    card.cornerRadius = 12;
+    const padX = 9;
+    card.setPadding(large ? 10 : 7, padX, large ? 10 : 6, padX);
+    const gap = 10;
+    const colW = Math.floor((inner.width - padX * 2 - gap * (gauges.length - 1)) / gauges.length);
+    gauges.forEach((g, i) => {
+      if (i > 0) card.addSpacer(gap);
+      const col = card.addStack();
+      col.layoutVertically();
+      col.size = new Size(colW, 0);
+      const top = col.addStack();
+      top.layoutHorizontally();
+      top.bottomAlignContent();
+      addLabel(top, g.label, Font.heavySystemFont(large ? 16 : 13), c.text);
+      top.addSpacer();
+      addGaugeValue(top, g, large ? 16 : 13, c);
+      col.addSpacer(3);
+      if (g.goal) addGaugeImage(col, g, colW, 6, false);
+      if (g.note) {
+        col.addSpacer(2);
+        const noteRow = col.addStack();
+        noteRow.addSpacer();
+        addLabel(noteRow, g.note, Font.semiboldSystemFont(10), toneColor(g.tone, c));
+      }
+    });
+  }
+  if (panel.message) {
+    w.addSpacer(3);
+    addLabel(w, panel.message, Font.systemFont(10), c.sub, 2);
+  }
+  // ボタン(6つまで。横一列)
+  const buttons = (panel.buttons || []).slice(0, 6);
+  if (buttons.length > 0) {
+    w.addSpacer();
+    const row = w.addStack();
+    row.layoutHorizontally();
+    const gap = 6;
+    const cellW = Math.floor((inner.width - gap * (buttons.length - 1)) / buttons.length);
+    const cellH = large ? 56 : 34;
+    const done = Color.dynamic(new Color("#2f9e44"), new Color("#69db7c"));
+    buttons.forEach((b, i) => {
+      if (i > 0) row.addSpacer(gap);
+      const cell = row.addStack();
+      cell.size = new Size(cellW, cellH);
+      cell.layoutVertically();
+      cell.centerAlignContent();
+      cell.cornerRadius = 10;
+      cell.backgroundColor = c.chip;
+      cell.url = itemUrl(data, b.path);
+      cell.addSpacer();
+      const line = cell.addStack();
+      line.layoutHorizontally();
+      line.addSpacer();
+      const image = symbolImage(b.icon, large ? 24 : 18);
+      if (image) {
+        const img = line.addImage(image);
+        img.imageSize = new Size(large ? 26 : 20, large ? 26 : 20);
+        img.tintColor = b.done ? done : c.sub;
+      } else {
+        addLabel(line, b.label, Font.semiboldSystemFont(11), b.done ? done : c.text);
+      }
+      line.addSpacer();
+      if (large && image) {
+        const name = cell.addStack();
+        name.addSpacer();
+        addLabel(name, b.label, Font.systemFont(10), b.done ? done : c.sub);
+        name.addSpacer();
+      }
+      cell.addSpacer();
+    });
+  } else {
+    w.addSpacer();
+  }
+}
+
+/** パネル(小): 合計と、棒を縦に並べる。押すとパネルの画面(小サイズは押し先が1つだけ) */
+function renderPanelSmall(w, panel, data) {
+  const c = palette(false);
+  const inner = widgetSize("small") || { width: 130, height: 134 };
+  w.url = itemUrl(data, panel.path);
+  const total = panel.total;
+  if (total) {
+    const head = w.addStack();
+    head.layoutHorizontally();
+    head.bottomAlignContent();
+    addLabel(head, total.valueText, Font.boldRoundedSystemFont(18), c.text);
+    addLabel(head, ` ${total.label}`, Font.systemFont(10), c.sub);
+    if (total.note) addLabel(w, total.note, Font.semiboldSystemFont(10), toneColor(total.tone, c));
+    if (total.goal) {
+      w.addSpacer(2);
+      addGaugeImage(w, total, inner.width, 5, false);
+    }
+  }
+  for (const g of (panel.gauges || []).slice(0, 3)) {
+    w.addSpacer();
+    const top = w.addStack();
+    top.layoutHorizontally();
+    top.bottomAlignContent();
+    addLabel(top, g.label, Font.heavySystemFont(11), c.text);
+    top.addSpacer(4);
+    addGaugeValue(top, g, 11, c);
+    top.addSpacer();
+    if (g.note) addLabel(top, g.note.replace(/^あと/, "残"), Font.semiboldSystemFont(9), toneColor(g.tone, c));
+    if (g.goal) {
+      w.addSpacer(2);
+      addGaugeImage(w, g, inner.width, 4, false);
+    }
+  }
+  w.addSpacer();
+}
+
+/** パネル(ロック画面の長方形): 1行目に合計と一言、その下に棒を横に並べる(白だけで描く) */
+function renderPanelRectangular(w, panel, data) {
+  const c = palette(true);
+  w.url = itemUrl(data, panel.path);
+  const total = panel.total;
+  if (total) {
+    const head = w.addStack();
+    head.layoutHorizontally();
+    head.bottomAlignContent();
+    addLabel(head, total.valueText, Font.boldRoundedSystemFont(15), c.text);
+    addLabel(head, total.goalText ? `/${total.goalText}` : ` ${total.label}`, Font.systemFont(10), c.sub);
+    head.addSpacer();
+    if (total.note) addLabel(head, total.note.replace(/kcal/, ""), Font.semiboldSystemFont(10), c.text);
+  }
+  w.addSpacer(3);
+  const gauges = (panel.gauges || []).slice(0, 3);
+  const row = w.addStack();
+  row.layoutHorizontally();
+  const width = 150;
+  const gap = 6;
+  const colW = Math.floor((width - gap * (gauges.length - 1)) / Math.max(1, gauges.length));
+  gauges.forEach((g, i) => {
+    if (i > 0) row.addSpacer(gap);
+    const col = row.addStack();
+    col.layoutVertically();
+    col.size = new Size(colW, 0);
+    const top = col.addStack();
+    top.layoutHorizontally();
+    addLabel(top, g.label, Font.heavySystemFont(10), c.text);
+    top.addSpacer(2);
+    addLabel(top, g.valueText, Font.semiboldSystemFont(10), c.text);
+    top.addSpacer();
+    col.addSpacer(2);
+    addGaugeImage(col, g, colW, 4, true);
+  });
+}
+
+/** パネル(ロック画面の円形): 合計の輪(目標に対する割合)と、真ん中に「あと〇」(超えたら「+〇」) */
+function renderPanelCircular(w, panel, data) {
+  w.addAccessoryWidgetBackground = true;
+  w.url = itemUrl(data, panel.path);
+  const total = panel.total || { label: panel.label, value: 0, goal: null, valueText: panel.label };
+  const S = 180;
+  const ctx = new DrawContext();
+  ctx.size = new Size(S, S);
+  ctx.opaque = false;
+  ctx.respectScreenScale = false;
+  const ring = (from, to, color, width) => {
+    const p = new Path();
+    const steps = Math.max(2, Math.ceil((to - from) * 120));
+    const pts = [];
+    for (let i = 0; i <= steps; i++) {
+      const a = -Math.PI / 2 + 2 * Math.PI * (from + ((to - from) * i) / steps);
+      pts.push(new Point(S / 2 + (S / 2 - width) * Math.cos(a), S / 2 + (S / 2 - width) * Math.sin(a)));
+    }
+    p.addLines(pts);
+    ctx.addPath(p);
+    ctx.setStrokeColor(color);
+    ctx.setLineWidth(width);
+    ctx.strokePath();
+  };
+  ring(0, 1, new Color("#ffffff", 0.25), 14);
+  const ratio = total.goal ? Math.max(0, total.value / total.goal) : 0;
+  if (ratio > 0) ring(0, Math.min(1, ratio), Color.white(), 14);
+  const left = total.goal ? total.goal - total.value : null;
+  const big = left === null ? total.valueText : Math.round(Math.abs(left)).toLocaleString("ja-JP");
+  const small = left === null ? total.label : left >= 0 ? "あと" : "超過";
+  ctx.setTextAlignedCenter();
+  ctx.setTextColor(Color.white());
+  ctx.setFont(Font.semiboldSystemFont(24));
+  ctx.drawTextInRect(small, new Rect(0, 46, S, 30));
+  ctx.setFont(Font.boldRoundedSystemFont(big.length > 4 ? 38 : 46));
+  ctx.drawTextInRect(big, new Rect(0, 76, S, 56));
+  const img = w.addImage(ctx.getImage());
+  img.resizable = true;
+  img.imageSize = new Size(68, 68);
+}
+
+/** パネルを大きさに合わせて描く */
+function renderPanelFor(w, panel, data, family) {
+  if (family === "accessoryRectangular") renderPanelRectangular(w, panel, data);
+  else if (family === "accessoryCircular") renderPanelCircular(w, panel, data);
+  else if (family === "accessoryInline") {
+    w.url = itemUrl(data, panel.path);
+    w.addText(panelInline(panel));
+  } else if (family === "small") renderPanelSmall(w, panel, data);
+  else renderPanel(w, panel, data, family || "medium");
 }
 
 // ---- アプリの中で開いたとき(合言葉の入力とプレビュー) ----
@@ -1353,10 +1684,22 @@ async function runInApp(origin) {
     ["グラフ(ロック画面)", "accessoryRectangular", "グラフ"],
     ["ボタン(中)", "medium", "ボタン"],
   ];
+  const basePreviews = previews.slice();
   for (;;) {
     // 押したときの開き方は SABU6 の設定画面で変えるので、毎回読み直して今の設定を出す
     const result = await loadData(origin, readKey());
     const data = result.data || null;
+    // 機能のパネル(例: 食事)は、SABU6 が返した名前ごとに、ホーム画面(中・小)とロック画面の3種類
+    previews.splice(0, previews.length, ...basePreviews);
+    for (const p of (data && data.panels) || []) {
+      previews.push(
+        [`${p.label}(中)`, "medium", p.label],
+        [`${p.label}(小)`, "small", p.label],
+        [`${p.label}(ロック画面・長方形)`, "accessoryRectangular", p.label],
+        [`${p.label}(ロック画面・円形)`, "accessoryCircular", p.label],
+        [`${p.label}(ロック画面・1行)`, "accessoryInline", p.label],
+      );
+    }
     const a = new Alert();
     a.title = "SABU6 のウィジェット";
     a.message = [
@@ -1390,6 +1733,8 @@ async function runInApp(origin) {
     const [, family, parameter] = previews[choice];
     const w = await buildWidget(origin, family, parameter);
     if (family === "accessoryRectangular") await w.presentAccessoryRectangular();
+    else if (family === "accessoryCircular") await w.presentAccessoryCircular();
+    else if (family === "accessoryInline") await w.presentAccessoryInline();
     else if (family === "small") await w.presentSmall();
     else if (family === "large") await w.presentLarge();
     else if (family === "extraLarge") await w.presentExtraLarge();
@@ -1538,5 +1883,5 @@ async function main(options) {
 module.exports = {
   main,
   // テスト用(Node から純粋な計算だけを呼ぶ)
-  _test: { isButtonsParameter, shortcutRunUrl, runUrl, linkRunUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, chooseIdleImage, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
+  _test: { pickPanel, gaugeLayout, panelInline, isButtonsParameter, shortcutRunUrl, runUrl, linkRunUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, chooseIdleImage, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
 };
