@@ -1424,20 +1424,20 @@ function renderPanel(w, panel, data, family) {
     head.layoutHorizontally();
     head.bottomAlignContent();
     if (panel.title) {
-      addLabel(head, panel.title, Font.semiboldSystemFont(11), c.sub);
+      addLabel(head, panel.title, Font.semiboldSystemFont(large ? 13 : 12), c.sub);
       head.addSpacer(6);
     }
-    addGaugeValue(head, total, large ? 22 : 17, c);
-    if (!total.goalText) addLabel(head, ` ${total.label}`, Font.systemFont(11), c.sub);
+    addGaugeValue(head, total, large ? 28 : 24, c);
+    if (!total.goalText) addLabel(head, ` ${total.label}`, Font.systemFont(12), c.sub);
     head.addSpacer();
-    if (total.note) addLabel(head, total.note, Font.semiboldSystemFont(11), toneColor(total.tone, c));
+    if (total.note) addLabel(head, total.note, Font.semiboldSystemFont(large ? 14 : 13), toneColor(total.tone, c));
     if (total.goal) {
       w.addSpacer(3);
       addGaugeImage(w, total, inner.width, 5, false);
     }
     w.addSpacer(large ? 10 : 5);
   }
-  // 棒を並べた枠
+  // 棒を並べた枠。1段目に見出しと値(大きく)、棒、2段目に目標(小さく)と一言
   const gauges = (panel.gauges || []).slice(0, 3);
   if (gauges.length > 0) {
     const card = w.addStack();
@@ -1445,7 +1445,7 @@ function renderPanel(w, panel, data, family) {
     card.backgroundColor = c.chip;
     card.cornerRadius = 12;
     const padX = 9;
-    card.setPadding(large ? 10 : 7, padX, large ? 10 : 6, padX);
+    card.setPadding(large ? 10 : 6, padX, large ? 10 : 5, padX);
     const gap = 10;
     const colW = Math.floor((inner.width - padX * 2 - gap * (gauges.length - 1)) / gauges.length);
     gauges.forEach((g, i) => {
@@ -1456,16 +1456,18 @@ function renderPanel(w, panel, data, family) {
       const top = col.addStack();
       top.layoutHorizontally();
       top.bottomAlignContent();
-      addLabel(top, g.label, Font.heavySystemFont(large ? 16 : 13), c.text);
+      addLabel(top, g.label, Font.heavySystemFont(large ? 18 : 16), c.text);
       top.addSpacer();
-      addGaugeValue(top, g, large ? 16 : 13, c);
-      col.addSpacer(3);
+      addLabel(top, g.valueText, Font.boldRoundedSystemFont(large ? 21 : 18), c.text);
+      col.addSpacer(2);
       if (g.goal) addGaugeImage(col, g, colW, 6, false);
-      if (g.note) {
+      if (g.goalText || g.note) {
         col.addSpacer(2);
-        const noteRow = col.addStack();
-        noteRow.addSpacer();
-        addLabel(noteRow, g.note, Font.semiboldSystemFont(10), toneColor(g.tone, c));
+        const bottom = col.addStack();
+        bottom.layoutHorizontally();
+        if (g.goalText) addLabel(bottom, `/ ${g.goalText}`, Font.systemFont(10), c.sub);
+        bottom.addSpacer();
+        if (g.note) addLabel(bottom, g.note, Font.semiboldSystemFont(10), toneColor(g.tone, c));
       }
     });
   }
@@ -1473,42 +1475,47 @@ function renderPanel(w, panel, data, family) {
     w.addSpacer(3);
     addLabel(w, panel.message, Font.systemFont(10), c.sub, 2);
   }
-  // ボタン(6つまで。横一列)
+  // ボタン(6つまで。横一列)。中サイズは、残りの高さいっぱいに広げる(高さを決めず、中の伸びる余白で広がる)
   const buttons = (panel.buttons || []).slice(0, 6);
   if (buttons.length > 0) {
-    w.addSpacer();
+    if (large) w.addSpacer();
+    else w.addSpacer(5);
     const row = w.addStack();
     row.layoutHorizontally();
     const gap = 6;
     const cellW = Math.floor((inner.width - gap * (buttons.length - 1)) / buttons.length);
-    const cellH = large ? 56 : 34;
     const done = Color.dynamic(new Color("#2f9e44"), new Color("#69db7c"));
+    const iconSize = large ? 26 : 20;
     buttons.forEach((b, i) => {
       if (i > 0) row.addSpacer(gap);
       const cell = row.addStack();
-      cell.size = new Size(cellW, cellH);
+      cell.size = new Size(cellW, large ? 64 : 0);
       cell.layoutVertically();
       cell.centerAlignContent();
       cell.cornerRadius = 10;
       cell.backgroundColor = c.chip;
       cell.url = itemUrl(data, b.path);
+      const color = b.done ? done : c.sub;
       cell.addSpacer();
       const line = cell.addStack();
       line.layoutHorizontally();
       line.addSpacer();
-      const image = symbolImage(b.icon, large ? 24 : 18);
+      const image = symbolImage(b.icon, iconSize - 2);
       if (image) {
         const img = line.addImage(image);
-        img.imageSize = new Size(large ? 26 : 20, large ? 26 : 20);
-        img.tintColor = b.done ? done : c.sub;
+        img.imageSize = new Size(iconSize, iconSize);
+        img.tintColor = color;
       } else {
         addLabel(line, b.label, Font.semiboldSystemFont(11), b.done ? done : c.text);
       }
       line.addSpacer();
-      if (large && image) {
+      const caption = image ? b.caption || (large ? b.label : null) : null;
+      if (caption) {
+        cell.addSpacer(2);
         const name = cell.addStack();
+        name.layoutHorizontally();
         name.addSpacer();
-        addLabel(name, b.label, Font.systemFont(10), b.done ? done : c.sub);
+        addLabel(name, caption, Font.semiboldSystemFont(large ? 12 : 11), color);
         name.addSpacer();
       }
       cell.addSpacer();
@@ -1588,6 +1595,11 @@ function renderPanelRectangular(w, panel, data) {
     top.addSpacer();
     col.addSpacer(2);
     addGaugeImage(col, g, colW, 4, true);
+    // あと何 g・超過何 g(2026-12-13 ユーザー要望。下の空きに入れる)
+    if (g.shortNote) {
+      col.addSpacer(2);
+      addLabel(col, g.shortNote, Font.semiboldSystemFont(10), c.text);
+    }
   });
 }
 

@@ -62,6 +62,8 @@ export interface WidgetGauge {
   goalText?: string | null;
   /** 棒の下の一言(例: 「あと88.3g」「12g 多い」) */
   note?: string | null;
+  /** 狭いところ(ロック画面の長方形)の一言(例: 「あと88g」「超過12g」)。無ければ出さない */
+  shortNote?: string | null;
   /** 一言の色。ok: 達成(緑)、warn: 注意(赤)、normal: ふつう */
   tone: "normal" | "ok" | "warn";
   /** 棒の色(#rrggbb。明るい背景でも暗い背景でも読める色) */
@@ -73,6 +75,8 @@ export interface WidgetPanelButton {
   /** SF Symbols の名前(例: 「sunrise.fill」) */
   icon: string;
   label: string;
+  /** 絵の下に添える短い名前(例: 「朝」)。無ければ出さない */
+  caption?: string | null;
   /** 開く画面(機能の中のパス。例: 「add/?slot=breakfast」→ /<機能ID>/add/?slot=breakfast) */
   subPath: string;
   /** 済んだもの(色を付けて目立たせる。例: 記録のある食事区分) */

@@ -341,6 +341,18 @@ function spanText(ms: number): string {
   return `${Math.floor(minutes / 60)}時間${minutes % 60}分`;
 }
 
+/** 伸びる向き(Scriptable/SwiftUI と同じく、伸びる余白を持つスタックはその並びの向きに、伸びるスタックを含むスタックも同じ向きに広がる) */
+function greedyAxes(e: WidgetStack): Set<"row" | "column"> {
+  const axes = new Set<"row" | "column">();
+  for (const c of e.children) {
+    if (c instanceof WidgetSpacer && c.length === null) axes.add(e.layout);
+    if (c instanceof WidgetStack) for (const a of greedyAxes(c)) axes.add(a);
+  }
+  if (e.size.width > 0) axes.delete("row");
+  if (e.size.height > 0) axes.delete("column");
+  return axes;
+}
+
 function elementHtml(e: Element, mode: Mode, now: number, accessory: boolean, parent: "row" | "column" = "column"): string {
   if (e instanceof WidgetStack) {
     const [t, l, b, r] = e.padding;
@@ -356,7 +368,12 @@ function elementHtml(e: Element, mode: Mode, now: number, accessory: boolean, pa
       e.cornerRadius ? `border-radius:${e.cornerRadius}px` : "",
       "min-width:0",
       // 伸びる余白を持つスタックは、Scriptable と同じく、置かれた場所いっぱいに広がる
-      e.size.width > 0 ? "" : e.children.some((c) => c instanceof WidgetSpacer && c.length === null) ? (parent === "row" ? "flex:1 1 0" : "align-self:stretch") : "flex:none",
+      (() => {
+        const axes = greedyAxes(e);
+        const cross = parent === "row" ? "column" : "row";
+        const along = axes.has(parent) ? "flex:1 1 0" : "flex:none";
+        return axes.has(cross) ? `${along};align-self:stretch` : along;
+      })(),
       e.size.width > 0 ? "overflow:hidden" : "",
     ].join(";");
     return `<div style="${style}">${e.children.map((c) => elementHtml(c, mode, now, accessory, e.layout)).join("")}</div>`;

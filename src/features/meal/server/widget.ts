@@ -25,6 +25,16 @@ export const SLOT_SYMBOLS: Record<SlotId, string> = {
   snack: "cup.and.saucer.fill",
 };
 
+/** ボタンの絵の下の1文字(2026-12-13 ユーザー要望: 朝・昼・間・夕) */
+export const SLOT_CAPTIONS: Record<SlotId, string> = {
+  breakfast: "朝",
+  am_snack: "間",
+  lunch: "昼",
+  pm_snack: "間",
+  dinner: "夕",
+  snack: "間",
+};
+
 /** 棒の色(Scriptable の絵の中ではダーク・ライトで変わる色が使えないので、どちらの背景でも読める中間の色) */
 const COLORS = { kcal: "#e8890c", protein: "#e64980", fat: "#f2b705", carbs: "#4c8ef7" } as const;
 
@@ -36,6 +46,7 @@ const MACROS = [
 
 const kcalText = (n: number) => Math.round(n).toLocaleString("ja-JP");
 const gramText = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
+const gramShort = (n: number) => `${Math.round(n)}g`;
 
 /** その日の摂取量(1日の画面と同じ: 記録が無い日は、ヘルスケアから取り込んだ合計) */
 export function dayIntake(day: DayState): Nutrients {
@@ -45,14 +56,18 @@ export function dayIntake(day: DayState): Nutrients {
 
 function macroGauge(key: "protein" | "fat" | "carbs", label: string, value: number, goal: number | null, status: Achievement | null, relaxed: boolean): WidgetGauge {
   const base = { label, value, goal, valueText: gramText(value), color: COLORS[key] };
-  if (goal === null || status === null) return { ...base, goalText: null, note: null, tone: "normal" };
+  if (goal === null || status === null) return { ...base, goalText: null, note: null, shortNote: null, tone: "normal" };
   const diff = Math.abs(value - goal);
+  const goalText = `${gramText(goal)}g`;
   if (status === "over") {
-    return { ...base, goalText: `${gramText(goal)}g`, note: `${gramText(diff)}g 多い`, tone: relaxed ? "normal" : "warn" };
+    return { ...base, goalText, note: `${gramText(diff)}g 多い`, shortNote: `超過${gramShort(diff)}`, tone: relaxed ? "normal" : "warn" };
   }
-  if (status === "ok") return { ...base, goalText: `${gramText(goal)}g`, note: value < goal ? `あと${gramText(diff)}g` : "達成", tone: "ok" };
+  if (status === "ok") {
+    const under = value < goal;
+    return { ...base, goalText, note: under ? `あと${gramText(diff)}g` : "達成", shortNote: under ? `あと${gramShort(diff)}` : "達成", tone: "ok" };
+  }
   // 足りない: タンパク質は赤(食べたい)、脂質・炭水化物は緑(まだ食べられる)。カロミルと同じ
-  return { ...base, goalText: `${gramText(goal)}g`, note: `あと${gramText(diff)}g`, tone: key === "protein" ? "warn" : "ok" };
+  return { ...base, goalText, note: `あと${gramText(diff)}g`, shortNote: `あと${gramShort(diff)}`, tone: key === "protein" ? "warn" : "ok" };
 }
 
 /** 1日の画面の状態から、ウィジェットのパネルを作る(純粋な計算。テストで確かめる) */
@@ -84,6 +99,7 @@ export function mealPanel(day: DayState): WidgetPanelValue {
     buttons: day.slots.map((s) => ({
       icon: SLOT_SYMBOLS[s.id],
       label: s.label,
+      caption: SLOT_CAPTIONS[s.id],
       // 日付は付けない(ウィジェットの更新が日をまたいで遅れても、押した日の記録になるように。記録の画面が今日にする)
       subPath: `add/?${person}&slot=${s.id}`,
       done: recorded.has(s.id),

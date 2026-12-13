@@ -63,6 +63,8 @@ describe("食事記録のパネルの値", () => {
       ["F", "70.0", "60.0g", "10.0g 多い", "warn"],
       ["C", "140.0", "220.0g", "あと80.0g", "ok"],
     ]);
+    // ロック画面の長方形の一言(整数の g)
+    expect(panel.gauges.map((g) => g.shortNote)).toEqual(["あと56g", "超過10g", "あと80g"]);
     expect(panel.inline).toBe("1,234/2,000kcal P94 F70 C140");
     expect(panel.subPath).toBe("?person=3");
   });
@@ -70,10 +72,10 @@ describe("食事記録のパネルの値", () => {
   it("ボタンは1日の画面に出している区分と同じ。記録のある区分は済み。日付は付けない(押した日の記録になる)", () => {
     const panel = mealPanel(sampleDay());
     expect(panel.buttons).toEqual([
-      { icon: "sunrise.fill", label: "朝食", subPath: "add/?person=3&slot=breakfast", done: true },
-      { icon: "sun.max.fill", label: "昼食", subPath: "add/?person=3&slot=lunch", done: true },
-      { icon: "moon.stars.fill", label: "夕食", subPath: "add/?person=3&slot=dinner", done: false },
-      { icon: "cup.and.saucer.fill", label: "間食", subPath: "add/?person=3&slot=snack", done: false },
+      { icon: "sunrise.fill", label: "朝食", caption: "朝", subPath: "add/?person=3&slot=breakfast", done: true },
+      { icon: "sun.max.fill", label: "昼食", caption: "昼", subPath: "add/?person=3&slot=lunch", done: true },
+      { icon: "moon.stars.fill", label: "夕食", caption: "夕", subPath: "add/?person=3&slot=dinner", done: false },
+      { icon: "cup.and.saucer.fill", label: "間食", caption: "間", subPath: "add/?person=3&slot=snack", done: false },
     ]);
   });
 
@@ -182,8 +184,9 @@ describe("Scriptable の本体: パネルを描く", () => {
       for (const text of ["1,234", "2,000kcal", "あと766kcal", "93.7", "150.0g", "あと56.3g", "10.0g 多い"]) expect(html).toContain(text);
       expect(json).toContain(`scriptable:///run/SABU6?sabu6open=${encodeURIComponent("/meal/add/?person=3&slot=breakfast")}`);
       expect(json).toContain(`scriptable:///run/SABU6?sabu6open=${encodeURIComponent("/meal/?person=3")}`);
-      // 4つのボタンは (310 - 6×3) / 4 = 73pt 幅
-      expect(json).toContain('"size":{"width":73,"height":34}');
+      // 4つのボタンは (310 - 6×3) / 4 = 73pt 幅。高さは決めず、残りいっぱいに広げる。絵の下に1文字
+      expect(json).toContain('"size":{"width":73,"height":0}');
+      for (const caption of ["朝", "昼", "夕", "間"]) expect(html).toContain(`>${caption}</div>`);
       // ほかの項目(育児ログ・気圧)は出さない
       expect(html).not.toContain("ミルク");
     } finally {
@@ -201,7 +204,7 @@ describe("Scriptable の本体: パネルを描く", () => {
         expect(html.length, family).toBeGreaterThan(50);
         expect((r.widget as { url: string }).url).toBe(`scriptable:///run/SABU6?sabu6open=${encodeURIComponent("/meal/?person=3")}`);
         if (family === "accessoryInline") expect(html).toContain("1,234/2,000kcal P94 F70 C140");
-        if (family === "accessoryRectangular") expect(html).toMatch(/1,234[\s\S]*P[\s\S]*F[\s\S]*C/);
+        if (family === "accessoryRectangular") expect(html).toMatch(/1,234[\s\S]*P[\s\S]*あと56g[\s\S]*F[\s\S]*超過10g[\s\S]*C[\s\S]*あと80g/);
         if (family === "accessoryCircular") expect(html).toContain("766");
         if (family === "small") expect(JSON.stringify(r.widget)).not.toContain("slot=");
       }
