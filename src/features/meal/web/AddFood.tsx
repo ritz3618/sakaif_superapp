@@ -14,6 +14,7 @@
  * 2026-12-13(ユーザー指定): 記録する人は、前回記録したときの人を覚えておき、次に開いたときもその人を選んでおく(この端末に覚える。
  * 覚えが無ければ、開いていた人だけ)。量を決める画面・メニューグループの画面で記録したあとも、日の画面には戻らず、
  * この画面(マイメニュー・履歴・検索)に戻る(続けて記録できる。閉じるときは左上の ×)。
+ * 人ごとに変えた量は、その1品だけに使い、次の品では全員同じ量(100%)に戻す。量を決める画面の「記録する」は画面の下に付けておく。
  * kalori の結果は保存しない。記録したときだけ記録として保存する(サーバーが kalori から読み直す。規約 第4条の2)。
  * 自分(ログインしている人)が記録したことのある kalori の商品は、自前の検索にも「記録したことあり」の印を付けて出す
  * (規約 第4条の2第2項の「本人が同じ商品を再び記録するための候補」。13-12)。同じ商品は kalori の段には重ねて出さない。
@@ -358,7 +359,8 @@ export function AddFood({
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
-  const back = picker || !personId || !date ? "" : dayHref(featureId, date, personId);
+  // 戻る先は、開いていた日の画面の、いま選んでいる食事区分のところ(2026-12-13)
+  const back = picker || !personId || !date ? "" : dayHref(featureId, date, personId, slot);
   // 左上の戻るボタンは、開いていた日の画面へ(部品として置かれたときは、外側の画面に任せる)
   useBackLink(back ? { href: back } : null);
   // 写真で読む方を選んでいる端末では、「バーコード」のボタンで、すぐ端末のカメラを開く(ブラウザのカメラの許可が要らない)
@@ -492,6 +494,8 @@ export function AddFood({
       const key = picked.type === "food" ? `f${picked.food.id}` : `k${picked.item.id}`;
       setAdded((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1));
       showToast(`${picked.type === "food" ? picked.food.name : picked.item.name}を${slotName}に記録しました${whoText(ids)}`);
+      // 人ごとに変えた量は、この1品だけ。次の品は、選んだ人はそのままで、量は全員同じ(100%)から(2026-12-13 ユーザー指定)
+      setChoice((current) => new Map([...current.keys()].map((id) => [id, null])));
       setPicked(null);
     } catch (e) {
       setError(errorText(e));
@@ -647,7 +651,7 @@ export function AddFood({
         </section>
         {pendingBarcode && <p className="note meal-barcode-note">バーコード {pendingBarcode} を、この食品に結びつけます(次からはバーコードですぐ出ます)。</p>}
         {error && <p className="message message--error">{error}</p>}
-        <div className="meal-actions">
+        <div className="meal-actions meal-actions--sticky">
           <button type="button" disabled={busy || (!picker && people.length > 1 && choice.size === 0)} onClick={() => void add()}>
             {picker ? "追加する" : `${shortDate(date)}の${slotName}に記録する${choice.size > 1 ? `(${choice.size}人)` : ""}`}
           </button>
@@ -886,7 +890,7 @@ export function AddFood({
           <PortionSources items={items.map((i) => i.food)} />
         </section>
         {error && <p className="message message--error">{error}</p>}
-        <div className="meal-actions">
+        <div className="meal-actions meal-actions--sticky">
           <button type="button" disabled={busy || chosen.length === 0 || (people.length > 1 && choice.size === 0)} onClick={() => void recordGroup()}>
             {shortDate(date)}の{slotName}に{chosen.length}品を記録する{choice.size > 1 ? `(${choice.size}人)` : ""}
           </button>

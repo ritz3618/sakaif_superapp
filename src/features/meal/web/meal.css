@@ -1014,6 +1014,22 @@
   min-height: 48px;
 }
 
+/* 記録の詳細・量を決める画面: ボタンを画面の下に付けておく(下までスクロールしなくても押せる。2026-12-13 ユーザー指定) */
+.meal-actions--sticky {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  margin-bottom: 0;
+  padding: 10px 0 calc(10px + env(safe-area-inset-bottom));
+  background: var(--bg);
+  box-shadow: 0 -10px 10px -10px rgba(0, 0, 0, 0.18);
+}
+
+/* 1日の画面に戻ったとき、食事区分の欄が上のヘッダーに隠れないように */
+.meal-slot {
+  scroll-margin-top: calc(var(--header-h) + env(safe-area-inset-top) + 8px);
+}
+
 /* ---- 追加の画面: 検索・履歴の切り替え ---- */
 .meal-segment {
   display: grid;

@@ -26,12 +26,19 @@ import { EnergyBalance, EnergyPanel, useEnergy } from "./EnergyPanel";
 import { SlotIcon } from "./SlotIcon";
 import { DayModePanel, goalBadge, Saburo, WeeklyReviewPanel } from "./DayPlan";
 
+/** 1日の画面。slot を渡すと、その食事区分のところまで送って開く(記録の詳細・追加の画面から戻るとき。2026-12-13 ユーザー指定) */
 export function dayHref(
   featureId: string,
   date: string,
   personId: number,
+  slot?: SlotId,
 ): string {
-  return `/${featureId}/?date=${date}&person=${personId}`;
+  return `/${featureId}/?date=${date}&person=${personId}${slot ? `&at=${slot}` : ""}`;
+}
+
+/** 1日の画面の、食事区分の欄の id(戻ったときに、そこまで送る) */
+export function slotAnchor(slot: string): string {
+  return `meal-slot-${slot}`;
 }
 
 export function addHref(
@@ -496,6 +503,7 @@ export function DayView({
           return (
             <section
               key={slot.id}
+              id={slotAnchor(slot.id)}
               className={`meal-slot meal-slot--${slot.id}`}
               aria-label={slot.label}
             >
