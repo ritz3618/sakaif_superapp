@@ -48,7 +48,7 @@ import { MyMenuTab } from "./MyMenu";
 import { baseText, errorText, grams, kcal, KIND_LABELS, loadCache, queryId, queryParam, saveCache, shortDate, slotForNow, todayJst } from "./format";
 import { BarcodeScanner, barcodeMode, usePhotoBarcode } from "./BarcodeScanner";
 import { OffConfirm } from "./OffConfirm";
-import { initialChoice, PeoplePicker, portionsOf, type PeopleChoice } from "./PeoplePicker";
+import { initialChoice, PeoplePicker, portionsOf, startChoice, type PeopleChoice } from "./PeoplePicker";
 import { amountText, RatioPicker } from "./RatioPicker";
 import { isEstimate, OffSourceLine, PROVENANCE_LABELS, SourceNote } from "./SourceNote";
 
@@ -172,10 +172,9 @@ function lastPeople(): number[] {
   return Array.isArray(saved) ? saved.filter((id): id is number => Number.isInteger(id) && id > 0) : [];
 }
 
-/** 初めに選んでおく人: 前回記録した人。覚えが無ければ、開いていた人だけ */
+/** 初めに選んでおく人: 開いていた人と、前回いっしょに記録した人(PeoplePicker の startChoice) */
 function firstChoice(personId: number | null): PeopleChoice {
-  const saved = lastPeople();
-  return saved.length > 0 ? new Map(saved.map((id) => [id, null])) : initialChoice(personId);
+  return startChoice(lastPeople(), personId);
 }
 
 export function AddFood({
@@ -219,7 +218,7 @@ export function AddFood({
   const [registering, setRegistering] = useState<{ code: string; off: OffProduct | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // 家族の分をまとめて記録する(13-15)。初めは前回記録した人(覚えが無ければ、開いていた人だけ。2026-12-13)
+  // 家族の分をまとめて記録する(13-15)。初めは、開いていた人と、前回いっしょに記録した人(2026-12-13・12-15)
   const [people, setPeople] = useState<Person[]>([]);
   const [choice, setChoice] = useState<PeopleChoice>(() => (picker ? initialChoice(null) : firstChoice(personId)));
   // 「＋」ですぐ記録したもの(行ごとの回数)と、記録中の行、知らせる帯

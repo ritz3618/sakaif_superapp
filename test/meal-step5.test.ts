@@ -13,6 +13,7 @@ import { parseWeightSamples, toJstMinute, toKg } from "../src/features/meal/shar
 import { bearerKey, generateAccessKey } from "../src/features/meal/server/keys";
 import type { DayState, EntryDetail, Goal, Person, TrendDay, WeightRecord } from "../src/features/meal/shared/types";
 import { createFakeD1 } from "./helpers/fake-d1";
+import { portionsOf, startChoice } from "../src/features/meal/web/people-choice";
 import { coreMigrations } from "../src/core/server/db/core-migrations";
 import { applyMigrations } from "../src/core/server/db/migrate";
 
@@ -167,6 +168,15 @@ describe("家族の分をまとめて記録する(13-15)", () => {
     expect(childDay.entries).toMatchObject([{ name: "テストカレー", ratio: 50 }]);
     const spouseDay = await api<DayState>(`/day?date=2026-12-05&person=${spouse.id}`);
     expect(spouseDay.entries).toHaveLength(1);
+  });
+
+  it("記録の画面で初めに選んでおく人: 開いていた人は必ず入れ、前回いっしょに記録した人も入れる(2026-12-15)", () => {
+    const people = [1, 2, 3].map((id) => ({ id }) as Person);
+    const ids = (saved: number[], open: number | null) => portionsOf(startChoice(saved, open), people, 100).map((p) => p.personId);
+    expect(ids([1], 3)).toEqual([1, 3]); // 前回は自分だけ。子の画面から開いた → 自分と子
+    expect(ids([1, 2], 2)).toEqual([1, 2]);
+    expect(ids([], 3)).toEqual([3]);
+    expect(ids([2], null)).toEqual([2]);
   });
 
   it("people が無ければ今までどおり1人。家族でない人・同じ人の重なり・量の範囲の外は受け付けない", async () => {
