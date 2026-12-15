@@ -1,0 +1,483 @@
+/*
+ * 筋トレ記録の画面だけの見た目(2026-12-16)。今のアプリ(筋トレMEMO)の赤を基調にする(色は自前で決めた)。
+ * 決まり(テストで確認): クラス名は「training-」で始めるか、[data-feature="training"] の中に限る。
+ */
+
+[data-feature="training"] {
+  --training-red: #d9363e;
+  --training-red-soft: rgba(217, 54, 62, 0.14);
+  --training-on-red: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-feature="training"] {
+    --training-red: #ff6b70;
+    --training-red-soft: rgba(255, 107, 112, 0.18);
+    --training-on-red: #1c0a0b;
+  }
+}
+
+.training-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 32px;
+}
+
+.training-start,
+.training-addset {
+  display: block;
+  text-align: center;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  background: var(--training-red);
+  color: var(--training-on-red);
+  font-weight: 700;
+  font-size: 16px;
+  text-decoration: none;
+  border: none;
+  width: 100%;
+}
+
+/* ---- カレンダー ---- */
+
+.training-calendar {
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  padding: 12px;
+}
+
+.training-calendar__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.training-calendar__head h2 {
+  margin: 0;
+  font-size: var(--font-lg);
+  color: var(--training-red);
+}
+
+.training-calendar__grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px 0;
+  margin-top: 8px;
+  text-align: center;
+}
+
+.training-calendar__weekday {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.training-calendar__day {
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  color: var(--text);
+  text-decoration: none;
+  font-size: var(--font-md);
+}
+
+.training-calendar__day--done {
+  background: var(--training-red);
+  color: var(--training-on-red);
+  font-weight: 700;
+}
+
+.training-calendar__day--today {
+  box-shadow: inset 0 0 0 2px var(--training-red);
+}
+
+.training-calendar__day--future {
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.training-calendar__count {
+  margin: 10px 0 0;
+  text-align: center;
+  color: var(--muted);
+}
+
+.training-calendar__count strong {
+  color: var(--text);
+  font-size: var(--font-lg);
+}
+
+/* ---- 負荷量 ---- */
+
+.training-loads {
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  padding: 12px;
+}
+
+.training-loads__tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.training-loads__tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border-radius: var(--radius-md);
+  background: var(--training-red-soft);
+}
+
+.training-loads__tile span {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.training-loads__tile strong {
+  font-size: 17px;
+}
+
+.training-weeks {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.training-weeks li {
+  display: grid;
+  grid-template-columns: 3.6em 1fr 5em;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-sm);
+}
+
+.training-weeks__bar {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.training-weeks__bar span {
+  display: block;
+  height: 100%;
+  background: var(--training-red);
+}
+
+.training-weeks__value {
+  text-align: right;
+  color: var(--muted);
+}
+
+/* ---- その日 ---- */
+
+.training-daynav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.training-daynav h2 {
+  margin: 0;
+  font-size: var(--font-lg);
+}
+
+.training-daynav__arrow {
+  min-width: 44px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--training-red);
+  text-decoration: none;
+}
+
+.training-totals {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.training-totals div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 2px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--training-red);
+}
+
+.training-totals span {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.training-totals strong {
+  font-size: var(--font-md);
+}
+
+.training-daylist,
+.training-part__list,
+.training-sets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.training-daylist {
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+}
+
+.training-daylist li + li,
+.training-part__list li + li {
+  border-top: 1px solid var(--border);
+}
+
+.training-daylist__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.training-daylist__name {
+  font-weight: 700;
+}
+
+.training-daylist__name small {
+  margin-left: 8px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.training-daylist__sets {
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+/* ---- 種目の選択 ---- */
+
+.training-part {
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.training-part__head {
+  margin: 0;
+  padding: 8px 14px;
+  background: var(--training-red);
+  color: var(--training-on-red);
+  font-size: var(--font-md);
+}
+
+.training-part__head span {
+  font-weight: 400;
+}
+
+.training-part__list a {
+  display: block;
+  padding: 13px 14px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 16px;
+}
+
+.training-part__more {
+  padding: 6px 10px;
+  text-align: right;
+}
+
+/* ---- 種目 ---- */
+
+.training-exhead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.training-exhead h2 {
+  margin: 0;
+  font-size: var(--font-lg);
+}
+
+.training-exhead h2 small {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--font-sm);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.training-exhead__max {
+  font-size: 22px;
+}
+
+.training-max {
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  padding: 10px 14px;
+}
+
+.training-max p {
+  margin: 4px 0;
+}
+
+.training-restbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 2px solid var(--training-red);
+}
+
+.training-restbar__buttons {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.training-restbar__sec {
+  border-color: var(--training-red);
+  color: var(--training-red);
+}
+
+[data-feature="training"] .training-restbar__sec--on {
+  background: var(--training-red);
+  color: var(--training-on-red);
+  border-color: var(--training-red);
+}
+
+.training-restbar__state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.training-restbar__state strong {
+  font-size: var(--font-xl);
+  font-variant-numeric: tabular-nums;
+  color: var(--training-red);
+}
+
+.training-restbar__state span {
+  flex: 1;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.training-restbar__hint {
+  margin: 0;
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.training-last {
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  padding: 8px 14px 12px;
+}
+
+.training-last h3 {
+  margin: 4px 0;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.training-last ol {
+  margin: 0 0 8px;
+  padding-left: 1.6em;
+  font-variant-numeric: tabular-nums;
+}
+
+.training-sets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.training-set {
+  display: grid;
+  grid-template-columns: 1.4em minmax(0, 1fr) minmax(0, 0.9fr) 4.2em 3.6em 2.4em;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.training-set--done {
+  box-shadow: inset 3px 0 0 var(--training-red);
+}
+
+.training-set__no {
+  font-weight: 700;
+  text-align: center;
+}
+
+.training-set__field {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.training-set__field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  font-size: 18px;
+  text-align: right;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+}
+
+.training-set__field input::placeholder {
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.training-set__field span {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.training-set__rm {
+  font-size: var(--font-xs);
+  color: var(--muted);
+  text-align: right;
+}
+
+[data-feature="training"] .training-set__rest {
+  padding: 0 4px;
+  font-size: var(--font-sm);
+  background: var(--training-red);
+  border-color: var(--training-red);
+  color: var(--training-on-red);
+}
+
+[data-feature="training"] .training-set__delete {
+  padding: 0;
+  border-color: var(--border);
+  color: var(--muted);
+}

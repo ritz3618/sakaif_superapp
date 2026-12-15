@@ -1,0 +1,34 @@
+import { defineFeature } from "../../core/shared/feature";
+
+/**
+ * 筋トレ記録の宣言(2026-12-16。段階1の最初の形)。要件は筋トレ記録のメモ。
+ * - 記録は人ごと(家族の切り替えとコピーは作らない)。
+ * - 休憩の終わりの知らせ方は、本人が設定で選ぶ(2026-12-15 ユーザー決定):
+ *   音と通知(音を再生し、音が止められたら通知が届く)/ 時計のタイマー(ショートカット)。
+ */
+export default defineFeature({
+  id: "training",
+  // 表示名・ID はメモの案のまま(Claude の判断。表示名はあとから変えられる)
+  name: "筋トレ記録",
+  shortName: "筋トレ",
+  kind: "internal",
+  color: "#D9363E",
+  order: 40,
+  notifications: [{ type: "rest_end", label: "休憩の終わり" }],
+  settings: [
+    {
+      key: "restAlert",
+      group: "休憩の終わりの知らせ方(自分)",
+      label: "知らせ方",
+      description:
+        "「音と通知」は、休憩の秒数のあいだ音を流し、最後に鳴らします。音楽などで音が止められたときは、通知が届きます(音が最後まで流れたら通知は届きません)。「時計のタイマー」は、ショートカット「SABU6休憩」で iPhone の時計のタイマーを始めます(作り方は開発者向け設定と同じ)。",
+      scope: "user",
+      type: "select",
+      default: "audio",
+      options: [
+        { value: "audio", label: "音と通知" },
+        { value: "shortcut", label: "時計のタイマー(ショートカット)" },
+      ],
+    },
+  ],
+});
