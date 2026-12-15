@@ -40,6 +40,7 @@ import { registerDeveloperRoutes } from "./routes/developer-routes";
 import { LAST_CRON_KEY } from "./scheduler";
 import { featureSettings, type SettingsNamespace } from "./settings";
 import { ownedSources, sharedData } from "./data";
+import { timerFor, timersAvailable } from "./timer/scheduled-notify";
 
 export interface RegisteredFeatureServer {
   meta: FeatureMeta;
@@ -305,6 +306,17 @@ export function createApp(deps: AppDependencies): Hono<AppBindings> {
         isThisDevice: !!currentEndpoint && r.endpoint === currentEndpoint,
       })),
     );
+  });
+
+  // 予約した通知を受け取った端末(sw.js)が、受け取った時刻を返してくる(届く速さを確かめるため)。
+  // { id: 送った結果の ID, receivedAt: 受け取った時刻(ミリ秒、端末の時計) }
+  app.post("/api/core/push/receipt", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { id?: unknown; receivedAt?: unknown } | null;
+    const id = typeof body?.id === "string" ? body.id : "";
+    const receivedAt = Number(body?.receivedAt);
+    if (!/^[0-9a-f-]{36}$/.test(id) || !Number.isFinite(receivedAt)) return c.json({ error: "形式が正しくありません" }, 400);
+    if (!timersAvailable(c.env)) return c.json({ ok: false });
+    return c.json({ ok: await timerFor(c.env, c.get("user").id).received(id, Math.round(receivedAt)) });
   });
 
   app.post("/api/core/push/test", async (c) => {

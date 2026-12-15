@@ -23,6 +23,14 @@
       "database_id": "738fadcb-e745-4f28-8a9c-b93a3f998fa3"
     }
   ],
+  // 予約した通知を、指定した時刻に送る Durable Object(2026-12-15。休憩のタイマーの通知)。
+  // 1人に1つ。クラスは src/worker.ts から書き出している。無料プランでは SQLite を使う種類だけが使える。
+  "durable_objects": {
+    "bindings": [{ "name": "TIMERS", "class_name": "NotificationTimer" }]
+  },
+  "exports": {
+    "NotificationTimer": { "type": "durable-object", "storage": "sqlite" }
+  },
   // 定期実行の入口は1本だけ(5分おき)。各機能の処理は、ここから順に呼ぶ。
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {

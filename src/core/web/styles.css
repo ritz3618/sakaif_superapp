@@ -1495,6 +1495,43 @@ button.button--small {
   cursor: default;
 }
 
+/* 開発者向け設定: 休憩タイマーの通知の試作の結果 */
+.timer-test {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.timer-test__row {
+  display: grid;
+  grid-template-columns: 5.2em 4.6em 5.6em minmax(0, 1fr);
+  gap: 6px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.timer-test__row--head {
+  font-weight: 600;
+}
+
+.timer-test__result {
+  overflow-wrap: anywhere;
+}
+
+.timer-test__left {
+  font-size: 20px;
+  font-weight: 600;
+  margin: 6px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.timer-test__heading {
+  font-size: 15px;
+  margin: 14px 0 4px;
+}
+
 /* 開発者向け設定: ウィジェット用のさぶろーの画像の一覧 */
 .widget-images {
   display: grid;

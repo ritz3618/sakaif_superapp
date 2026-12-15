@@ -5,6 +5,13 @@ import type { Hono } from "hono";
 import { normalizeDeveloperState, type DeveloperState } from "../../shared/developer";
 import { NAMESPACE_CORE } from "../../shared/settings";
 import type { AppBindings } from "../env";
+import type { TimerTestState } from "../../shared/api-types";
+import { cancelScheduledNotification, scheduleNotification, timerFor, timersAvailable } from "../timer/scheduled-notify";
+
+/** 開発者向けの「休憩タイマーの通知の試作」の予約のキー */
+const TIMER_TEST_KEY = "developer-test";
+/** 試作の画面に出す、送った結果の件数 */
+const TIMER_TEST_LIST = 20;
 
 const KEY = "developer";
 
@@ -37,5 +44,43 @@ export function registerDeveloperRoutes(app: Hono<AppBindings>): void {
       .bind(NAMESPACE_CORE, KEY, user.id, JSON.stringify(next), now, user.id)
       .run();
     return c.json<DeveloperState>(next);
+  });
+
+  // ---- 休憩タイマーの通知の試作(2026-12-15)。Durable Objects のアラームで、指定した秒数のあとに通知を送る ----
+  app.get("/api/core/developer/timer", async (c) => {
+    if (!timersAvailable(c.env)) return c.json<TimerTestState>({ available: false, pending: null, deliveries: [], serverNow: Date.now() });
+    const timer = timerFor(c.env, c.get("user").id);
+    const [pending, deliveries] = await Promise.all([timer.pending(TIMER_TEST_KEY), timer.deliveries(TIMER_TEST_LIST)]);
+    return c.json<TimerTestState>({
+      available: true,
+      pending: pending ? { fireAt: pending.fireAt } : null,
+      deliveries: deliveries.filter((d) => d.key === TIMER_TEST_KEY),
+      serverNow: Date.now(),
+    });
+  });
+
+  // { seconds: number } 秒後に、自分の端末すべてへ通知を送る(押し直すと、前の予約を置き換える)
+  app.post("/api/core/developer/timer", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { seconds?: unknown } | null;
+    const seconds = Number(body?.seconds);
+    if (!Number.isInteger(seconds) || seconds < 1 || seconds > 600) return c.json({ error: "秒数は 1〜600 にしてください" }, 400);
+    if (!timersAvailable(c.env)) return c.json({ error: "Durable Objects が設定されていません" }, 503);
+    const result = await scheduleNotification(c.env, {
+      userId: c.get("user").id,
+      key: TIMER_TEST_KEY,
+      delaySeconds: seconds,
+      payload: {
+        title: "休憩おわり(試作)",
+        body: `${seconds}秒たったよ⏱️ 次のセットいってみよう💪`,
+        url: "/settings/developer/",
+        tag: "developer-timer-test",
+      },
+    });
+    return c.json({ fireAt: result.fireAt });
+  });
+
+  app.delete("/api/core/developer/timer", async (c) => {
+    if (!timersAvailable(c.env)) return c.json({ error: "Durable Objects が設定されていません" }, 503);
+    return c.json({ cancelled: await cancelScheduledNotification(c.env, c.get("user").id, TIMER_TEST_KEY) });
   });
 }

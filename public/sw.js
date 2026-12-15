@@ -12,6 +12,7 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("push", (event) => {
+  const receivedAt = Date.now();
   let data = {};
   try {
     data = event.data ? event.data.json() : {};
@@ -26,7 +27,19 @@ self.addEventListener("push", (event) => {
     icon: "/pwa/app/icon-192.png",
   };
   // iPhone では、受信したら必ず通知を表示する必要がある。
-  event.waitUntil(self.registration.showNotification(title, options));
+  const shown = self.registration.showNotification(title, options);
+  // 予約した通知(休憩のタイマーなど)は、受け取った時刻をサーバーに返す(届く速さを確かめるため)。
+  // 返せなくても通知は出す。
+  const receipt =
+    typeof data.receipt === "string"
+      ? fetch("/api/core/push/receipt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: data.receipt, receivedAt: receivedAt }),
+          credentials: "same-origin",
+        }).catch(() => undefined)
+      : Promise.resolve();
+  event.waitUntil(Promise.all([shown, receipt]));
 });
 
 self.addEventListener("notificationclick", (event) => {
