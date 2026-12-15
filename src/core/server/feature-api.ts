@@ -20,6 +20,11 @@ export * from "./time";
 export { JobError, type JobErrorHint } from "./job-error";
 /** base64 の変換(署名などに使う) */
 export { bytesToBase64 } from "./encoding";
+/**
+ * 予約した通知(Durable Objects のアラームで、指定した秒数のあとに送る。休憩のタイマーなど)。
+ * 通知を避ける時間帯と通知の一覧は通さない。本人が機能の通知をオフにしていれば予約しない。
+ */
+export { scheduleFeatureTimer, cancelFeatureTimer, type FeatureTimerRequest } from "./timer/feature-timers";
 
 /** 画面からのリクエストを処理するときに渡される情報 */
 export interface FeatureRequestContext {

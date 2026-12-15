@@ -15,6 +15,15 @@ export default defineFeature({
   order: 110,
   // 21時に、朝食・昼食・夕食のどれかの記録が無ければ聞く(さぶろーの口調。2026-12-13 ユーザー要望。server/reminder.ts)
   notifications: [{ type: "unrecorded_meals", label: "21時の記録の確認" }],
+  // 体重を共通データに書き出す(2026-12-15。筋トレ記録が、自重の種目の負荷の計算に使う。server/weight-export.ts)
+  dataSources: [
+    {
+      id: "meal_weight",
+      label: "体重",
+      description:
+        "ログインする人の、日ごとの体重(その日いちばん早い時刻の値)。種類は weight:<ユーザーID>、ID は <ユーザーID>:<日付>、値は kg",
+    },
+  ],
   // iPhone のウィジェット: Scriptable のウィジェットの Parameter に「食事」と書くと、今日のカロリー・PFC と、食事区分のボタンを出す(2026-12-13 ユーザー要望)
   widget: {
     panels: [{ key: "today", label: "食事" }],

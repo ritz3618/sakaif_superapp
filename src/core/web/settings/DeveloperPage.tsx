@@ -2,6 +2,7 @@
  * 開発者向け設定の画面(/settings/developer/)。設定画面の見出しを続けて10回押すと、設定画面の右上にボタンが出る。
  * - ウィジェットのさぶろーの画像(夫婦共通、最大10枚。ウィジェット専用で、設定の「アイコン」のキャラクターとは別)
  * - core/shared/developer.ts の DEVELOPER_OPTIONS に宣言した項目(本人ごと)
+ * - 休憩タイマーの通知の試作(TimerTestPanel.tsx)
  */
 import { useEffect, useState } from "react";
 import { DEVELOPER_OPTIONS, type DeveloperOptionDef, type DeveloperState } from "../../shared/developer";
@@ -10,6 +11,7 @@ import { apiJson } from "../api";
 import { Header, SETTINGS_BACK } from "../Header";
 import { navigate } from "../router";
 import { errorMessage } from "./common";
+import { TimerTestPanel } from "./TimerTestPanel";
 
 /** 選んだ写真を、長い辺が WIDGET_IMAGE_MAX_SIDE 以下の JPEG にする(base64) */
 async function toWidgetJpeg(file: File): Promise<string> {
@@ -171,6 +173,7 @@ export function DeveloperPage() {
       <Header title="開発者向け" back={SETTINGS_BACK} />
       <main className="settings">
         <p className="note">見た目の確認など、ふだんは使わない設定です。</p>
+        <TimerTestPanel />
         <WidgetImagesPanel />
         {message && <p className="message">{message}</p>}
         {groups.map((group) => (

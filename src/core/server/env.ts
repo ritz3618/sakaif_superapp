@@ -1,7 +1,11 @@
 /** Worker が受け取る設定とバインディング。秘密情報はここに値を書かず、Cloudflare 側で設定する。 */
+import type { NotificationTimer } from "./timer/notification-timer";
+
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  /** 予約した通知を送る Durable Object(timer/notification-timer.ts。wrangler.jsonc の durable_objects) */
+  TIMERS?: DurableObjectNamespace<NotificationTimer>;
   /** "access"(本番、Cloudflare Access)または "dev"(ローカル開発のみ) */
   AUTH_MODE?: string;
   /** 例: https://<チーム名>.cloudflareaccess.com(ダッシュボードの変数で設定) */

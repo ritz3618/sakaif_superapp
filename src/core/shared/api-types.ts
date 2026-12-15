@@ -108,3 +108,29 @@ export interface IconUploadRequest {
   /** 192×192 の PNG(base64) */
   png192: string;
 }
+
+/** 予約した通知の、送った結果の1件(開発者向け設定の「休憩タイマーの通知の試作」) */
+export interface TimerDeliveryInfo {
+  id: string;
+  /** 送る予定だった時刻(ミリ秒、サーバーの時計) */
+  dueAt: number;
+  /** 送った時刻(ミリ秒、サーバーの時計)。まだなら null */
+  sentAt: number | null;
+  /** 送れた端末の数 / 送ろうとした端末の数 */
+  sentOk: number;
+  devices: number;
+  /** 送れなかった理由など */
+  detail: string | null;
+  /** 端末が受け取った時刻(ミリ秒、iPhone の時計)。受け取りの知らせが来ていなければ null */
+  receivedAt: number | null;
+}
+
+export interface TimerTestState {
+  /** Durable Object が使えるか(wrangler.jsonc の設定が無い環境では false) */
+  available: boolean;
+  /** 予約中の試験の通知(無ければ null) */
+  pending: { fireAt: number } | null;
+  deliveries: TimerDeliveryInfo[];
+  /** 応答を作った時刻(ミリ秒、サーバーの時計)。画面が iPhone の時計とのずれを見積もるのに使う */
+  serverNow: number;
+}

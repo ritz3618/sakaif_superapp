@@ -19,6 +19,7 @@ src/
   core/                器。個別の機能を一切知らない
     shared/            サーバーと画面の両方で使う型(機能の宣言 defineFeature など)
     server/            ログイン、PWA、通知(Web Push)、定期実行、D1 マイグレーション
+      timer/           予約した通知(Durable Objects のアラームで、指定した時刻に送る。1人に1つ)
       feature-api.ts   機能のサーバー側が使ってよい唯一の入口
     web/               ホーム、共通ヘッダー、設定画面、通知の登録
       feature-api.ts   機能の画面側が使ってよい唯一の入口

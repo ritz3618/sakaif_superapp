@@ -1,0 +1,129 @@
+/**
+ * 筋トレ記録: 種目の一覧と、負荷量・部位ごとのセット数・トレーニング時間の計算のテスト(2026-12-15)。
+ * 架空のデータだけを使う。
+ */
+import { describe, expect, it } from "vitest";
+import { BODY_PARTS, DEFAULT_TIMER_BUTTONS, EXERCISES, findExercise } from "../src/features/training/shared/exercises";
+import { liftedWeight, setLoad, setsByPart, trainingDateFor, trainingMinutes, trainingSessions } from "../src/features/training/shared/calc";
+
+const MIN = 60_000;
+const T0 = Date.parse("2026-12-15T19:00:00+09:00");
+
+describe("種目の一覧", () => {
+  it("ID が重ならず、部位・休憩・係数が決まりどおり", () => {
+    const ids = new Set(EXERCISES.map((e) => e.id));
+    expect(ids.size).toBe(EXERCISES.length);
+    const parts = new Set(BODY_PARTS.map((p) => p.id));
+    for (const e of EXERCISES) {
+      expect(parts.has(e.primary)).toBe(true);
+      for (const s of e.secondary) {
+        expect(parts.has(s)).toBe(true);
+        expect(s).not.toBe(e.primary);
+      }
+      expect(DEFAULT_TIMER_BUTTONS as readonly number[]).toContain(e.restSeconds);
+      expect(e.reps[0]).toBeLessThanOrEqual(e.reps[1]);
+      const isBodyweight = e.method === "bodyweight" || e.method === "bodyweight_unilateral";
+      expect(e.bodyFactor !== undefined).toBe(isBodyweight);
+      if (e.bodyFactor !== undefined) {
+        expect(e.bodyFactor).toBeGreaterThan(0);
+        expect(e.bodyFactor).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  it("目標のある部位には、主の部位にする種目がある", () => {
+    for (const part of BODY_PARTS.filter((p) => p.target)) {
+      expect(EXERCISES.some((e) => e.primary === part.id)).toBe(true);
+    }
+  });
+});
+
+describe("負荷量", () => {
+  it("記録の仕方ごとの計算", () => {
+    expect(setLoad({ method: "weight", weight: 60, reps: 10 })).toBe(600);
+    expect(setLoad({ method: "dumbbell", weight: 12, reps: 10 })).toBe(240);
+    expect(setLoad({ method: "unilateral", weight: 20, reps: 12 })).toBe(480);
+    expect(setLoad({ method: "time", weight: null, reps: 60 })).toBe(0);
+  });
+
+  it("自重は体重 × 係数 + 加重。体重が分からなければ null", () => {
+    const pullUp = findExercise("pull_up")!;
+    const base = { method: pullUp.method, reps: 8, bodyFactor: pullUp.bodyFactor };
+    expect(setLoad({ ...base, weight: 0, bodyKg: 70 })).toBeCloseTo(70 * 0.95 * 8);
+    expect(setLoad({ ...base, weight: 10, bodyKg: 70 })).toBeCloseTo((70 * 0.95 + 10) * 8);
+    expect(setLoad({ ...base, weight: 10, bodyKg: null })).toBeNull();
+    expect(setLoad({ ...base, weight: null })).toBeNull();
+
+    const split = findExercise("bulgarian_split_squat")!;
+    expect(setLoad({ method: split.method, weight: 10, reps: 10, bodyKg: 70, bodyFactor: split.bodyFactor })).toBeCloseTo(
+      (70 * 0.89 + 10) * 10 * 2,
+    );
+  });
+
+  it("1回あたりの重さ(推定1RM用)", () => {
+    expect(liftedWeight({ method: "dumbbell", weight: 12, reps: 10 })).toBe(12);
+    expect(liftedWeight({ method: "bodyweight", weight: 5, reps: 8, bodyKg: 60, bodyFactor: 0.5 })).toBe(35);
+    expect(liftedWeight({ method: "bodyweight", weight: 5, reps: 8 })).toBeNull();
+    expect(liftedWeight({ method: "time", weight: null, reps: 30 })).toBeNull();
+  });
+});
+
+describe("部位ごとのセット数", () => {
+  it("主の部位は1、補助は0.5で数える", () => {
+    const bench = findExercise("bench_press")!;
+    const curl = findExercise("dumbbell_curl")!;
+    const result = setsByPart([
+      { exercise: bench, count: 4 },
+      { exercise: curl, count: 3 },
+    ]);
+    expect(result.get("chest")).toBe(4);
+    expect(result.get("triceps")).toBe(2);
+    expect(result.get("shoulder_front")).toBe(2);
+    expect(result.get("biceps")).toBe(3);
+    expect(result.get("forearm")).toBe(1.5);
+    expect(result.has("legs")).toBe(false);
+  });
+});
+
+describe("トレーニング時間", () => {
+  it("最初から最後の入力まで + 最後のセットのタイマーの秒数", () => {
+    const sets = [0, 3, 6, 9].map((m) => ({ at: T0 + m * MIN, restSeconds: 90 }));
+    expect(trainingMinutes(sets)).toBeCloseTo(9 + 1.5);
+  });
+
+  it("30分以上空いたら別の回。空いた時間は入らない", () => {
+    const sets = [
+      { at: T0 + 10 * MIN, restSeconds: 60 },
+      { at: T0, restSeconds: 120 },
+      { at: T0 + 50 * MIN, restSeconds: 120 },
+      { at: T0 + 55 * MIN, restSeconds: 240 },
+    ];
+    const sessions = trainingSessions(sets);
+    expect(sessions).toHaveLength(2);
+    expect(sessions[0]).toMatchObject({ start: T0, sets: 2 });
+    expect(sessions[0]!.minutes).toBeCloseTo(10 + 1);
+    expect(sessions[1]!.minutes).toBeCloseTo(5 + 4);
+    expect(trainingMinutes(sets)).toBeCloseTo(20);
+  });
+
+  it("ちょうど30分空いたら別の回、29分なら続き", () => {
+    expect(trainingSessions([{ at: T0, restSeconds: 60 }, { at: T0 + 30 * MIN, restSeconds: 60 }])).toHaveLength(2);
+    expect(trainingSessions([{ at: T0, restSeconds: 60 }, { at: T0 + 29 * MIN, restSeconds: 60 }])).toHaveLength(1);
+  });
+
+  it("1セットだけならタイマーの秒数の分。セットが無ければ 0", () => {
+    expect(trainingMinutes([{ at: T0, restSeconds: 120 }])).toBe(2);
+    expect(trainingMinutes([])).toBe(0);
+  });
+});
+
+describe("どの日の記録にするか", () => {
+  const midnight = Date.parse("2026-12-16T00:00:00+09:00");
+  it("日付をまたいでも、30分以内に続けたら最初の日", () => {
+    expect(trainingDateFor("2026-12-16", midnight + 10 * MIN, { at: midnight - 5 * MIN, date: "2026-12-15" })).toBe("2026-12-15");
+  });
+  it("30分以上空いたら今日", () => {
+    expect(trainingDateFor("2026-12-16", midnight + 40 * MIN, { at: midnight - 5 * MIN, date: "2026-12-15" })).toBe("2026-12-16");
+    expect(trainingDateFor("2026-12-16", midnight + 40 * MIN, null)).toBe("2026-12-16");
+  });
+});

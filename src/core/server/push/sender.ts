@@ -12,6 +12,13 @@ export interface NotificationPayload {
   url?: string;
   /** 同じ tag の通知は、端末上で新しいものに置き換わる */
   tag?: string;
+  /**
+   * 予約した通知(timer/)の送った結果の ID。これがあると、端末(sw.js)が受け取った時刻を
+   * /api/core/push/receipt に返す(届く速さを確かめるため)。
+   */
+  receipt?: string;
+  /** 予約した通知の、送る予定だった時刻(ミリ秒) */
+  dueAt?: number;
 }
 
 export interface SubscriptionRow {
