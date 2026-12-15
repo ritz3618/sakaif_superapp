@@ -480,6 +480,7 @@ button.notify-more {
 }
 
 button,
+a.button,
 select {
   font: inherit;
   font-size: 15px;
@@ -506,6 +507,13 @@ button.button--secondary {
 
 button:disabled {
   opacity: 0.45;
+}
+
+/* ボタンの見た目のリンク(iPhone のショートカットを動かすときなど) */
+a.button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
 }
 
 .message {

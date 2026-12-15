@@ -145,3 +145,40 @@ export function TimerTestPanel() {
     </section>
   );
 }
+
+/** ショートカットの名前(docs/cloudflare-setup.md の手順で、この名前で作ってもらう) */
+export const CLOCK_TIMER_SHORTCUT = "SABU6休憩";
+
+/** iPhone のショートカットを動かす URL。入力に秒数を渡す */
+export function clockTimerUrl(sec: number): string {
+  return `shortcuts://run-shortcut?name=${encodeURIComponent(CLOCK_TIMER_SHORTCUT)}&input=text&text=${sec}`;
+}
+
+/**
+ * 開発者向け設定の「時計のタイマーで知らせる(試作)」(2026-12-15)。
+ * Web の通知は、消音モードでは鳴らず、鳴らし続けることもできない。iPhone の時計のタイマーなら、
+ * 消音モードでも鳴り、止めるまで鳴り続け、残り時間がロック画面と Dynamic Island に出る(はず。実機で確かめる)。
+ * Web アプリからは時計を直接動かせないので、ショートカットを URL で動かし、ショートカットがタイマーを始める。
+ */
+export function ClockTimerTestPanel() {
+  return (
+    <section className="panel">
+      <h2>時計のタイマーで知らせる(試作)</h2>
+      <p className="note">
+        押すと、ショートカット「{CLOCK_TIMER_SHORTCUT}」が動き、iPhone の時計のタイマーを始めます。先に、ショートカットを作っておいてください(手順は
+        docs/cloudflare-setup.md の「時計のタイマーの試作」)。
+      </p>
+      <div className="buttons">
+        {SECONDS.map((sec) => (
+          <a key={sec} className="button" href={clockTimerUrl(sec)}>
+            {sec}秒
+          </a>
+        ))}
+      </div>
+      <p className="note">
+        確かめてほしいこと: 押したあとに SABU6 へどう戻るか(ショートカットの画面が出るか、左上に「SABU6」が出るか)。消音モード・集中モードで鳴るか。
+        残り時間がロック画面と Dynamic Island に出るか。続けて押したとき、タイマーが2つになるか、置き換わるか。
+      </p>
+    </section>
+  );
+}
