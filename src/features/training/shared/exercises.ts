@@ -116,7 +116,7 @@ const ROWS: Row[] = [
   ["one_hand_row", "ワンハンドロウ", "back", "unilateral", null, [8, 12], 120],
   ["seated_cable_row", "シーテッドロウ(ケーブル)", "back", "weight", null, [8, 12], 120],
   ["t_bar_row", "Tバーロウ", "back", "weight", null, [8, 12], 120],
-  ["machine_row", "マシンロウ", "back", "weight", null, [8, 12], 120],
+  ["machine_row", "シーテッドロウ(マシン)", "back", "weight", null, [8, 12], 120],
   ["straight_arm_pulldown", "ストレートアームプルダウン", "back", "weight", null, [10, 15], 60],
   ["shrug", "シュラッグ", "traps", "weight", null, [10, 15], 60],
   ["back_extension", "バックエクステンション", "lower_back", "bodyweight", 0.6, [10, 15], 60],
