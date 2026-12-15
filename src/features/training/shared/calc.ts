@@ -62,21 +62,32 @@ export function liftedWeight(set: SetInput): number | null {
   }
 }
 
+// ---- 推定1RM ----
+
+/** 推定1RM を出す回数の上限。これより多い回数のセットは、表示はするが伸びの判定に使わない(筋トレ記録のメモの決定) */
+export const RM_MAX_REPS = 12;
+
+/**
+ * 推定1RM(kg)= 重さ × (1 + 回数 ÷ 40)。
+ * 今のアプリ(筋トレMEMO)と同じ式(O'Conner の式)。スクリーンショットの7つの値(145kg×9回 → 177.63kg など)がすべて合う。
+ * 同じ式にすると、取り込んだ過去の記録の自己ベストと、これからの記録を比べられる(Claude の判断 2026-12-15)。
+ */
+export function estimate1RM(weight: number, reps: number): number {
+  if (weight <= 0 || reps <= 0) return 0;
+  return weight * (1 + reps / 40);
+}
+
+/** 推定1RM から、n 回できる重さ(RM の早見表) */
+export function weightForReps(oneRm: number, reps: number): number {
+  return oneRm / (1 + reps / 40);
+}
+
 // ---- 部位ごとのセット数 ----
 
-/** 補助の部位に数えるセット数(下書きの案。主の部位は1セット) */
-export const SECONDARY_SET_WEIGHT = 0.5;
-
-/** 種目ごとのセット数から、部位ごとのセット数を出す(補助は 0.5 セット) */
-export function setsByPart(
-  sets: readonly { exercise: Pick<Exercise, "primary" | "secondary">; count: number }[],
-): Map<BodyPartId, number> {
+/** 種目ごとのセット数から、部位ごとのセット数を出す(種目は1つの部位だけに数える。ユーザー決定 2026-12-15) */
+export function setsByPart(sets: readonly { exercise: Pick<Exercise, "part">; count: number }[]): Map<BodyPartId, number> {
   const result = new Map<BodyPartId, number>();
-  const add = (part: BodyPartId, n: number) => result.set(part, (result.get(part) ?? 0) + n);
-  for (const { exercise, count } of sets) {
-    add(exercise.primary, count);
-    for (const part of exercise.secondary) add(part, count * SECONDARY_SET_WEIGHT);
-  }
+  for (const { exercise, count } of sets) result.set(exercise.part, (result.get(exercise.part) ?? 0) + count);
   return result;
 }
 

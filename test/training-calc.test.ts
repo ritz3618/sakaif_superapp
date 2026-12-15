@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { BODY_PARTS, DEFAULT_TIMER_BUTTONS, EXERCISES, findExercise } from "../src/features/training/shared/exercises";
-import { liftedWeight, setLoad, setsByPart, trainingDateFor, trainingMinutes, trainingSessions } from "../src/features/training/shared/calc";
+import { estimate1RM, liftedWeight, setLoad, setsByPart, weightForReps, trainingDateFor, trainingMinutes, trainingSessions } from "../src/features/training/shared/calc";
 
 const MIN = 60_000;
 const T0 = Date.parse("2026-12-15T19:00:00+09:00");
@@ -15,11 +15,7 @@ describe("種目の一覧", () => {
     expect(ids.size).toBe(EXERCISES.length);
     const parts = new Set(BODY_PARTS.map((p) => p.id));
     for (const e of EXERCISES) {
-      expect(parts.has(e.primary)).toBe(true);
-      for (const s of e.secondary) {
-        expect(parts.has(s)).toBe(true);
-        expect(s).not.toBe(e.primary);
-      }
+      expect(parts.has(e.part)).toBe(true);
       expect(DEFAULT_TIMER_BUTTONS as readonly number[]).toContain(e.restSeconds);
       expect(e.reps[0]).toBeLessThanOrEqual(e.reps[1]);
       const isBodyweight = e.method === "bodyweight" || e.method === "bodyweight_unilateral";
@@ -33,7 +29,7 @@ describe("種目の一覧", () => {
 
   it("目標のある部位には、主の部位にする種目がある", () => {
     for (const part of BODY_PARTS.filter((p) => p.target)) {
-      expect(EXERCISES.some((e) => e.primary === part.id)).toBe(true);
+      expect(EXERCISES.some((e) => e.part === part.id)).toBe(true);
     }
   });
 });
@@ -68,20 +64,34 @@ describe("負荷量", () => {
   });
 });
 
+describe("推定1RM", () => {
+  it("今のアプリ(筋トレMEMO)のスクリーンショットの値と合う", () => {
+    const cases: [number, number, number][] = [
+      [60, 6, 69.0],
+      [145, 9, 177.63],
+      [110, 10, 137.5],
+      [72.5, 6, 83.38],
+      [82, 6, 94.3],
+      [54, 13, 71.55],
+      [82, 9, 100.45],
+      [25, 8, 30.0],
+    ];
+    for (const [w, r, rm] of cases) expect(estimate1RM(w, r)).toBeCloseTo(rm, 1);
+    expect(estimate1RM(0, 10)).toBe(0);
+    expect(weightForReps(estimate1RM(100, 8), 8)).toBeCloseTo(100);
+  });
+});
+
 describe("部位ごとのセット数", () => {
-  it("主の部位は1、補助は0.5で数える", () => {
-    const bench = findExercise("bench_press")!;
-    const curl = findExercise("dumbbell_curl")!;
+  it("種目は1つの部位だけに数える", () => {
     const result = setsByPart([
-      { exercise: bench, count: 4 },
-      { exercise: curl, count: 3 },
+      { exercise: findExercise("bench_press")!, count: 4 },
+      { exercise: findExercise("dumbbell_curl")!, count: 3 },
+      { exercise: findExercise("incline_bench_press")!, count: 2 },
     ]);
-    expect(result.get("chest")).toBe(4);
-    expect(result.get("triceps")).toBe(2);
-    expect(result.get("shoulder_front")).toBe(2);
+    expect(result.get("chest")).toBe(6);
     expect(result.get("biceps")).toBe(3);
-    expect(result.get("forearm")).toBe(1.5);
-    expect(result.has("legs")).toBe(false);
+    expect(result.has("triceps")).toBe(false);
   });
 });
 
