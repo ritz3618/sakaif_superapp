@@ -4,7 +4,10 @@
  *
  * - timers: 送る前の予約。キーごとに1つ(同じキーで予約し直すと、前の予約を置き換える。休憩のタイマーを押し直したときなど)。
  * - deliveries: 送った結果と、端末が受け取った時刻(届く速さを確かめるため)。新しいものから DELIVERY_KEEP 件だけ残す。
+ * - 文面のパターンが複数あるときは、予約の時点で1つ選ぶ。同じキーで直前に送ったパターンは避ける
+ *   (さぶろーの文面の決まり。予約した通知は通知の一覧を通さないので、直前のパターンは deliveries から読む)。
  */
+import { pickPattern } from "../../shared/messages";
 
 /** Durable Object の ctx.storage.sql の、ここで使う形だけ */
 export interface TimerSql {
@@ -25,12 +28,14 @@ export interface TimerRequest {
   userId: number;
   /** 送る時刻(ミリ秒) */
   fireAt: number;
-  payload: TimerPayload;
+  /** 送る中身。文面のパターンごとに1つ(1つだけでもよい) */
+  payloads: readonly TimerPayload[];
   /** 届けられないまま、この秒数を過ぎたら捨ててよい(Web Push の TTL) */
   ttlSeconds: number;
 }
 
-export interface DueTimer extends TimerRequest {
+export interface DueTimer extends Omit<TimerRequest, "payloads"> {
+  payload: TimerPayload;
   /** 送った結果を残す行の ID。端末が受け取ったら、この ID で時刻を返してくる */
   deliveryId: string;
 }
@@ -68,20 +73,42 @@ export function ensureTimerTables(sql: TimerSql): void {
       "sent_ok INTEGER NOT NULL DEFAULT 0, devices INTEGER NOT NULL DEFAULT 0, detail TEXT, received_at INTEGER)",
   );
   run(sql, "CREATE INDEX IF NOT EXISTS deliveries_due_at ON deliveries(due_at)");
+  addColumnIfMissing(sql, "timers", "variant", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(sql, "deliveries", "variant", "INTEGER");
+  run(sql, "CREATE INDEX IF NOT EXISTS deliveries_key_due_at ON deliveries(key, due_at)");
 }
 
-/** 予約する(同じキーなら置き換える) */
-export function putTimer(sql: TimerSql, request: TimerRequest): void {
+/** あとから足した列を、まだ無ければ足す(Durable Object の表には、D1 のようなマイグレーションの仕組みが無いため) */
+function addColumnIfMissing(sql: TimerSql, table: string, column: string, type: string): void {
+  const columns = sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).toArray();
+  if (!columns.some((c) => c.name === column)) run(sql, `ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+}
+
+/** 同じキーで直前に送った文面のパターン */
+function lastVariant(sql: TimerSql, key: string): number | null {
+  const row = sql
+    .exec<{ variant: number | null }>("SELECT variant FROM deliveries WHERE key = ? ORDER BY due_at DESC LIMIT 1", key)
+    .toArray()[0];
+  return row?.variant ?? null;
+}
+
+/** 予約する(同じキーなら置き換える)。文面のパターンを1つ選んで、その番号を返す */
+export function putTimer(sql: TimerSql, request: TimerRequest, random: () => number = Math.random): number {
+  if (request.payloads.length === 0) throw new Error("送る中身がありません");
+  const variant = pickPattern(request.payloads.length, lastVariant(sql, request.key), random);
   run(
     sql,
-    "INSERT INTO timers (key, user_id, fire_at, payload, ttl) VALUES (?, ?, ?, ?, ?) " +
-      "ON CONFLICT(key) DO UPDATE SET user_id = excluded.user_id, fire_at = excluded.fire_at, payload = excluded.payload, ttl = excluded.ttl",
+    "INSERT INTO timers (key, user_id, fire_at, payload, ttl, variant) VALUES (?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(key) DO UPDATE SET user_id = excluded.user_id, fire_at = excluded.fire_at, payload = excluded.payload, " +
+      "ttl = excluded.ttl, variant = excluded.variant",
     request.key,
     request.userId,
     request.fireAt,
-    JSON.stringify(request.payload),
+    JSON.stringify(request.payloads[variant]),
     request.ttlSeconds,
+    variant,
   );
+  return variant;
 }
 
 /** 予約を取り消す。取り消せたら true */
@@ -107,8 +134,8 @@ export function getTimer(sql: TimerSql, key: string): { key: string; fireAt: num
  */
 export function takeDueTimers(sql: TimerSql, now: number, newId: () => string): DueTimer[] {
   const rows = sql
-    .exec<{ key: string; user_id: number; fire_at: number; payload: string; ttl: number }>(
-      "DELETE FROM timers WHERE fire_at <= ? RETURNING key, user_id, fire_at, payload, ttl",
+    .exec<{ key: string; user_id: number; fire_at: number; payload: string; ttl: number; variant: number }>(
+      "DELETE FROM timers WHERE fire_at <= ? RETURNING key, user_id, fire_at, payload, ttl, variant",
       now,
     )
     .toArray();
@@ -116,7 +143,7 @@ export function takeDueTimers(sql: TimerSql, now: number, newId: () => string): 
     .sort((a, b) => a.fire_at - b.fire_at)
     .map((r) => {
       const deliveryId = newId();
-      run(sql, "INSERT INTO deliveries (id, key, due_at) VALUES (?, ?, ?)", deliveryId, r.key, r.fire_at);
+      run(sql, "INSERT INTO deliveries (id, key, due_at, variant) VALUES (?, ?, ?, ?)", deliveryId, r.key, r.fire_at, r.variant);
       return {
         key: r.key,
         userId: r.user_id,

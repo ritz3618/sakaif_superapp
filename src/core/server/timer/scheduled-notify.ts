@@ -21,7 +21,8 @@ export interface ScheduleNotificationInput {
   key: string;
   /** 今から何秒後に送るか */
   delaySeconds: number;
-  payload: TimerPayload;
+  /** 送る中身。文面のパターンごとに1つ(予約の時点で、直前と違うものを1つ選ぶ) */
+  payloads: readonly TimerPayload[];
   /** 届けられないまま、この秒数を過ぎたら捨ててよい(既定 120 秒。遅れて届いたタイマーの通知は役に立たないため) */
   ttlSeconds?: number;
   now?: number;
@@ -39,7 +40,7 @@ export async function scheduleNotification(env: Env, input: ScheduleNotification
     key: input.key,
     userId: input.userId,
     fireAt,
-    payload: input.payload,
+    payloads: input.payloads,
     ttlSeconds: input.ttlSeconds ?? 120,
   });
 }

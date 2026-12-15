@@ -64,6 +64,7 @@ import {
 import { ackText, INTAKE_SAMPLES_MAX, isIntakeType, parseAck, parseIntakeSamples } from "./shared/health";
 import { parseSheet, sheetSummary } from "./shared/sheet-import";
 import { mealMcpTools, MCP_INSTRUCTIONS } from "./server/mcp-tools";
+import { exportWeightDays, runWeightExportBackfill } from "./server/weight-export";
 import { countWeights, deleteWeight, earliestRecordDate, getWeight, latestWeight, listWeights, saveWeights, trendDays } from "./server/weights";
 import { getKaloriProduct, KaloriError, KALORI_MAX_OFFSET, searchKalori } from "./server/kalori";
 import { runImports } from "./server/mext";
@@ -767,6 +768,7 @@ export default defineFeatureServer({
         return c.json({ error: `体脂肪率は ${BODY_FAT_MIN}〜${BODY_FAT_MAX}% で入れてください` }, 400);
       }
       await saveWeights(ctx.db, personId, [{ date: input.date, measuredAt: `${input.date}T${time}`, kg, bodyFat }], "manual", ctx.user.id);
+      await exportWeightDays(ctx.db, ctx.data, personId, [input.date]);
       return c.json({ weights: await listWeights(ctx.db, personId, "0000-01-01", "9999-12-31") });
     });
 
@@ -776,6 +778,7 @@ export default defineFeatureServer({
       const weight = id === null ? null : await getWeight(ctx.db, id);
       if (!weight) return c.json({ error: "体重の記録が見つかりません" }, 404);
       await deleteWeight(ctx.db, weight.id);
+      await exportWeightDays(ctx.db, ctx.data, weight.personId, [weight.date]);
       return c.json({ weights: await listWeights(ctx.db, weight.personId, "0000-01-01", "9999-12-31") });
     });
 
@@ -995,6 +998,7 @@ export default defineFeatureServer({
       const self = (await peopleFor(ctx)).find((p) => p.isSelf);
       if (!self) return c.json({ error: "記録する人が見つかりません" }, 404);
       await saveWeights(ctx.db, self.id, samples, "shortcut", ctx.user.id);
+      await exportWeightDays(ctx.db, ctx.data, self.id, samples.map((s) => s.date));
       const latest = samples.at(-1);
       return c.json({
         saved: samples.length,
@@ -1117,6 +1121,8 @@ export default defineFeatureServer({
   scheduled: {
     async run(ctx) {
       await runImports(ctx.db, async () => (await import("./server/mext-data")).MEXT_TSV);
+      // これまでの体重を、共通データに書き出す(終わっていれば1行読むだけ。server/weight-export.ts)
+      await runWeightExportBackfill(ctx.db, ctx.data);
       // 21時の「記録は済んだ？」(21時より前は何も読まない。server/reminder.ts)
       await runMealReminder(ctx);
     },

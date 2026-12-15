@@ -69,12 +69,14 @@ export function registerDeveloperRoutes(app: Hono<AppBindings>): void {
       userId: c.get("user").id,
       key: TIMER_TEST_KEY,
       delaySeconds: seconds,
-      payload: {
-        title: "休憩おわり(試作)",
-        body: `${seconds}秒たったよ⏱️ 次のセットいってみよう💪`,
-        url: "/settings/developer/",
-        tag: "developer-timer-test",
-      },
+      payloads: [
+        {
+          title: "休憩おわり(試作)",
+          body: `${seconds}秒たったよ⏱️ 次のセットいってみよう💪`,
+          url: "/settings/developer/",
+          tag: "developer-timer-test",
+        },
+      ],
     });
     return c.json({ fireAt: result.fireAt });
   });
