@@ -11,7 +11,7 @@ import { featureServers } from "../src/features/registry.server";
 import { applyTemplate, fatPercentOf, goalTemplate, isFatBelowMin } from "../src/features/meal/shared/goal";
 import { parseWeightSamples, toJstMinute, toKg } from "../src/features/meal/shared/weight";
 import { bearerKey, generateAccessKey } from "../src/features/meal/server/keys";
-import type { DayState, Goal, Person, TrendDay, WeightRecord } from "../src/features/meal/shared/types";
+import type { DayState, EntryDetail, Goal, Person, TrendDay, WeightRecord } from "../src/features/meal/shared/types";
 import { createFakeD1 } from "./helpers/fake-d1";
 import { coreMigrations } from "../src/core/server/db/core-migrations";
 import { applyMigrations } from "../src/core/server/db/migrate";
@@ -180,6 +180,20 @@ describe("家族の分をまとめて記録する(13-15)", () => {
     ).rejects.toThrow("400");
     await expect(api("/entries", "POST", { ...base, people: [{ personId: child.id, ratio: 0 }] })).rejects.toThrow("400");
     await expect(api("/entries", "POST", { ...base, people: [] })).rejects.toThrow("400");
+  });
+
+  it("記録の詳細で、食べた人を変えられる(間違えて自分に記録したとき。2026-12-15)。返すのは移した先の人の1日", async () => {
+    const { api, self, spouse, food } = await setup();
+    const mine = await api<DayState>("/entries", "POST", { personId: self.id, date: "2026-12-05", slot: "lunch", foodId: food.id, ratio: 80 });
+    const id = mine.entries[0]!.id;
+    const detail = await api<EntryDetail>(`/entries/${id}`);
+    expect(detail.people.map((p) => p.id)).toEqual(expect.arrayContaining([self.id, spouse.id]));
+    const moved = await api<DayState>(`/entries/${id}`, "PATCH", { personId: spouse.id, slot: "dinner" });
+    expect(moved.personId).toBe(spouse.id);
+    expect(moved.entries).toMatchObject([{ id, slot: "dinner", ratio: 80 }]);
+    expect((await api<DayState>(`/day?date=2026-12-05&person=${self.id}`)).entries).toEqual([]);
+    await expect(api(`/entries/${id}`, "PATCH", { personId: 999 })).rejects.toThrow("400");
+    await expect(api(`/entries/${id}`, "PATCH", { personId: "2" })).rejects.toThrow("400");
   });
 
   it("メニューグループのまとめての記録も、選んだ人全員に同じ量で入れる", async () => {

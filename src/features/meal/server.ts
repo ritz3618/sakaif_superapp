@@ -259,8 +259,8 @@ async function linkIfBarcode(ctx: FeatureRequestContext, raw: unknown, foodId: n
 async function entryDetail(ctx: FeatureRequestContext, id: number) {
   const entry = await getEntry(ctx.db, id);
   if (!entry) return null;
-  const food: Food | null = await getFood(ctx.db, entry.foodId, { includeDeleted: true });
-  return { ...entry, food };
+  const [food, people] = await Promise.all([getFood(ctx.db, entry.foodId, { includeDeleted: true }), peopleFor(ctx)]);
+  return { ...entry, food: food as Food | null, people };
 }
 
 export default defineFeatureServer({
@@ -384,8 +384,15 @@ export default defineFeatureServer({
       const id = idParam(c.req.param("id"));
       const entry = id === null ? null : await getEntry(ctx.db, id);
       if (!entry) return c.json({ error: "記録が見つかりません" }, 404);
-      const input = await body<{ date: string; slot: string; time: string | null; ratio: number; note: string | null }>(c);
+      const input = await body<{ date: string; slot: string; time: string | null; ratio: number; note: string | null; personId: number }>(c);
       const date = input.date ?? entry.date;
+      // 食べた人を変える(間違えて自分に記録したときなど。2026-12-15 ユーザー要望)
+      let personId = entry.personId;
+      if (input.personId !== undefined && input.personId !== entry.personId) {
+        const person = Number.isInteger(input.personId) ? await getPerson(ctx.db, input.personId) : null;
+        if (!person) return c.json({ error: "食べた人が見つかりません" }, 400);
+        personId = person.id;
+      }
       const slot = input.slot ?? entry.slot;
       const ratio = input.ratio ?? entry.ratio;
       if (!isDate(date) || !isSlotId(slot)) return c.json({ error: "日付か食事区分が正しくありません" }, 400);
@@ -396,8 +403,8 @@ export default defineFeatureServer({
         time = input.time || null;
       }
       const note = input.note === undefined ? entry.note : cleanText(input.note, MAX_NOTE);
-      await updateEntry(ctx.db, entry.id, { date, slot, time, ratio, note }, ctx.user.id);
-      return c.json(await buildDay(ctx, date, entry.personId));
+      await updateEntry(ctx.db, entry.id, { personId, date, slot, time, ratio, note }, ctx.user.id);
+      return c.json(await buildDay(ctx, date, personId));
     });
 
     app.delete("/entries/:id", async (c) => {
