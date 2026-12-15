@@ -8,7 +8,7 @@ import type { BodyPartId, Exercise, RecordMethod } from "./exercises";
 
 export interface SetInput {
   method: RecordMethod;
-  /** 入れた重さ(kg)。ダンベルは片手、自重は加重(無ければ 0)。時間の種目は使わない */
+  /** 入れた重さ(kg)。ダンベルは両手の合計、片側の種目は片側、自重は加重(無ければ 0)。時間の種目は使わない */
   weight: number | null;
   /** 回数(時間の種目は秒数) */
   reps: number;
@@ -27,9 +27,8 @@ export function setLoad(set: SetInput): number | null {
   const w = set.weight ?? 0;
   switch (set.method) {
     case "weight":
-      return w * set.reps;
     case "dumbbell":
-      return w * 2 * set.reps;
+      return w * set.reps;
     case "unilateral":
       return w * set.reps * 2;
     case "bodyweight":
@@ -45,7 +44,7 @@ export function setLoad(set: SetInput): number | null {
 
 /**
  * 推定1RM などに使う「1回あたりに持ち上げた重さ」(kg)。
- * ダンベル・片側は片手(片側)の重さのまま、自重は体重 × 係数 + 加重。時間の種目と、体重の分からない自重は null。
+ * 入れた重さのまま(ダンベルは両手の合計、片側の種目は片側。今のアプリの RM と同じ)、自重は体重 × 係数 + 加重。時間の種目と、体重の分からない自重は null。
  */
 export function liftedWeight(set: SetInput): number | null {
   const w = set.weight ?? 0;

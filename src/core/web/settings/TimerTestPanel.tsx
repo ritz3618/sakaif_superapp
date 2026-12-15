@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TimerDeliveryInfo, TimerTestState } from "../../shared/api-types";
 import { apiJson } from "../api";
+import { buildTimerWav } from "./audio-timer";
 import { errorMessage } from "./common";
 
 const SECONDS = [10, 60, 90, 120, 240] as const;
@@ -178,6 +179,106 @@ export function ClockTimerTestPanel() {
       <p className="note">
         確かめてほしいこと: 押したあとに SABU6 へどう戻るか(ショートカットの画面が出るか、左上に「SABU6」が出るか)。消音モード・集中モードで鳴るか。
         残り時間がロック画面と Dynamic Island に出るか。続けて押したとき、タイマーが2つになるか、置き換わるか。
+      </p>
+    </section>
+  );
+}
+
+/** 再生中の音(画面を移っても止めないよう、部品の外に持つ) */
+let timerAudio: { audio: HTMLAudioElement; url: string; endsAt: number; seconds: number } | null = null;
+
+function stopTimerAudio() {
+  if (!timerAudio) return;
+  timerAudio.audio.pause();
+  URL.revokeObjectURL(timerAudio.url);
+  timerAudio = null;
+  if ("mediaSession" in navigator) navigator.mediaSession.metadata = null;
+}
+
+/**
+ * 開発者向け設定の「音で知らせる(試作)」(2026-12-15)。
+ * 「指定した秒数の無音 + 最後に鳴る音」を1つの音として再生する(audio-timer.ts)。
+ * 再生中の音はバックグラウンドでも流れ続けるので、決まった時刻に鳴る(はず)。
+ * ロック画面の「再生中」に、題名(休憩 90秒)と進み具合が出る(はず)。
+ * 弱み: 音楽を聴いていると、たぶん音楽が止まる。ほかのアプリが音を出すと、こちらが止まって鳴らない。
+ */
+export function AudioTimerTestPanel() {
+  const [playing, setPlaying] = useState<{ endsAt: number; seconds: number } | null>(
+    timerAudio ? { endsAt: timerAudio.endsAt, seconds: timerAudio.seconds } : null,
+  );
+  const [now, setNow] = useState(Date.now());
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!playing) return;
+    const tick = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(tick);
+  }, [playing]);
+
+  const start = (sec: number) => {
+    stopTimerAudio();
+    setMessage(null);
+    // iPhone の Safari 17 以降: 音楽と同じ扱い(消音モードでも鳴り、バックグラウンドで続く)にする
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (session) session.type = "playback";
+    const wav = buildTimerWav(sec);
+    const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+    const audio = new Audio(url);
+    audio.onended = () => {
+      stopTimerAudio();
+      setPlaying(null);
+    };
+    audio.onpause = () => {
+      // ほかのアプリの音などで止められたとき
+      if (timerAudio?.audio === audio && !audio.ended) setMessage("再生が止められました(ほかのアプリの音など)。この場合は鳴りません。");
+    };
+    // 押した操作の中で再生を始める(iPhone は、操作なしの再生を許さない)
+    audio
+      .play()
+      .then(() => {
+        const endsAt = Date.now() + sec * 1000;
+        timerAudio = { audio, url, endsAt, seconds: sec };
+        setPlaying({ endsAt, seconds: sec });
+        if ("mediaSession" in navigator) {
+          navigator.mediaSession.metadata = new MediaMetadata({ title: `休憩 ${sec}秒`, artist: "SABU6" });
+        }
+      })
+      .catch((error: unknown) => {
+        URL.revokeObjectURL(url);
+        setMessage(`再生できませんでした: ${error instanceof Error ? error.message : String(error)}`);
+      });
+  };
+
+  const stop = () => {
+    stopTimerAudio();
+    setPlaying(null);
+  };
+
+  const left = playing ? Math.max(0, Math.ceil((playing.endsAt - now) / 1000)) : null;
+  return (
+    <section className="panel">
+      <h2>音で知らせる(試作)</h2>
+      <p className="note">
+        押すと「押した秒数の無音 + 最後に6秒鳴る音」を再生します。音楽や動画と同じく、ほかのアプリに移っても画面を消しても再生が続くので、決まった時刻に鳴るはずです。
+        サーバーもショートカットも使いません。
+      </p>
+      <div className="buttons">
+        {SECONDS.map((sec) => (
+          <button key={sec} type="button" onClick={() => start(sec)}>
+            {sec}秒
+          </button>
+        ))}
+        {playing && (
+          <button type="button" className="button--secondary" onClick={stop}>
+            止める
+          </button>
+        )}
+      </div>
+      {left !== null && <p className="timer-test__left">あと {left} 秒</p>}
+      {message && <p className="message">{message}</p>}
+      <p className="note">
+        確かめてほしいこと: ほかのアプリに移ったとき・画面を消したときに鳴るか。マナーモードで鳴るか。ロック画面に「休憩 90秒」と進み具合が出るか。
+        音楽を聴きながら押したとき、音楽が止まるか。待っている間に動画などの音を出すと、どうなるか。
       </p>
     </section>
   );

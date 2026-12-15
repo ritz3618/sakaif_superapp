@@ -50,8 +50,8 @@ export const BODY_PARTS: readonly BodyPart[] = [
 /**
  * 記録の仕方(負荷量の計算が変わる)。
  * - weight: バーベル・マシンの重さ。重さ × 回数
- * - dumbbell: 片手の重さ。片手の重さ × 2 × 回数
- * - unilateral: 片側の重さと回数。左右で1セット。重さ × 回数 × 2
+ * - dumbbell: 両手の合計の重さ(片手 20kg ずつなら 40)。重さ × 回数(今のアプリと同じ入れ方。ユーザー決定 2026-12-15)
+ * - unilateral: 片側の重さと片側の回数。左右で1セット(右10回・左10回なら 10)。重さ × 回数 × 2(入れ方は今のアプリと同じ。ユーザー決定 2026-12-15)
  * - bodyweight: 加重(無ければ 0)。(体重 × 係数 + 加重)× 回数
  * - bodyweight_unilateral: 片側ずつの自重(加重はダンベルなどの合計)。(体重 × 係数 + 加重)× 回数 × 2
  * - time: 秒数。負荷量と推定1RMには入れない。セット数には数える
@@ -60,7 +60,7 @@ export type RecordMethod = "weight" | "dumbbell" | "unilateral" | "bodyweight" |
 
 export const RECORD_METHODS: Readonly<Record<RecordMethod, { label: string; weightLabel: string | null; amountLabel: string }>> = {
   weight: { label: "重さ", weightLabel: "重さ", amountLabel: "回数" },
-  dumbbell: { label: "ダンベル", weightLabel: "片手の重さ", amountLabel: "回数" },
+  dumbbell: { label: "ダンベル", weightLabel: "両手の合計", amountLabel: "回数" },
   unilateral: { label: "片側", weightLabel: "片側の重さ", amountLabel: "片側の回数" },
   bodyweight: { label: "自重", weightLabel: "加重", amountLabel: "回数" },
   bodyweight_unilateral: { label: "自重・片側", weightLabel: "加重", amountLabel: "片側の回数" },
@@ -101,6 +101,7 @@ const ROWS: Row[] = [
   ["barbell_shoulder_press", "ショルダープレス(バーベル)", "shoulder_front", "weight", null, [6, 10], 120],
   ["dumbbell_shoulder_press", "ショルダープレス(ダンベル)", "shoulder_front", "dumbbell", null, [8, 12], 120],
   ["machine_shoulder_press", "ショルダープレス(マシン)", "shoulder_front", "weight", null, [8, 12], 120],
+  ["smith_shoulder_press", "スミスマシンのショルダープレス", "shoulder_front", "weight", null, [8, 12], 120],
   ["dumbbell_lateral_raise", "サイドレイズ(ダンベル)", "shoulder_side", "dumbbell", null, [10, 15], 60],
   ["cable_lateral_raise", "サイドレイズ(ケーブル)", "shoulder_side", "unilateral", null, [10, 15], 60],
   ["machine_lateral_raise", "サイドレイズ(マシン)", "shoulder_side", "weight", null, [10, 15], 60],
@@ -116,7 +117,7 @@ const ROWS: Row[] = [
   ["one_hand_row", "ワンハンドロウ", "back", "unilateral", null, [8, 12], 120],
   ["seated_cable_row", "シーテッドロウ(ケーブル)", "back", "weight", null, [8, 12], 120],
   ["t_bar_row", "Tバーロウ", "back", "weight", null, [8, 12], 120],
-  ["machine_row", "マシンロウ", "back", "weight", null, [8, 12], 120],
+  ["machine_row", "シーテッドロウ(マシン)", "back", "weight", null, [8, 12], 120],
   ["straight_arm_pulldown", "ストレートアームプルダウン", "back", "weight", null, [10, 15], 60],
   ["shrug", "シュラッグ", "traps", "weight", null, [10, 15], 60],
   ["back_extension", "バックエクステンション", "lower_back", "bodyweight", 0.6, [10, 15], 60],
@@ -126,6 +127,7 @@ const ROWS: Row[] = [
   ["incline_dumbbell_curl", "インクラインダンベルカール", "biceps", "dumbbell", null, [10, 15], 60],
   ["hammer_curl", "ハンマーカール", "biceps", "dumbbell", null, [10, 15], 60],
   ["preacher_curl", "プリーチャーカール", "biceps", "weight", null, [10, 15], 60],
+  ["one_hand_preacher_curl", "ワンハンドプリーチャーカール", "biceps", "unilateral", null, [10, 15], 60],
   ["cable_curl", "ケーブルカール", "biceps", "weight", null, [10, 15], 60],
   ["close_grip_bench_press", "ナローベンチプレス", "triceps", "weight", null, [6, 10], 120],
   ["lying_triceps_extension", "ライイングトライセプスエクステンション", "triceps", "weight", null, [10, 15], 90],
@@ -171,3 +173,21 @@ export function bodyPart(id: BodyPartId): BodyPart {
 
 /** 休憩のタイマーのボタンの初期値(秒)。筋トレ記録のメモの要件 */
 export const DEFAULT_TIMER_BUTTONS = [60, 90, 120, 240] as const;
+
+/**
+ * 記録の画面に標準で出す種目の初期値(部位ごとに最大10。設定で変えられる)。
+ * 今のアプリ(筋トレMEMO)の種目の選択の画面で、ユーザーが出している種目(2026-12-15・16 のスクリーンショット)。
+ * 種類のはっきりしない種目(ショルダープレス、トライセプスエクステンション、アームカール、ケーブル)は、ユーザーの返事を待って足す。
+ */
+export const DEFAULT_SHOWN: Readonly<Partial<Record<BodyPartId, readonly string[]>>> = {
+  chest: ["bench_press", "pec_fly_machine", "chest_press_machine"],
+  back: ["pull_up", "lat_pulldown", "machine_row"],
+  legs: ["barbell_squat", "leg_extension", "leg_curl"],
+  shoulder_side: ["cable_lateral_raise", "dumbbell_lateral_raise"],
+  shoulder_rear: ["rear_delt_fly_machine", "dumbbell_rear_raise"],
+  shoulder_front: ["machine_shoulder_press", "smith_shoulder_press"],
+  biceps: ["one_hand_preacher_curl", "preacher_curl"],
+};
+
+/** 標準で出す種目の、部位ごとの上限(筋トレ記録のメモの要件) */
+export const SHOWN_MAX_PER_PART = 10;
