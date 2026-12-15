@@ -50,8 +50,8 @@ export const BODY_PARTS: readonly BodyPart[] = [
 /**
  * 記録の仕方(負荷量の計算が変わる)。
  * - weight: バーベル・マシンの重さ。重さ × 回数
- * - dumbbell: 片手の重さ。片手の重さ × 2 × 回数
- * - unilateral: 片側の重さと回数。左右で1セット。重さ × 回数 × 2
+ * - dumbbell: 両手の合計の重さ(片手 20kg ずつなら 40)。重さ × 回数(今のアプリと同じ入れ方。ユーザー決定 2026-12-15)
+ * - unilateral: 片側の重さと片側の回数。左右で1セット(右10回・左10回なら 10)。重さ × 回数 × 2(入れ方は今のアプリと同じ。ユーザー決定 2026-12-15)
  * - bodyweight: 加重(無ければ 0)。(体重 × 係数 + 加重)× 回数
  * - bodyweight_unilateral: 片側ずつの自重(加重はダンベルなどの合計)。(体重 × 係数 + 加重)× 回数 × 2
  * - time: 秒数。負荷量と推定1RMには入れない。セット数には数える
@@ -60,7 +60,7 @@ export type RecordMethod = "weight" | "dumbbell" | "unilateral" | "bodyweight" |
 
 export const RECORD_METHODS: Readonly<Record<RecordMethod, { label: string; weightLabel: string | null; amountLabel: string }>> = {
   weight: { label: "重さ", weightLabel: "重さ", amountLabel: "回数" },
-  dumbbell: { label: "ダンベル", weightLabel: "片手の重さ", amountLabel: "回数" },
+  dumbbell: { label: "ダンベル", weightLabel: "両手の合計", amountLabel: "回数" },
   unilateral: { label: "片側", weightLabel: "片側の重さ", amountLabel: "片側の回数" },
   bodyweight: { label: "自重", weightLabel: "加重", amountLabel: "回数" },
   bodyweight_unilateral: { label: "自重・片側", weightLabel: "加重", amountLabel: "片側の回数" },

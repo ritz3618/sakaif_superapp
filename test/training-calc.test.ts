@@ -37,7 +37,7 @@ describe("種目の一覧", () => {
 describe("負荷量", () => {
   it("記録の仕方ごとの計算", () => {
     expect(setLoad({ method: "weight", weight: 60, reps: 10 })).toBe(600);
-    expect(setLoad({ method: "dumbbell", weight: 12, reps: 10 })).toBe(240);
+    expect(setLoad({ method: "dumbbell", weight: 40, reps: 10 })).toBe(400);
     expect(setLoad({ method: "unilateral", weight: 20, reps: 12 })).toBe(480);
     expect(setLoad({ method: "time", weight: null, reps: 60 })).toBe(0);
   });
@@ -57,7 +57,8 @@ describe("負荷量", () => {
   });
 
   it("1回あたりの重さ(推定1RM用)", () => {
-    expect(liftedWeight({ method: "dumbbell", weight: 12, reps: 10 })).toBe(12);
+    expect(liftedWeight({ method: "dumbbell", weight: 40, reps: 10 })).toBe(40);
+    expect(liftedWeight({ method: "unilateral", weight: 30, reps: 10 })).toBe(30);
     expect(liftedWeight({ method: "bodyweight", weight: 5, reps: 8, bodyKg: 60, bodyFactor: 0.5 })).toBe(35);
     expect(liftedWeight({ method: "bodyweight", weight: 5, reps: 8 })).toBeNull();
     expect(liftedWeight({ method: "time", weight: null, reps: 30 })).toBeNull();
