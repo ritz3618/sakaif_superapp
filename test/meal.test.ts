@@ -171,7 +171,7 @@ describe("保存(テスト用の SQLite)", () => {
     const entry = (await getEntry(db, id))!;
     expect(entry.name).toBe("プロテイン(ブランドX)");
     expect(entry.base.kcal).toBe(120);
-    await updateEntry(db, id, { date: "2026-12-06", slot: "snack", time: "15:30", ratio: 75, note: "半分より多め" }, 2);
+    await updateEntry(db, id, { personId: person, date: "2026-12-06", slot: "snack", time: "15:30", ratio: 75, note: "半分より多め" }, 2);
     expect(await listEntries(db, person, "2026-12-05")).toEqual([]);
     expect((await listEntries(db, person, "2026-12-06"))[0]).toMatchObject({ slot: "snack", time: "15:30", ratio: 75, note: "半分より多め" });
   });

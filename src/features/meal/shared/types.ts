@@ -76,6 +76,8 @@ export interface Entry {
 /** 記録の詳細(出典を含む) */
 export interface EntryDetail extends Entry {
   food: Food | null;
+  /** 食べた人を変えるときの候補(家族の並び。2026-12-15) */
+  people: Person[];
 }
 
 export type GoalMode = "free" | "pro";

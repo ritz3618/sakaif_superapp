@@ -1,6 +1,8 @@
 /**
  * 記録の詳細「メニューの栄養素」(/<機能ID>/entry/<id>/。カロミルの記録の詳細に合わせる。13-3)。
- * 上から: ブランド・名前・栄養素 → 食べた量を変更 → 食べた時間を変更(日付と食事区分のボタン、「10時頃」)→ 備考 → 出典 → 削除する・更新する。
+ * 上から: ブランド・名前・栄養素 → 食べた量を変更 → 食べた時間を変更(日付と食事区分のボタン、「10時頃」)
+ * → 食べた人を変更(家族が2人以上のとき。間違えて自分に記録したときなど。2026-12-15 ユーザー要望)→ 備考 → 出典 → 削除する・更新する。
+ * 食べた人を変えて更新したら、移した先の人の1日の画面へ戻る。
  * 左上の × で、変えずに1日の画面へ戻る。戻るときは、その記録の食事区分のところまで送る(2026-12-13 ユーザー指定)。
  * 削除する・更新するのボタンは、画面の下に付けておく(下までスクロールしなくても押せる。2026-12-13 ユーザー指定)。
  */
@@ -55,6 +57,7 @@ export function EntryDetail({
   const [slot, setSlot] = useState<SlotId>("breakfast");
   const [time, setTime] = useState("");
   const [note, setNote] = useState("");
+  const [personId, setPersonId] = useState(0);
   const [editWhen, setEditWhen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -70,6 +73,7 @@ export function EntryDetail({
         setSlot(d.slot);
         setTime(d.time ?? "");
         setNote(d.note ?? "");
+        setPersonId(d.personId);
       } catch (e) {
         setError(errorText(e));
       }
@@ -171,6 +175,29 @@ export function EntryDetail({
         )}
       </section>
 
+      {detail.people.length > 1 && (
+        <section className="panel">
+          <h3 className="meal-label">食べた人を変更</h3>
+          <div className="meal-who__chips" role="radiogroup" aria-label="食べた人">
+            {detail.people.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                role="radio"
+                aria-checked={p.id === personId}
+                className={p.id === personId ? "meal-who__chip meal-who__chip--on" : "meal-who__chip"}
+                onClick={() => setPersonId(p.id)}
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+          {personId !== detail.personId && (
+            <p className="note">更新すると、{detail.people.find((p) => p.id === personId)?.name ?? ""}の記録に移ります。</p>
+          )}
+        </section>
+      )}
+
       <section className="panel">
         <label className="meal-field">
           <span className="meal-label">備考</span>
@@ -194,7 +221,7 @@ export function EntryDetail({
         <button
           type="button"
           disabled={busy}
-          onClick={() => void send({ method: "PATCH", body: JSON.stringify({ ratio, date, slot, time: time || null, note }) }, slot)}
+          onClick={() => void send({ method: "PATCH", body: JSON.stringify({ ratio, date, slot, time: time || null, note, personId }) }, slot)}
         >
           更新する
         </button>

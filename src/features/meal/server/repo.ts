@@ -606,12 +606,12 @@ export async function deleteEntries(db: D1Database, ids: readonly number[]): Pro
 export async function updateEntry(
   db: D1Database,
   id: number,
-  change: { date: string; slot: SlotId; time: string | null; ratio: number; note: string | null },
+  change: { personId: number; date: string; slot: SlotId; time: string | null; ratio: number; note: string | null },
   userId: number,
 ): Promise<void> {
   await db
-    .prepare("UPDATE meal_entries SET date = ?, slot = ?, time = ?, ratio = ?, note = ?, updated_by = ?, updated_at = ? WHERE id = ?")
-    .bind(change.date, change.slot, change.time, change.ratio, change.note, userId, nowIso(), id)
+    .prepare("UPDATE meal_entries SET person_id = ?, date = ?, slot = ?, time = ?, ratio = ?, note = ?, updated_by = ?, updated_at = ? WHERE id = ?")
+    .bind(change.personId, change.date, change.slot, change.time, change.ratio, change.note, userId, nowIso(), id)
     .run();
 }
 
