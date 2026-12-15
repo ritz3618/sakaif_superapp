@@ -1,5 +1,5 @@
 /**
- * 音の再生で休憩の終わりを知らせる試作(2026-12-15)の、音のファイルを作る部分。
+ * 音の再生で休憩の終わりを知らせる仕組み(2026-12-15)の、音のファイルを作る部分(開発者向けの試作と、機能の休憩のタイマーが使う)。
  * iPhone は、ページの JavaScript をバックグラウンドで止めるが、再生中の音(音楽・動画の音声)は流し続ける。
  * そこで「指定した秒数の無音 + 最後に鳴る音」を1つの音のファイルにして、押したときに再生する。
  * 再生が続く限り、ほかのアプリに移っても、画面を消しても、決まった時刻に音が鳴る(はず。実機で確かめる)。
@@ -46,4 +46,12 @@ export function buildTimerWav(seconds: number, rate = AUDIO_TIMER_RATE, alarmSec
     bytes[44 + silent + i] = Math.round(128 + v);
   }
   return bytes;
+}
+
+/** 時計のタイマーを始めるショートカットの名前(作り方は docs/cloudflare-setup.md「時計のタイマーの試作」) */
+export const CLOCK_TIMER_SHORTCUT = "SABU6休憩";
+
+/** iPhone のショートカットを動かして、時計のタイマーを始める URL。入力に秒数を渡す */
+export function clockTimerUrl(seconds: number): string {
+  return `shortcuts://run-shortcut?name=${encodeURIComponent(CLOCK_TIMER_SHORTCUT)}&input=text&text=${seconds}`;
 }

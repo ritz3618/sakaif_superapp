@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TimerDeliveryInfo, TimerTestState } from "../../shared/api-types";
 import { apiJson } from "../api";
-import { buildTimerWav } from "./audio-timer";
+import { buildTimerWav, CLOCK_TIMER_SHORTCUT, clockTimerUrl } from "../../shared/audio-timer";
 import { errorMessage } from "./common";
 
 const SECONDS = [10, 60, 90, 120, 240] as const;
@@ -147,13 +147,6 @@ export function TimerTestPanel() {
   );
 }
 
-/** ショートカットの名前(docs/cloudflare-setup.md の手順で、この名前で作ってもらう) */
-export const CLOCK_TIMER_SHORTCUT = "SABU6休憩";
-
-/** iPhone のショートカットを動かす URL。入力に秒数を渡す */
-export function clockTimerUrl(sec: number): string {
-  return `shortcuts://run-shortcut?name=${encodeURIComponent(CLOCK_TIMER_SHORTCUT)}&input=text&text=${sec}`;
-}
 
 /**
  * 開発者向け設定の「時計のタイマーで知らせる(試作)」(2026-12-15)。

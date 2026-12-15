@@ -2,7 +2,7 @@
  * 音で知らせる試作(2026-12-15)の、音のファイルを作る部分のテスト。
  */
 import { describe, expect, it } from "vitest";
-import { buildTimerWav } from "../src/core/web/settings/audio-timer";
+import { buildTimerWav } from "../src/core/shared/audio-timer";
 
 describe("音のタイマーの WAV", () => {
   it("無音のあとに、指定した秒数の時刻から音が鳴る", () => {

@@ -1,0 +1,35 @@
+/** 筋トレ記録の表示の形 */
+
+/** 負荷量(kg)を t で(小数2桁) */
+export function tons(kg: number): string {
+  return `${(kg / 1000).toFixed(2)} t`;
+}
+
+/** 2026-12-16 → 12/16(火) */
+export function dateLabel(date: string, withYear = false): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  const w = "日月火水木金土"[d.getUTCDay()];
+  const md = `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${w})`;
+  return withYear ? `${d.getUTCFullYear()}/${md}` : md;
+}
+
+/** 前回からの経過(2日22時間前・3時間前・たった今) */
+export function elapsedLabel(iso: string | undefined, now: number): string {
+  if (!iso) return "記録なし";
+  const ms = Math.max(0, now - Date.parse(iso));
+  const hours = Math.floor(ms / 3_600_000);
+  const days = Math.floor(hours / 24);
+  if (days > 0) return `${days}日${hours % 24}時間前`;
+  if (hours > 0) return `${hours}時間前`;
+  return "たった今";
+}
+
+/** 重さ(小数があれば1桁まで) */
+export function kg(value: number): string {
+  return Number.isInteger(value) ? `${value}` : value.toFixed(value * 10 === Math.round(value * 10) ? 1 : 2);
+}
+
+/** 秒 → 1:30 */
+export function clock(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}

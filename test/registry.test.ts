@@ -8,12 +8,13 @@ import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 
 describe("機能レジストリ", () => {
-  it("ホームには、育児ログ・さぶーる(天気・気圧)・ストック管理・ダミー1〜5・サカミル(食事記録)の合計9個が、この順に並ぶ(サカミルはダミー6の位置の右下)", () => {
+  it("ホームには、育児ログ・さぶーる(天気・気圧)・ストック管理・筋トレ記録・ダミー1〜4・サカミル(食事記録)の合計9個が、この順に並ぶ", () => {
     expect(features.map((f) => f.name)).toEqual([
       "育児ログ",
       "さぶーる",
       "ストック管理",
-      ...Array.from({ length: 5 }, (_, i) => `ダミー${i + 1}`),
+      "筋トレ記録",
+      ...Array.from({ length: 4 }, (_, i) => `ダミー${i + 1}`),
       "サカミル",
     ]);
   });
@@ -29,7 +30,7 @@ describe("機能レジストリ", () => {
   });
 
   it("サーバー側を持つ機能だけが、サーバーの一覧に入る", () => {
-    expect(featureServers.map((s) => s.meta.id)).toEqual(["piyolog", "weather", "stock", "meal"]);
+    expect(featureServers.map((s) => s.meta.id)).toEqual(["piyolog", "weather", "stock", "training", "meal"]);
   });
 
   it("誤った宣言を検出できる", () => {

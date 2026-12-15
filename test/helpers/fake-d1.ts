@@ -22,6 +22,7 @@ export const GROWING_TABLES = new Set([
   "meal_weights",
   "meal_activity",
   "meal_exercise",
+  "training_sets",
   "meal_foods",
   "meal_food_barcodes",
   "meal_health_intake",

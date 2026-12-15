@@ -1,0 +1,290 @@
+/**
+ * 種目の画面(今のアプリの「セットの入力」を引き継ぐ。2026-12-16)。
+ * - 上に休憩のタイマー(60・90・120・240秒。初期の選択は種目の休憩の初期値)
+ * - 前回の記録と「前回をコピー」(重さまで。回数は前回の値を薄く出す。メモの決定)
+ * - セットの行: 重さ・回数・推定1RM・「休憩」ボタン。回数を入れたセットが実績
+ * - 🏆 自己ベスト(最大の重さ・最大の回数・最大の推定1RM)
+ * 「休憩」を押すと、回数を保存して、設定の知らせ方で休憩を始める(音と通知 / 時計のタイマー)。
+ * 押した操作の中で音やショートカットを始める必要があるので、回数の入力だけでは始めない(Claude の判断)。
+ */
+import { useEffect, useRef, useState } from "react";
+import { estimate1RM, liftedWeight } from "../shared/calc";
+import { bodyPart, DEFAULT_TIMER_BUTTONS, findExercise, RECORD_METHODS, type Exercise } from "../shared/exercises";
+import type { ExerciseState, MaxRecord, TrainingSet } from "../shared/types";
+import { clock, dateLabel, kg } from "./format";
+import { startRest, stopRest, subscribeRest, type RestState } from "./rest-alert";
+
+type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
+
+const parseNum = (text: string): number | null => {
+  const t = text.trim();
+  if (t === "") return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+};
+
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const t = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(t);
+  }, [active]);
+  return now;
+}
+
+function RestBar({ exercise, seconds, onSeconds, apiFetch }: { exercise: Exercise; seconds: number; onSeconds(s: number): void; apiFetch: ApiFetch }) {
+  const [rest, setRest] = useState<RestState | null>(null);
+  useEffect(() => subscribeRest(setRest), []);
+  const now = useNow(rest !== null);
+  const left = rest ? Math.ceil((rest.endsAt - now) / 1000) : null;
+  const active = rest !== null && left !== null && left > -10;
+  const status =
+    rest?.status === "interrupted"
+      ? "音が止められました。通知でお知らせします"
+      : rest?.status === "push"
+        ? "通知でお知らせします"
+        : rest?.status === "clock"
+          ? "時計のタイマーでお知らせします"
+          : null;
+  return (
+    <div className="training-restbar">
+      <div className="training-restbar__buttons" role="group" aria-label="休憩の秒数">
+        {DEFAULT_TIMER_BUTTONS.map((s) => (
+          <button key={s} type="button" className={s === seconds ? "training-restbar__sec training-restbar__sec--on" : "training-restbar__sec button--secondary"} onClick={() => onSeconds(s)}>
+            {s}
+          </button>
+        ))}
+      </div>
+      {active && rest && (
+        <div className="training-restbar__state">
+          <strong>{left! > 0 ? `あと ${clock(left!)}` : "休憩おわり"}</strong>
+          {status && <span>{status}</span>}
+          {rest.status !== "clock" && (
+            <button type="button" className="button--secondary button--small" onClick={() => stopRest(apiFetch)}>
+              止める
+            </button>
+          )}
+        </div>
+      )}
+      {!active && <p className="training-restbar__hint">{exercise.restSeconds}秒が初期値。回数を入れて「休憩」を押すと始まります</p>}
+    </div>
+  );
+}
+
+function SetRow({
+  set,
+  exercise,
+  bodyKg,
+  hintReps,
+  onSave,
+  onRest,
+  onDelete,
+}: {
+  set: TrainingSet;
+  exercise: Exercise;
+  bodyKg: number | null;
+  hintReps: number | null;
+  onSave(id: number, patch: { weight?: number | null; reps?: number | null }): void;
+  onRest(set: TrainingSet, reps: number): void;
+  onDelete(id: number): void;
+}) {
+  const [weight, setWeight] = useState(set.weight === null ? "" : String(set.weight));
+  const [reps, setReps] = useState(set.reps === null ? "" : String(set.reps));
+  const editing = useRef(false);
+  useEffect(() => {
+    if (editing.current) return;
+    setWeight(set.weight === null ? "" : String(set.weight));
+    setReps(set.reps === null ? "" : String(set.reps));
+  }, [set.weight, set.reps]);
+
+  const method = RECORD_METHODS[exercise.method];
+  const repsNum = parseNum(reps);
+  const lifted = repsNum !== null ? liftedWeight({ method: exercise.method, weight: parseNum(weight), reps: repsNum, bodyKg: set.bodyKg ?? bodyKg, bodyFactor: exercise.bodyFactor }) : null;
+  const rm = lifted !== null && repsNum ? estimate1RM(lifted, repsNum) : null;
+  const done = set.reps !== null;
+
+  return (
+    <li className={done ? "training-set training-set--done" : "training-set"}>
+      <span className="training-set__no">{set.seq}</span>
+      {method.weightLabel ? (
+        <label className="training-set__field">
+          <input
+            inputMode="decimal"
+            value={weight}
+            placeholder={exercise.method.startsWith("bodyweight") ? "自重" : "重さ"}
+            aria-label={method.weightLabel}
+            onFocus={() => (editing.current = true)}
+            onChange={(e) => setWeight(e.target.value)}
+            onBlur={() => {
+              editing.current = false;
+              const v = parseNum(weight);
+              if (v !== set.weight) onSave(set.id, { weight: v });
+            }}
+          />
+          <span>kg</span>
+        </label>
+      ) : (
+        <span />
+      )}
+      <label className="training-set__field">
+        <input
+          inputMode="numeric"
+          value={reps}
+          placeholder={hintReps !== null ? String(hintReps) : method.amountLabel}
+          aria-label={method.amountLabel}
+          onFocus={() => (editing.current = true)}
+          onChange={(e) => setReps(e.target.value)}
+          onBlur={() => {
+            editing.current = false;
+            const v = parseNum(reps);
+            if (v !== set.reps) onSave(set.id, { reps: v });
+          }}
+        />
+        <span>{exercise.method === "time" ? "秒" : "回"}</span>
+      </label>
+      <span className="training-set__rm">{rm ? `RM ${kg(Math.round(rm * 10) / 10)}` : ""}</span>
+      <button
+        type="button"
+        className="training-set__rest"
+        disabled={repsNum === null}
+        onPointerDown={() => (editing.current = false)}
+        onClick={() => repsNum !== null && onRest(set, repsNum)}
+      >
+        休憩
+      </button>
+      <button type="button" className="training-set__delete button--secondary" aria-label={`${set.seq}セット目を消す`} onClick={() => onDelete(set.id)}>
+        ×
+      </button>
+    </li>
+  );
+}
+
+function MaxPanel({ state, exercise }: { state: ExerciseState; exercise: Exercise }) {
+  const { max } = state;
+  const bodyweight = exercise.method.startsWith("bodyweight");
+  const round = (v: number) => kg(Math.round(v * 10) / 10);
+  const amount = (m: MaxRecord) => {
+    const unit = exercise.method === "time" ? "秒" : "回";
+    if (exercise.method === "time") return `${m.reps}${unit}`;
+    if (!bodyweight) return `${round(m.weight)}kg × ${m.reps}${unit}`;
+    const added = m.entered ? `自重+${kg(m.entered)}kg` : "自重";
+    return `${added} × ${m.reps}${unit}${m.oneRm > 0 ? `(計 ${round(m.weight)}kg)` : ""}`;
+  };
+  const line = (label: string, m: MaxRecord | null) =>
+    m ? (
+      <p>
+        <strong>{label}</strong> {dateLabel(m.date, true)}
+        <br />
+        {amount(m)}
+        {m.oneRm > 0 && ` → 1RM ${round(m.oneRm)}kg`}
+      </p>
+    ) : null;
+  if (!max.weight) return <p className="note">まだ記録がありません。</p>;
+  return (
+    <div className="training-max">
+      {line("最大の重さ", max.weight)}
+      {line("最大の回数", max.reps)}
+      {line("最大の1RM", max.oneRm)}
+      {bodyweight && <p className="note">自重の種目は、体重 × 係数({exercise.bodyFactor}) + 加重 で数えます。体重はサカミルの体重です。</p>}
+    </div>
+  );
+}
+
+export function ExerciseView({ apiFetch, date, exerciseId }: { apiFetch: ApiFetch; date: string; exerciseId: string }) {
+  const exercise = findExercise(exerciseId);
+  const [state, setState] = useState<ExerciseState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [seconds, setSeconds] = useState(exercise?.restSeconds ?? 90);
+  const [showMax, setShowMax] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    apiFetch(`/exercise/${date}/${exerciseId}`)
+      .then((r) => r.json() as Promise<ExerciseState>)
+      .then((s) => alive && setState(s))
+      .catch((e: unknown) => alive && setError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      alive = false;
+    };
+  }, [apiFetch, date, exerciseId]);
+
+  if (!exercise) return <p className="message message--error">その種目はありません。</p>;
+  if (!state) return error ? <p className="message message--error">{error}</p> : <p className="message">読み込み中…</p>;
+
+  const send = async (path: string, init: RequestInit) => {
+    try {
+      setError(null);
+      const r = await apiFetch(path, init);
+      setState((await r.json()) as ExerciseState);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const save = (id: number, patch: { weight?: number | null; reps?: number | null; restSeconds?: number | null }) =>
+    void send(`/sets/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+  const addSet = () => {
+    const lastSet = state.sets.at(-1);
+    void send("/sets", { method: "POST", body: JSON.stringify({ date, exerciseId, weight: lastSet?.weight ?? null, reps: null }) });
+  };
+  const rest = (set: TrainingSet, reps: number) => {
+    // 押した操作の中で、先に休憩を始める(音・ショートカットは操作の外では始められない)
+    startRest({ seconds, mode: state.restAlert, exerciseName: exercise.name, exerciseId, date, apiFetch });
+    save(set.id, { reps, restSeconds: seconds });
+  };
+  const time = exercise.method === "time";
+
+  return (
+    <div className="training-screen">
+      <div className="training-exhead">
+        <h2>
+          {exercise.name}
+          <small>
+            {bodyPart(exercise.part).label}・{RECORD_METHODS[exercise.method].label}
+            {exercise.method.startsWith("bodyweight") && `・体重 ${state.bodyKg !== null ? `${kg(state.bodyKg)}kg` : "不明"}`}
+          </small>
+        </h2>
+        <button type="button" className="training-exhead__max button--secondary" aria-expanded={showMax} onClick={() => setShowMax((v) => !v)}>
+          🏆
+        </button>
+      </div>
+      {showMax && <MaxPanel state={state} exercise={exercise} />}
+      <RestBar exercise={exercise} seconds={seconds} onSeconds={setSeconds} apiFetch={apiFetch} />
+      {state.last && (
+        <section className="training-last">
+          <h3>前回 {dateLabel(state.last.date, true)}</h3>
+          <ol>
+            {state.last.sets.map((s) => (
+              <li key={s.id}>
+                {time ? `${s.reps}秒` : `${s.weight === null ? "自重" : `${kg(s.weight)}kg`} × ${s.reps}`}
+              </li>
+            ))}
+          </ol>
+          {state.sets.length === 0 && (
+            <button type="button" className="button--small" onClick={() => void send("/copy", { method: "POST", body: JSON.stringify({ date, exerciseId }) })}>
+              前回をコピー
+            </button>
+          )}
+        </section>
+      )}
+      {error && <p className="message message--error">{error}</p>}
+      <ul className="training-sets">
+        {state.sets.map((s) => (
+          <SetRow
+            key={s.id}
+            set={s}
+            exercise={exercise}
+            bodyKg={state.bodyKg}
+            hintReps={state.last?.sets.find((l) => l.seq === s.seq)?.reps ?? null}
+            onSave={save}
+            onRest={rest}
+            onDelete={(id) => void send(`/sets/${id}`, { method: "DELETE" })}
+          />
+        ))}
+      </ul>
+      <button type="button" className="training-addset" onClick={addSet}>
+        ＋ セットを追加
+      </button>
+    </div>
+  );
+}

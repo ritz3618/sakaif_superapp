@@ -1,0 +1,89 @@
+/** 筋トレ記録の、画面とサーバーでやりとりする形(2026-12-16) */
+
+export type RestAlert = "audio" | "shortcut";
+
+export interface TrainingSet {
+  id: number;
+  date: string;
+  exerciseId: string;
+  seq: number;
+  /** 入れた重さ(kg)。ダンベルは両手の合計、片側の種目は片側、自重は加重。空は未入力(自重なら加重なし) */
+  weight: number | null;
+  /** 回数(時間の種目は秒数)。空はコピーで重さだけ入った予定 */
+  reps: number | null;
+  /** 負荷量の計算に使った体重 */
+  bodyKg: number | null;
+  /** 負荷量(kg)。体重の分からない自重の種目は空 */
+  load: number | null;
+  restSeconds: number | null;
+  doneAt: string | null;
+}
+
+export interface WeekLoad {
+  /** 週の初め(日曜)の日付 */
+  start: string;
+  load: number;
+}
+
+export interface HomeState {
+  today: string;
+  /** 表示している月(YYYY-MM) */
+  month: string;
+  /** その月の、記録のある日 */
+  trainedDates: string[];
+  /** 今日までの7日間・28日間・これまでの負荷量(kg) */
+  load7: number;
+  load28: number;
+  loadTotal: number;
+  /** 今週から5週前まで(今週が先頭) */
+  weeks: WeekLoad[];
+  monthDays: number;
+  totalDays: number;
+}
+
+export interface DayExercise {
+  exerciseId: string;
+  sets: TrainingSet[];
+}
+
+export interface DayTotals {
+  exercises: number;
+  sets: number;
+  reps: number;
+  load: number;
+  minutes: number;
+}
+
+export interface DayState {
+  date: string;
+  exercises: DayExercise[];
+  totals: DayTotals;
+}
+
+export interface SelectState {
+  date: string;
+  /** 種目ごとの、最後に回数を入れた時刻 */
+  lastDoneAt: Record<string, string>;
+}
+
+export interface MaxRecord {
+  /** 1回あたりの重さ(自重の種目は 体重 × 係数 + 加重。体重が分からなければ加重だけ) */
+  weight: number;
+  /** 入れた重さ(自重の種目は加重。空は自重だけ) */
+  entered: number | null;
+  reps: number;
+  date: string;
+  oneRm: number;
+}
+
+export interface ExerciseState {
+  date: string;
+  exerciseId: string;
+  sets: TrainingSet[];
+  /** 前回(この日より前で、いちばん新しい日)の記録 */
+  last: { date: string; sets: TrainingSet[] } | null;
+  max: { weight: MaxRecord | null; reps: MaxRecord | null; oneRm: MaxRecord | null };
+  /** この日の負荷量の計算に使う体重(分からなければ空) */
+  bodyKg: number | null;
+  restAlert: RestAlert;
+}
