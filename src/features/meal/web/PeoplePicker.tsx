@@ -1,6 +1,6 @@
 /**
  * 記録する人を選ぶ部品(家族の分をまとめて記録する。13-15)。
- * 初めは、開いていた画面の人だけを選んでおく(ふだんは本人。ユーザー決定は「自分」)。
+ * 初めは、開いていた画面の人と、前回いっしょに記録した人を選んでおく(people-choice.ts の startChoice)。
  * 量は、初めは全員同じ(上で選んだ量)。人ごとに「量を変える」で直せる(ユーザー決定 2026-12-05)。
  * メニューグループのまとめての記録では、量の欄は出さない(全員同じ量。あとで1品ずつ直せる)。
  */
@@ -10,27 +10,8 @@ import type { Nutrients, Person } from "../shared/types";
 import { kcal } from "./format";
 import { amountText, RatioPicker } from "./RatioPicker";
 
-/** 選んだ人ごとの量。null は「上で選んだ量と同じ」 */
-export type PeopleChoice = ReadonlyMap<number, number | null>;
-
-export function initialChoice(personId: number | null): PeopleChoice {
-  return new Map(personId === null ? [] : [[personId, null]]);
-}
-
-/**
- * 記録の画面を開いたときに選んでおく人: 開いていた人(その人の画面から記録するので、必ず入れる)と、
- * 前回いっしょに記録した人(2026-12-15 ユーザー指定。以前は前回の人だけで、開いていた人が入らないことがあった)。
- */
-export function startChoice(saved: readonly number[], personId: number | null): PeopleChoice {
-  const ids = new Set(saved);
-  if (personId !== null) ids.add(personId);
-  return new Map([...ids].map((id) => [id, null]));
-}
-
-/** 記録する人と量の並び(画面の人の並びの順) */
-export function portionsOf(choice: PeopleChoice, people: readonly Person[], ratio: number): { personId: number; ratio: number }[] {
-  return people.filter((p) => choice.has(p.id)).map((p) => ({ personId: p.id, ratio: choice.get(p.id) ?? ratio }));
-}
+export { initialChoice, portionsOf, startChoice, type PeopleChoice } from "./people-choice";
+import type { PeopleChoice } from "./people-choice";
 
 export function PeoplePicker({
   people,

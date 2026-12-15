@@ -13,7 +13,7 @@ import { parseWeightSamples, toJstMinute, toKg } from "../src/features/meal/shar
 import { bearerKey, generateAccessKey } from "../src/features/meal/server/keys";
 import type { DayState, EntryDetail, Goal, Person, TrendDay, WeightRecord } from "../src/features/meal/shared/types";
 import { createFakeD1 } from "./helpers/fake-d1";
-import { portionsOf, startChoice } from "../src/features/meal/web/PeoplePicker";
+import { portionsOf, startChoice } from "../src/features/meal/web/people-choice";
 import { coreMigrations } from "../src/core/server/db/core-migrations";
 import { applyMigrations } from "../src/core/server/db/migrate";
 
