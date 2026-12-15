@@ -101,6 +101,7 @@ const ROWS: Row[] = [
   ["barbell_shoulder_press", "ショルダープレス(バーベル)", "shoulder_front", "weight", null, [6, 10], 120],
   ["dumbbell_shoulder_press", "ショルダープレス(ダンベル)", "shoulder_front", "dumbbell", null, [8, 12], 120],
   ["machine_shoulder_press", "ショルダープレス(マシン)", "shoulder_front", "weight", null, [8, 12], 120],
+  ["smith_shoulder_press", "スミスマシンのショルダープレス", "shoulder_front", "weight", null, [8, 12], 120],
   ["dumbbell_lateral_raise", "サイドレイズ(ダンベル)", "shoulder_side", "dumbbell", null, [10, 15], 60],
   ["cable_lateral_raise", "サイドレイズ(ケーブル)", "shoulder_side", "unilateral", null, [10, 15], 60],
   ["machine_lateral_raise", "サイドレイズ(マシン)", "shoulder_side", "weight", null, [10, 15], 60],
@@ -126,6 +127,7 @@ const ROWS: Row[] = [
   ["incline_dumbbell_curl", "インクラインダンベルカール", "biceps", "dumbbell", null, [10, 15], 60],
   ["hammer_curl", "ハンマーカール", "biceps", "dumbbell", null, [10, 15], 60],
   ["preacher_curl", "プリーチャーカール", "biceps", "weight", null, [10, 15], 60],
+  ["one_hand_preacher_curl", "ワンハンドプリーチャーカール", "biceps", "unilateral", null, [10, 15], 60],
   ["cable_curl", "ケーブルカール", "biceps", "weight", null, [10, 15], 60],
   ["close_grip_bench_press", "ナローベンチプレス", "triceps", "weight", null, [6, 10], 120],
   ["lying_triceps_extension", "ライイングトライセプスエクステンション", "triceps", "weight", null, [10, 15], 90],
@@ -171,3 +173,21 @@ export function bodyPart(id: BodyPartId): BodyPart {
 
 /** 休憩のタイマーのボタンの初期値(秒)。筋トレ記録のメモの要件 */
 export const DEFAULT_TIMER_BUTTONS = [60, 90, 120, 240] as const;
+
+/**
+ * 記録の画面に標準で出す種目の初期値(部位ごとに最大10。設定で変えられる)。
+ * 今のアプリ(筋トレMEMO)の種目の選択の画面で、ユーザーが出している種目(2026-12-15・16 のスクリーンショット)。
+ * 種類のはっきりしない種目(ショルダープレス、トライセプスエクステンション、アームカール、ケーブル)は、ユーザーの返事を待って足す。
+ */
+export const DEFAULT_SHOWN: Readonly<Partial<Record<BodyPartId, readonly string[]>>> = {
+  chest: ["bench_press", "pec_fly_machine", "chest_press_machine"],
+  back: ["pull_up", "lat_pulldown", "machine_row"],
+  legs: ["barbell_squat", "leg_extension", "leg_curl"],
+  shoulder_side: ["cable_lateral_raise", "dumbbell_lateral_raise"],
+  shoulder_rear: ["rear_delt_fly_machine", "dumbbell_rear_raise"],
+  shoulder_front: ["machine_shoulder_press", "smith_shoulder_press"],
+  biceps: ["one_hand_preacher_curl", "preacher_curl"],
+};
+
+/** 標準で出す種目の、部位ごとの上限(筋トレ記録のメモの要件) */
+export const SHOWN_MAX_PER_PART = 10;

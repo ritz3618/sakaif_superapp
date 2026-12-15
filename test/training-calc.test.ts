@@ -3,7 +3,7 @@
  * 架空のデータだけを使う。
  */
 import { describe, expect, it } from "vitest";
-import { BODY_PARTS, DEFAULT_TIMER_BUTTONS, EXERCISES, findExercise } from "../src/features/training/shared/exercises";
+import { BODY_PARTS, DEFAULT_SHOWN, DEFAULT_TIMER_BUTTONS, EXERCISES, findExercise, SHOWN_MAX_PER_PART } from "../src/features/training/shared/exercises";
 import { estimate1RM, liftedWeight, setLoad, setsByPart, weightForReps, trainingDateFor, trainingMinutes, trainingSessions } from "../src/features/training/shared/calc";
 
 const MIN = 60_000;
@@ -24,6 +24,13 @@ describe("種目の一覧", () => {
         expect(e.bodyFactor).toBeGreaterThan(0);
         expect(e.bodyFactor).toBeLessThanOrEqual(1);
       }
+    }
+  });
+
+  it("標準で出す種目は、一覧にあり、その部位の種目で、上限以内", () => {
+    for (const [part, ids] of Object.entries(DEFAULT_SHOWN)) {
+      expect(ids!.length).toBeLessThanOrEqual(SHOWN_MAX_PER_PART);
+      for (const id of ids!) expect(findExercise(id)?.part).toBe(part);
     }
   });
 
