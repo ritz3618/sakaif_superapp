@@ -15,7 +15,7 @@ import {
   SHOWN_MAX_PER_PART,
   SUB_PARTS,
 } from "../src/features/training/shared/exercises";
-import { buildCatalog, DEFAULT_CATALOG, EMPTY_CATALOG_DATA, hiddenMajorKey, visibleMajors } from "../src/features/training/shared/catalog";
+import { ALL_MAJORS, buildCatalog, DEFAULT_CATALOG, EMPTY_CATALOG_DATA, groupBySubPart } from "../src/features/training/shared/catalog";
 import {
   dayEnergy,
   estimate1RM,
@@ -103,7 +103,7 @@ describe("本人の種目の一覧", () => {
     const cat = buildCatalog({
       custom: [{ id: "u_1", name: "アダクション", part: "c:legs:内もも", method: "weight", bodyFactor: null }],
       overrides: { barbell_squat: "legs_glutes", bench_press: "c:chest:bogus:" },
-      hidden: [],
+      grouped: [],
     });
     expect(cat.find("barbell_squat")!.part).toBe("legs_glutes");
     expect(cat.defaultPart("barbell_squat")).toBe("legs_quads");
@@ -122,15 +122,22 @@ describe("本人の種目の一覧", () => {
     expect(cat.exercisesOf("back").some((e) => e.id === "deadlift")).toBe(false);
   });
 
-  it("出さない部位(上の部位ごと・下の部位ごと)", () => {
-    const cat = buildCatalog({ ...EMPTY_CATALOG_DATA, hidden: [hiddenMajorKey("abs"), "shoulder_rear", "arms"] });
-    expect(visibleMajors(cat)).toEqual(["chest", "back", "legs", "shoulders", "arms"]);
-    expect(cat.exercisesOf("shoulders").some((e) => e.part === "shoulder_rear")).toBe(false);
-    expect(cat.shownOf("shoulders").map((e) => e.id)).not.toContain("rear_delt_fly_machine");
-    // 下の部位の「部位全体」(ID が上の部位と同じ)を消しても、上の部位は出る
-    expect(cat.isMajorHidden("arms")).toBe(false);
-    expect(cat.isHidden("biceps")).toBe(false);
-    expect(cat.isHidden("abs_rectus")).toBe(true);
+  it("下の部位で区切る: 種目はすべて出して、下の部位の順に分ける", () => {
+    const cat = buildCatalog({
+      ...EMPTY_CATALOG_DATA,
+      grouped: ["shoulders"],
+      custom: [{ id: "u_1", name: "Yレイズ", part: "c:shoulders:上", method: "dumbbell", bodyFactor: null }],
+    });
+    expect(ALL_MAJORS).toEqual(["chest", "back", "legs", "shoulders", "arms", "abs"]);
+    expect(cat.isGrouped("shoulders")).toBe(true);
+    expect(cat.isGrouped("chest")).toBe(false);
+    const groups = groupBySubPart(cat, "shoulders", cat.exercisesOf("shoulders"));
+    expect(groups.map((g) => g.part.label)).toEqual(["前", "横", "後ろ", "上"]);
+    expect(groups.flatMap((g) => g.exercises)).toHaveLength(cat.exercisesOf("shoulders").length);
+    // 種目の無い下の部位は出さない。部位全体の種目は見出しなしで先頭
+    const back = groupBySubPart(cat, "back", cat.exercisesOf("back"));
+    expect(back[0]!.part.label).toBe("");
+    expect(back.every((g) => g.exercises.length > 0)).toBe(true);
   });
 });
 

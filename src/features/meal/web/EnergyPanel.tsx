@@ -303,6 +303,14 @@ export function EnergyPanel({
         </button>
         <span className="meal-slot__kcal">{exercised && state?.exercise.kcal != null ? `${kcal(state.exercise.kcal)}kcal` : ""}</span>
       </div>
+      {exercised && state && (
+        // 筋トレの消費カロリーの中身(時間・メッツ・計算式)を、帯のすぐ下に出す(2026-12-16 ユーザー依頼)
+        <p className="meal-slot__formula">
+          {fromTraining ? `筋トレ記録: ${Math.round(state.exercise.minutes)}分・${state.exercise.mets.toFixed(2)} メッツ` : `${state.exercise.minutesRecorded ? "記録" : "一律"} ${Math.round(state.exercise.minutes)}分・${state.exercise.mets} メッツ`}
+          <br />({state.exercise.mets.toFixed(2)} − 1) × {hours(state.exercise.minutes)} × {state.weight !== null ? `${state.weight} kg` : "体重"}
+          {state.exercise.kcal !== null ? ` = ${kcal(state.exercise.kcal)} kcal` : ""}
+        </p>
+      )}
     </section>
   );
 

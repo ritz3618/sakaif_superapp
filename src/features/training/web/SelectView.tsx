@@ -2,12 +2,14 @@
  * 種目の選択(今のアプリの「種目を選択」を引き継ぐ)。
  * - 2026-12-16: 部位を2階層にした(ユーザー決定)。上の部位(胸・背中・脚・肩・腕・腹筋)ごとに「前回からの経過」と、標準で出す種目。
  *   種目には「横」「後ろ」のような下の部位の名前を添える(部位全体の種目には何も添えない)。
- *   「すべて表示」で、その上の部位の種目をすべて(下の部位の順に)出す。出さない部位は、部位と種目の設定で選ぶ。
+ *   「すべて表示」で、その上の部位の種目をすべて(下の部位の順に)出す。
+ * - 設定で「下の部位で区切る」にした上の部位は、下の部位の見出しで区切って出す(部位全体の種目は見出しなしで先頭)。
+ *   種目はいつもすべて出せて、札も付ける(2026-12-16 ユーザー決定)。
  * - 下に「種目を追加」と「部位と種目の設定」。
  */
 import { useEffect, useState } from "react";
 import { Link } from "../../../core/web/feature-api";
-import { visibleMajors } from "../shared/catalog";
+import { ALL_MAJORS, groupBySubPart } from "../shared/catalog";
 import { majorLabel, parsePartKey, type Exercise, type MajorPartId } from "../shared/exercises";
 import type { SelectState } from "../shared/types";
 import { useCatalog } from "./catalog";
@@ -48,11 +50,12 @@ export function SelectView({
 
   return (
     <div className="training-screen">
-      {visibleMajors(catalog).map((major) => {
+      {ALL_MAJORS.map((major) => {
         const all = catalog.exercisesOf(major);
         if (all.length === 0) return null;
         const isOpen = open.has(major);
         const list = isOpen ? all : catalog.shownOf(major);
+        const groups = catalog.isGrouped(major) ? groupBySubPart(catalog, major, list) : [{ part: null, exercises: list }];
         const last = all
           .map((e) => state?.lastDoneAt[e.id])
           .filter((v): v is string => !!v)
@@ -65,14 +68,21 @@ export function SelectView({
               <span> - {state ? elapsedLabel(last, now) : "…"}</span>
             </h3>
             <ul className="training-part__list">
-              {list.map((e) => (
-                <li key={e.id}>
-                  <Link href={`/${featureId}/day/${date}/ex/${e.id}/`}>
-                    <span>{e.name}</span>
-                    <SubLabel exercise={e} />
-                  </Link>
-                </li>
-              ))}
+              {groups.map(({ part, exercises }) => [
+                part?.label ? (
+                  <li key={`h:${part.id}`} className="training-part__sub">
+                    {part.label}
+                  </li>
+                ) : null,
+                ...exercises.map((e) => (
+                  <li key={e.id}>
+                    <Link href={`/${featureId}/day/${date}/ex/${e.id}/`}>
+                      <span>{e.name}</span>
+                      <SubLabel exercise={e} />
+                    </Link>
+                  </li>
+                )),
+              ])}
               <li className="training-part__more">
                 <button
                   type="button"

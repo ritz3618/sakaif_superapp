@@ -5,6 +5,7 @@
  *   /<機能ID>/day/<日付>/select/        種目の選択
  *   /<機能ID>/day/<日付>/ex/<種目ID>/    種目(セットの入力)
  *   /<機能ID>/day/<日付>/add/           種目を追加(2026-12-16)
+ *   /<機能ID>/history/?month=YYYY-MM    部位ごとのカレンダー(2026-12-16)
  * 設定画面には、部位の表示・自分で足した種目・過去の記録の取り込みを足す(SettingsPanel)。
  */
 import { jstDate } from "../../core/shared/time";
@@ -12,6 +13,7 @@ import { useBackLink, type FeatureScreenProps } from "../../core/web/feature-api
 import { AddExerciseView } from "./web/AddExerciseView";
 import { DayView } from "./web/DayView";
 import { ExerciseView } from "./web/ExerciseView";
+import { HistoryView } from "./web/HistoryView";
 import { HomeView } from "./web/HomeView";
 import { SelectView } from "./web/SelectView";
 import "./web/training.css";
@@ -26,6 +28,7 @@ export default function TrainingScreen({ apiFetch, feature, subPath }: FeatureSc
   const isSelect = match?.[2] === "select";
   const isAdd = match?.[2] === "add";
   const exerciseId = match?.[3] ?? null;
+  const isHistory = subPath === "/history/";
   // 種目と種目の選択からは、その日の画面へ戻る
   useBackLink(
     date && isAdd
@@ -34,6 +37,11 @@ export default function TrainingScreen({ apiFetch, feature, subPath }: FeatureSc
         ? { href: `/${feature.id}/day/${date}/`, label: "その日" }
         : null,
   );
+
+  if (isHistory) {
+    const month = new URLSearchParams(window.location.search).get("month");
+    return <HistoryView apiFetch={apiFetch} featureId={feature.id} initialMonth={month && /^\d{4}-\d{2}$/.test(month) ? month : null} />;
+  }
 
   if (!date) return <HomeView apiFetch={apiFetch} featureId={feature.id} />;
   if (isAdd) return <AddExerciseView apiFetch={apiFetch} featureId={feature.id} date={date} />;

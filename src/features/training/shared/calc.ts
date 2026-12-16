@@ -77,6 +77,17 @@ export function estimate1RM(weight: number, reps: number): number {
   return weight * (1 + reps / 40);
 }
 
+/**
+ * そのセットの推定1RM(12回以下のセットだけ。自己ベストと同じ決まり)。時間の種目・体重の分からない自重・回数の無いセットは null。
+ * 共有の画像と、ホームのその日の種目の「RM」に使う(2026-12-16)。
+ */
+export function setOneRm(exercise: { method: RecordMethod; bodyFactor?: number }, set: { weight: number | null; reps: number | null; bodyKg: number | null }): number | null {
+  if (set.reps === null || set.reps <= 0 || set.reps > RM_MAX_REPS) return null;
+  const lifted = liftedWeight({ method: exercise.method, weight: set.weight, reps: set.reps, bodyKg: set.bodyKg, bodyFactor: exercise.bodyFactor });
+  if (lifted === null || lifted <= 0) return null;
+  return estimate1RM(lifted, set.reps);
+}
+
 /** 推定1RM から、n 回できる重さ(RM の早見表) */
 export function weightForReps(oneRm: number, reps: number): number {
   return oneRm / (1 + reps / 40);

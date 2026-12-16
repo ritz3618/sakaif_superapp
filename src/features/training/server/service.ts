@@ -6,10 +6,10 @@
  *   その日の体重が無ければ、それより前の最新の体重を仮に使い、その日の体重が後から届いたら、その日の記録だけ入れ替える。
  */
 import { addDays, jstDate, nowIso, type FeatureRequestContext } from "../../../core/server/feature-api";
-import { buildCatalog, type Catalog, type CatalogData } from "../shared/catalog";
+import { ALL_MAJORS, buildCatalog, type Catalog, type CatalogData } from "../shared/catalog";
 import { dayEnergy, estimate1RM, liftedWeight, RM_MAX_REPS, setLoad } from "../shared/calc";
-import { isRecordMethod, type Exercise } from "../shared/exercises";
-import type { DayState, ExerciseState, HomeState, ImportDay, ImportResult, MaxRecord, RestAlert, SelectState, TrainingSet } from "../shared/types";
+import { isRecordMethod, type Exercise, type MajorPartId } from "../shared/exercises";
+import type { DayState, ExerciseState, HistoryState, HomeState, ImportDay, ImportResult, MaxRecord, RestAlert, SelectState, TrainingSet } from "../shared/types";
 
 /** サカミルの体重の出どころと種類(共通メモの取り決め。サカミルのコードは読み込めないので、ここに書く) */
 const WEIGHT_SOURCE = "meal_weight";
@@ -116,9 +116,9 @@ export function weekStart(date: string): string {
   return addDays(date, -day);
 }
 
-export async function buildHome(ctx: FeatureRequestContext, cat: Catalog, today: string, month: string): Promise<HomeState> {
+export async function buildHome(ctx: FeatureRequestContext, today: string, month: string): Promise<HomeState> {
   const from42 = addDays(weekStart(today), -35);
-  const [monthRows, recentRows, total, todayState] = await Promise.all([
+  const [monthRows, recentRows, total] = await Promise.all([
     ctx.db
       .prepare("SELECT DISTINCT date FROM training_sets WHERE user_id = ? AND date >= ? AND date < ? AND reps IS NOT NULL ORDER BY date")
       .bind(ctx.user.id, `${month}-01`, `${month}-32`)
@@ -131,7 +131,6 @@ export async function buildHome(ctx: FeatureRequestContext, cat: Catalog, today:
       .prepare("SELECT SUM(load) AS load, COUNT(DISTINCT date) AS days FROM training_sets WHERE user_id = ? AND reps IS NOT NULL")
       .bind(ctx.user.id)
       .first<{ load: number | null; days: number }>(),
-    buildDay(ctx, cat, today),
   ]);
   const byDate = new Map(recentRows.results.map((r) => [r.date, r.load ?? 0]));
   const sumSince = (from: string) => [...byDate].filter(([d]) => d >= from).reduce((s, [, v]) => s + v, 0);
@@ -152,14 +151,53 @@ export async function buildHome(ctx: FeatureRequestContext, cat: Catalog, today:
     weeks,
     monthDays: trainedDates.length,
     totalDays: total?.days ?? 0,
-    todayExercises: todayState.exercises,
   };
 }
 
 // ---- その日 ----
 
-export async function buildDay(ctx: FeatureRequestContext, cat: Catalog, date: string): Promise<DayState> {
-  const rows = await setsOfDay(ctx, cat, date);
+/**
+ * 種目ごとの、その日より前の推定1RM のいちばん大きい値(共有の画像の「自己ベスト更新」に使う)。
+ * 自己ベストと同じく、12回以下のセットから出す。
+ */
+async function priorBests(ctx: FeatureRequestContext, cat: Catalog, date: string, exerciseIds: readonly string[]): Promise<Record<string, number>> {
+  const ids = exerciseIds.filter((id) => cat.find(id)?.method !== "time").slice(0, 50);
+  if (ids.length === 0) return {};
+  const rows = await ctx.db
+    .prepare(
+      `SELECT exercise_id, weight, reps, body_kg FROM training_sets WHERE user_id = ? AND exercise_id IN (${ids.map(() => "?").join(", ")}) AND date < ? AND reps IS NOT NULL AND reps <= ?`,
+    )
+    .bind(ctx.user.id, ...ids, date, RM_MAX_REPS)
+    .all<{ exercise_id: string; weight: number | null; reps: number; body_kg: number | null }>();
+  const best: Record<string, number> = {};
+  for (const r of rows.results) {
+    const e = cat.find(r.exercise_id);
+    if (!e) continue;
+    const lifted = liftedWeight({ method: e.method, weight: r.weight, reps: r.reps, bodyKg: r.body_kg, bodyFactor: e.bodyFactor });
+    if (lifted === null) continue;
+    const rm = estimate1RM(lifted, r.reps);
+    if (rm > (best[r.exercise_id] ?? 0)) best[r.exercise_id] = rm;
+  }
+  return best;
+}
+
+/** その日より前と後の、記録のあるいちばん近い日(後ろは今日まで) */
+async function neighborDates(ctx: FeatureRequestContext, date: string, today: string): Promise<{ prev: string | null; next: string | null }> {
+  const [prev, next] = await Promise.all([
+    ctx.db
+      .prepare("SELECT MAX(date) AS date FROM training_sets WHERE user_id = ? AND date < ? AND reps IS NOT NULL")
+      .bind(ctx.user.id, date)
+      .first<{ date: string | null }>(),
+    ctx.db
+      .prepare("SELECT MIN(date) AS date FROM training_sets WHERE user_id = ? AND date > ? AND date <= ? AND reps IS NOT NULL")
+      .bind(ctx.user.id, date, today)
+      .first<{ date: string | null }>(),
+  ]);
+  return { prev: prev?.date ?? null, next: next?.date ?? null };
+}
+
+export async function buildDay(ctx: FeatureRequestContext, cat: Catalog, date: string, today: string): Promise<DayState> {
+  const [rows, neighbors] = await Promise.all([setsOfDay(ctx, cat, date), neighborDates(ctx, date, today)]);
   const order: string[] = [];
   const byExercise = new Map<string, TrainingSet[]>();
   for (const r of rows) {
@@ -174,6 +212,9 @@ export async function buildDay(ctx: FeatureRequestContext, cat: Catalog, date: s
   const energy = dayEnergy(done.map(energySet));
   return {
     date,
+    prevDate: neighbors.prev,
+    nextDate: neighbors.next,
+    bests: await priorBests(ctx, cat, date, order),
     exercises: order.map((exerciseId) => ({ exerciseId, sets: byExercise.get(exerciseId)! })),
     totals: {
       exercises: new Set(done.map((r) => r.exercise_id)).size,
@@ -184,6 +225,22 @@ export async function buildDay(ctx: FeatureRequestContext, cat: Catalog, date: s
       mets: energy.mets,
     },
   };
+}
+
+// ---- 部位ごとのカレンダー ----
+
+export async function buildHistory(ctx: FeatureRequestContext, today: string, month: string): Promise<HistoryState> {
+  const rows = await ctx.db
+    .prepare("SELECT DISTINCT date, exercise_id FROM training_sets WHERE user_id = ? AND date >= ? AND date < ? AND reps IS NOT NULL ORDER BY date")
+    .bind(ctx.user.id, `${month}-01`, `${month}-32`)
+    .all<{ date: string; exercise_id: string }>();
+  const days: HistoryState["days"] = [];
+  for (const r of rows.results) {
+    const last = days.at(-1);
+    if (last && last.date === r.date) last.exerciseIds.push(r.exercise_id);
+    else days.push({ date: r.date, exerciseIds: [r.exercise_id] });
+  }
+  return { today, month, days };
 }
 
 // ---- 種目の選択 ----
@@ -339,7 +396,7 @@ export async function loadCatalogData(ctx: FeatureRequestContext): Promise<Catal
       .filter((r) => isRecordMethod(r.method))
       .map((r) => ({ id: `u_${r.id}`, name: r.name, part: r.part, method: r.method as Exercise["method"], bodyFactor: r.body_factor })),
     overrides: Object.fromEntries(prefRows.filter((r) => r.kind === "part").map((r) => [r.key, r.value])),
-    hidden: prefRows.filter((r) => r.kind === "hidden").map((r) => r.key),
+    grouped: ALL_MAJORS.filter((m) => prefRows.some((r) => r.kind === "group" && r.key === m)),
   };
 }
 
@@ -417,13 +474,13 @@ export async function setPartOverride(ctx: FeatureRequestContext, exerciseId: st
     .run();
 }
 
-/** 出さない部位を入れ替える */
-export async function setHiddenParts(ctx: FeatureRequestContext, hidden: readonly string[]): Promise<void> {
+/** 下の部位で区切って出す上の部位を入れ替える(kind = 'group'、key は上の部位) */
+export async function setGroupedMajors(ctx: FeatureRequestContext, majors: readonly MajorPartId[]): Promise<void> {
   const now = nowIso();
   await ctx.db.batch([
-    ctx.db.prepare("DELETE FROM training_prefs WHERE user_id = ? AND kind = 'hidden'").bind(ctx.user.id),
-    ...hidden.map((key) =>
-      ctx.db.prepare("INSERT INTO training_prefs (user_id, kind, key, value, updated_at) VALUES (?, 'hidden', ?, '', ?)").bind(ctx.user.id, key, now),
+    ctx.db.prepare("DELETE FROM training_prefs WHERE user_id = ? AND kind = 'group'").bind(ctx.user.id),
+    ...majors.map((key) =>
+      ctx.db.prepare("INSERT INTO training_prefs (user_id, kind, key, value, updated_at) VALUES (?, 'group', ?, '1', ?)").bind(ctx.user.id, key, now),
     ),
   ]);
 }

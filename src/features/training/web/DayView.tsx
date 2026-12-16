@@ -1,6 +1,7 @@
 /**
  * その日の画面(今のアプリの「その日」を引き継ぐ。2026-12-16)。
  * 合計(種目数・セット数・回数・負荷量・トレーニング時間)と、種目ごとのセット。押すと種目の画面。
+ * 下の「共有」で、その日のトレーニングを画像にして共有する(2026-12-16)。
  */
 import { useEffect, useState } from "react";
 import { addDays } from "../../../core/shared/time";
@@ -10,6 +11,7 @@ import { partLabel } from "../shared/exercises";
 import type { DayState, TrainingSet } from "../shared/types";
 import { useCatalog } from "./catalog";
 import { dateLabel, kg, tons } from "./format";
+import { ShareButton } from "./ShareButton";
 
 function setText(s: TrainingSet, time: boolean): string {
   if (time) return `${s.reps ?? "−"}秒`;
@@ -106,6 +108,9 @@ export function DayView({
               );
             })}
           </ul>
+          <div className="training-day__share">
+            <ShareButton day={state} catalog={catalog} />
+          </div>
         </>
       )}
       <Link href={`/${featureId}/day/${date}/select/`} className="training-start">

@@ -3,16 +3,17 @@
  * 並びは今のアプリ(筋トレMEMO)のホームと同じにする(ユーザー指定 2026-12-16。色は真似なくてよい)。
  * - 上の帯: 左に月のカレンダー(前後の月の日も薄く出す)と、今月とこれまでの日数。右に負荷量の3枚(7日間と週ごとの棒・28日間・これまで)
  * - 「今日のトレーニング追加」のボタン
- * - 今日の種目ごとのセットと、その日の推定1RM のいちばん大きい値
+ * - その下に、その日のトレーニング(合計と種目ごとのセット・RM)。左右のスワイプで前の記録へめくる(DayPager。2026-12-16 ユーザー依頼)
+ * - 月の見出しを押すと、部位ごとのカレンダー(HistoryView)
  * 乗り物の換算は、さぶろーの換算に置き換える予定(段階6)なので、まだ出さない。
  */
 import { useEffect, useState } from "react";
 import { Link } from "../../../core/web/feature-api";
-import { estimate1RM, liftedWeight } from "../shared/calc";
-import { DEFAULT_CATALOG, type Catalog } from "../shared/catalog";
-import type { DayExercise, HomeState, TrainingSet } from "../shared/types";
+import { DEFAULT_CATALOG } from "../shared/catalog";
+import type { HomeState } from "../shared/types";
 import { useCatalog } from "./catalog";
-import { calendarCells, kg, tons } from "./format";
+import { DayPager } from "./DayPager";
+import { calendarCells, tons } from "./format";
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
@@ -31,10 +32,10 @@ function Calendar({ state, featureId, onMonth }: { state: HomeState; featureId: 
         <button type="button" className="training-cal__nav" onClick={() => onMonth(shiftMonth(state.month, -1))} aria-label="前の月">
           ‹
         </button>
-        <h2>
+        <Link href={`/${featureId}/history/?month=${state.month}`} className="training-cal__title" aria-label="部位ごとのカレンダーを開く">
           <small>{y}年</small>
           {m}月
-        </h2>
+        </Link>
         <button
           type="button"
           className="training-cal__nav"
@@ -124,61 +125,6 @@ function Loads({ state }: { state: HomeState }) {
   );
 }
 
-function weightText(s: TrainingSet, method: string | undefined): string {
-  if (method === "bodyweight" || method === "bodyweight_unilateral") return s.weight ? `自重+${kg(s.weight)} kg` : "自重";
-  return s.weight === null ? "−" : `${kg(s.weight)} kg`;
-}
-
-/** その日のセットの推定1RM のいちばん大きい値(今のアプリの「RM」) */
-function bestRm(ex: DayExercise, catalog: Catalog): number | null {
-  const e = catalog.find(ex.exerciseId);
-  if (!e || e.method === "time") return null;
-  let best = 0;
-  for (const s of ex.sets) {
-    if (!s.reps) continue;
-    const lifted = liftedWeight({ method: e.method, weight: s.weight, reps: s.reps, bodyKg: s.bodyKg, bodyFactor: e.bodyFactor });
-    if (lifted !== null) best = Math.max(best, estimate1RM(lifted, s.reps));
-  }
-  return best > 0 ? best : null;
-}
-
-function TodayList({ state, featureId, catalog }: { state: HomeState; featureId: string; catalog: Catalog }) {
-  if (state.todayExercises.length === 0) return null;
-  return (
-    <section className="training-today" aria-label="今日のトレーニング">
-      {state.todayExercises.map((ex) => {
-        const e = catalog.find(ex.exerciseId);
-        const rm = bestRm(ex, catalog);
-        const time = e?.method === "time";
-        return (
-          <Link key={ex.exerciseId} href={`/${featureId}/day/${state.today}/ex/${ex.exerciseId}/`} className="training-today__card">
-            <div className="training-today__head">
-              <strong>{e?.name ?? ex.exerciseId}</strong>
-              {rm !== null && <span>RM {kg(Math.round(rm * 100) / 100)} kg</span>}
-            </div>
-            <ol className="training-today__sets">
-              {ex.sets.map((s, i) => (
-                <li key={s.id}>
-                  <span className="training-today__no">{i + 1}</span>
-                  {time ? (
-                    <span className="training-today__reps">{s.reps === null ? "−" : `${s.reps} 秒`}</span>
-                  ) : (
-                    <>
-                      <span className="training-today__weight">{weightText(s, e?.method)}</span>
-                      <span className="training-today__x">×</span>
-                      <span className="training-today__reps">{s.reps === null ? "−" : `${s.reps} 回`}</span>
-                    </>
-                  )}
-                </li>
-              ))}
-            </ol>
-          </Link>
-        );
-      })}
-    </section>
-  );
-}
-
 export function HomeView({ apiFetch, featureId }: { apiFetch(path: string, init?: RequestInit): Promise<Response>; featureId: string }) {
   const [month, setMonth] = useState<string | null>(null);
   const [state, setState] = useState<HomeState | null>(null);
@@ -203,10 +149,13 @@ export function HomeView({ apiFetch, featureId }: { apiFetch(path: string, init?
         <Calendar state={state} featureId={featureId} onMonth={setMonth} />
         <Loads state={state} />
       </div>
+      <Link href={`/${featureId}/history/?month=${state.month}`} className="training-home__history">
+        部位ごとのカレンダー ›
+      </Link>
       <Link href={`/${featureId}/day/${state.today}/select/`} className="training-start">
         ＋ 今日のトレーニング追加
       </Link>
-      <TodayList state={state} featureId={featureId} catalog={catalog} />
+      <DayPager apiFetch={apiFetch} featureId={featureId} today={state.today} catalog={catalog} />
     </div>
   );
 }
