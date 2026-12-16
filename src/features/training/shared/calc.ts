@@ -2,7 +2,7 @@
  * 筋トレ記録の計算(画面にもサーバーにも依らない純粋な計算。テストで確かめる)。
  * 決まりは筋トレ記録のメモの「決まったこと」(2026-12-15 ユーザー採用)。
  */
-import type { BodyPartId, Exercise, RecordMethod } from "./exercises";
+import { parsePartKey, type MajorPartId, type RecordMethod } from "./exercises";
 
 // ---- 負荷量 ----
 
@@ -26,16 +26,15 @@ export interface SetInput {
 export function setLoad(set: SetInput): number | null {
   const w = set.weight ?? 0;
   switch (set.method) {
+    // 片側の種目も2倍しない(今のアプリと同じ。ユーザー決定 2026-12-16)
     case "weight":
     case "dumbbell":
-      return w * set.reps;
     case "unilateral":
-      return w * set.reps * 2;
+      return w * set.reps;
     case "bodyweight":
     case "bodyweight_unilateral": {
       if (set.bodyKg === null || set.bodyKg === undefined) return null;
-      const lifted = set.bodyKg * (set.bodyFactor ?? 1) + w;
-      return lifted * set.reps * (set.method === "bodyweight_unilateral" ? 2 : 1);
+      return (set.bodyKg * (set.bodyFactor ?? 1) + w) * set.reps;
     }
     case "time":
       return 0;
@@ -70,9 +69,11 @@ export const RM_MAX_REPS = 12;
  * 推定1RM(kg)= 重さ × (1 + 回数 ÷ 40)。
  * 今のアプリ(筋トレMEMO)と同じ式(O'Conner の式)。スクリーンショットの7つの値(145kg×9回 → 177.63kg など)がすべて合う。
  * 同じ式にすると、取り込んだ過去の記録の自己ベストと、これからの記録を比べられる(Claude の判断 2026-12-15)。
+ * 1回だけのセットは、重さそのもの(今のアプリと同じ。過去の記録の PDF で確認。Claude の判断 2026-12-16)。
  */
 export function estimate1RM(weight: number, reps: number): number {
   if (weight <= 0 || reps <= 0) return 0;
+  if (reps === 1) return weight;
   return weight * (1 + reps / 40);
 }
 
@@ -83,11 +84,20 @@ export function weightForReps(oneRm: number, reps: number): number {
 
 // ---- 部位ごとのセット数 ----
 
-/** 種目ごとのセット数から、部位ごとのセット数を出す(種目は1つの部位だけに数える。ユーザー決定 2026-12-15) */
-export function setsByPart(sets: readonly { exercise: Pick<Exercise, "part">; count: number }[]): Map<BodyPartId, number> {
-  const result = new Map<BodyPartId, number>();
-  for (const { exercise, count } of sets) result.set(exercise.part, (result.get(exercise.part) ?? 0) + count);
-  return result;
+/**
+ * 種目ごとのセット数から、下の部位ごと・上の部位ごとのセット数を出す。
+ * 種目は1つの部位だけに数える(ユーザー決定 2026-12-15)。上の部位には、その下の部位の分をすべて足す。
+ */
+export function setsByPart(sets: readonly { part: string; count: number }[]): { sub: Map<string, number>; major: Map<MajorPartId, number> } {
+  const sub = new Map<string, number>();
+  const major = new Map<MajorPartId, number>();
+  for (const { part, count } of sets) {
+    const p = parsePartKey(part);
+    if (!p) continue;
+    sub.set(p.id, (sub.get(p.id) ?? 0) + count);
+    major.set(p.major, (major.get(p.major) ?? 0) + count);
+  }
+  return { sub, major };
 }
 
 // ---- トレーニング時間 ----
@@ -147,4 +157,62 @@ export function trainingMinutes(sets: readonly DoneSet[]): number {
 export function trainingDateFor(today: string, now: number, previous: { at: number; date: string } | null): string {
   if (previous && now - previous.at < SESSION_GAP_MS && previous.date < today) return previous.date;
   return today;
+}
+
+// ---- メッツとトレーニング時間(サカミルの消費カロリー用) ----
+
+/** ベンチプレス・スクワット・デッドリフト(ビッグ3)。メッツと、過去の記録の休憩が違う(ユーザー決定 2026-12-16) */
+export const BIG3 = new Set(["bench_press", "barbell_squat", "deadlift"]);
+
+/**
+ * 種目のメッツ(ユーザー決定 2026-12-16)。ビッグ3は 5.0、ほかは一律 3.5。
+ * 3.5 は 2024年版の身体活動のメッツ表の「いろいろな種目を 8〜15 回」、5.0 は「スクワット・デッドリフトなど」の値。
+ * 表の値は、セットの間の休憩を含めた平均なので、休憩を含めたトレーニング時間に掛ける。
+ */
+export function exerciseMets(exerciseId: string): number {
+  return BIG3.has(exerciseId) ? 5.0 : 3.5;
+}
+
+/** 時間の残っていない過去の記録の休憩(秒)。ビッグ3は4分、ほかは90秒(ユーザー決定 2026-12-16) */
+export function pastRestSeconds(exerciseId: string): number {
+  return BIG3.has(exerciseId) ? 240 : 90;
+}
+
+/** 1セットの動いている時間(秒)とみなす値(Claude の判断 2026-12-16。8〜12回 × 3〜4秒) */
+export const WORK_SECONDS = 40;
+
+export interface EnergySet {
+  exerciseId: string;
+  /** 回数を入れた時刻(ミリ秒)。取り込んだ過去の記録は null */
+  at: number | null;
+  /** そのときに選んでいたタイマーの秒数 */
+  restSeconds: number | null;
+}
+
+export interface DayEnergy {
+  /** トレーニング時間(分) */
+  minutes: number;
+  /** その日のメッツ(種目ごとの時間で重みをつけた平均)。セットが無ければ null */
+  mets: number | null;
+}
+
+/**
+ * その日のトレーニング時間とメッツ(2026-12-16)。
+ * - 時刻のあるセットは、これまでどおり時刻から出す(trainingMinutes)。
+ * - 時刻の無いセット(取り込んだ過去の記録)は、1セット = 動いている時間 + 休憩 で数える。種目の間の休憩は足さない(ユーザー決定)。
+ * - メッツは、1セットの時間(動いている時間 + 休憩)で重みをつけた、種目のメッツの平均(Claude の判断)。
+ */
+export function dayEnergy(sets: readonly EnergySet[]): DayEnergy {
+  if (sets.length === 0) return { minutes: 0, mets: null };
+  const timed = sets.filter((s) => s.at !== null).map((s) => ({ at: s.at!, restSeconds: s.restSeconds ?? 0 }));
+  const untimed = sets.filter((s) => s.at === null);
+  const minutes = trainingMinutes(timed) + untimed.reduce((sum, s) => sum + (WORK_SECONDS + pastRestSeconds(s.exerciseId)) / 60, 0);
+  let weight = 0;
+  let total = 0;
+  for (const s of sets) {
+    const w = WORK_SECONDS + (s.restSeconds ?? pastRestSeconds(s.exerciseId));
+    weight += w;
+    total += w * exerciseMets(s.exerciseId);
+  }
+  return { minutes, mets: Math.round((total / weight) * 100) / 100 };
 }

@@ -169,13 +169,14 @@ export interface EnergyState {
   measured: TdeeResult;
   /** その日の目標カロリー */
   goalKcal: number | null;
-  /** その日に筋トレした(「した」の印がある)か */
+  /** その日に筋トレした(「した」の印か、筋トレ記録がある)か */
   exercised: boolean;
   /**
    * 1回の筋トレの分 = (メッツ − 1) × 時間 × 体重(shared/energy.ts)。その日の時間の記録が無ければ標準の時間。
    * kcal: 体重がわからなければ null。minutesRecorded: その日の時間の記録があるか
+   * fromTraining: その日の時間とメッツが、筋トレ記録から来たか(2026-12-16)
    */
-  exercise: { mets: number; metsIsDefault: boolean; minutes: number; minutesRecorded: boolean; kcal: number | null };
+  exercise: { mets: number; metsIsDefault: boolean; minutes: number; minutesRecorded: boolean; fromTraining: boolean; kcal: number | null };
   /** 運動しない日の維持カロリー(基礎代謝 + 生活。4週の推定維持カロリーから、歩行と筋トレの平均を引く) */
   base: BaseEstimate;
   /** その日の推定消費(運動しない日 + その日の歩行 + 筋トレした日は1回の分) */

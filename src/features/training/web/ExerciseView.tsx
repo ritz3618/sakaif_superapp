@@ -6,12 +6,15 @@
  * - 🏆 自己ベスト(最大の重さ・最大の回数・最大の推定1RM)
  * 「休憩」を押すと、回数を保存して、設定の知らせ方で休憩を始める(音と通知 / 時計のタイマー)。
  * 押した操作の中で音やショートカットを始める必要があるので、回数の入力だけでは始めない(Claude の判断)。
+ * 2026-12-16: 種目の部位を、名前の下の部位を押して変えられるようにした(ユーザー決定。初期値は、いちばん効く下の部位)。
  */
 import { useEffect, useRef, useState } from "react";
 import { estimate1RM, liftedWeight } from "../shared/calc";
-import { bodyPart, DEFAULT_TIMER_BUTTONS, findExercise, RECORD_METHODS, type Exercise } from "../shared/exercises";
+import { DEFAULT_TIMER_BUTTONS, partLabel, RECORD_METHODS, type Exercise } from "../shared/exercises";
 import type { ExerciseState, MaxRecord, TrainingSet } from "../shared/types";
 import { clock, dateLabel, kg } from "./format";
+import { sendCatalogChange, useCatalog } from "./catalog";
+import { PartSelect } from "./PartSelect";
 import { startRest, stopRest, subscribeRest, type RestState } from "./rest-alert";
 
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
@@ -191,12 +194,47 @@ function MaxPanel({ state, exercise }: { state: ExerciseState; exercise: Exercis
   );
 }
 
+/** 種目の部位を変える(決まっている種目は部位の変更、本人が足した種目は種目そのものを直す) */
+function PartEditor({ apiFetch, exercise, onDone }: { apiFetch: ApiFetch; exercise: Exercise; onDone(): void }) {
+  const { catalog } = useCatalog(apiFetch);
+  const [error, setError] = useState<string | null>(null);
+  if (!catalog) return null;
+  const change = async (part: string) => {
+    try {
+      setError(null);
+      if (exercise.custom) await sendCatalogChange(apiFetch, `/exercises/${exercise.id}`, { method: "PATCH", body: JSON.stringify({ part }) });
+      else await sendCatalogChange(apiFetch, `/parts/${exercise.id}`, { method: "PUT", body: JSON.stringify({ part }) });
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const initial = catalog.defaultPart(exercise.id);
+  return (
+    <div className="training-parteditor">
+      <label>
+        この種目の部位
+        <PartSelect catalog={catalog} value={exercise.part} onChange={(part) => void change(part)} />
+      </label>
+      {initial && initial !== exercise.part && (
+        <button type="button" className="button--secondary button--small" onClick={() => void change(initial)}>
+          初期値({partLabel(initial)})に戻す
+        </button>
+      )}
+      {error && <p className="message message--error">{error}</p>}
+    </div>
+  );
+}
+
 export function ExerciseView({ apiFetch, date, exerciseId }: { apiFetch: ApiFetch; date: string; exerciseId: string }) {
-  const exercise = findExercise(exerciseId);
+  const { catalog, error: catalogError } = useCatalog(apiFetch);
+  const exercise = catalog?.find(exerciseId);
   const [state, setState] = useState<ExerciseState | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [seconds, setSeconds] = useState(exercise?.restSeconds ?? 90);
+  const [chosenSeconds, setSeconds] = useState<number | null>(null);
+  const seconds = chosenSeconds ?? exercise?.restSeconds ?? 90;
   const [showMax, setShowMax] = useState(false);
+  const [editPart, setEditPart] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -209,6 +247,7 @@ export function ExerciseView({ apiFetch, date, exerciseId }: { apiFetch: ApiFetc
     };
   }, [apiFetch, date, exerciseId]);
 
+  if (!catalog) return catalogError ? <p className="message message--error">{catalogError}</p> : <p className="message">読み込み中…</p>;
   if (!exercise) return <p className="message message--error">その種目はありません。</p>;
   if (!state) return error ? <p className="message message--error">{error}</p> : <p className="message">読み込み中…</p>;
 
@@ -240,7 +279,10 @@ export function ExerciseView({ apiFetch, date, exerciseId }: { apiFetch: ApiFetc
         <h2>
           {exercise.name}
           <small>
-            {bodyPart(exercise.part).label}・{RECORD_METHODS[exercise.method].label}
+            <button type="button" className="training-exhead__part" aria-expanded={editPart} onClick={() => setEditPart((v) => !v)}>
+              {partLabel(exercise.part)}
+            </button>
+            ・{RECORD_METHODS[exercise.method].label}
             {exercise.method.startsWith("bodyweight") && `・体重 ${state.bodyKg !== null ? `${kg(state.bodyKg)}kg` : "不明"}`}
           </small>
         </h2>
@@ -248,6 +290,7 @@ export function ExerciseView({ apiFetch, date, exerciseId }: { apiFetch: ApiFetc
           🏆
         </button>
       </div>
+      {editPart && <PartEditor apiFetch={apiFetch} exercise={exercise} onDone={() => setEditPart(false)} />}
       {showMax && <MaxPanel state={state} exercise={exercise} />}
       <RestBar exercise={exercise} seconds={seconds} onSeconds={setSeconds} apiFetch={apiFetch} />
       {state.last && (

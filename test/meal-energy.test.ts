@@ -166,9 +166,9 @@ async function setup() {
   const core = createCore({ features, servers: featureServers, featureMigrations });
   const assets = { fetch: async () => new Response("") } as unknown as Fetcher;
   const env = { DB: db, ASSETS: assets, AUTH_MODE: "dev", DEV_USER_EMAIL: `energy-${setupCount}@example.invalid` } as Env;
-  const api = async <T>(path: string, method = "GET", body?: unknown): Promise<T> => {
+  const featureApi = (feature: string) => async <T>(path: string, method = "GET", body?: unknown): Promise<T> => {
     const response = (await core.fetch!(
-      new Request(`http://localhost/api/f/meal${path}`, {
+      new Request(`http://localhost/api/f/${feature}${path}`, {
         method,
         headers: { "Content-Type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -180,8 +180,9 @@ async function setup() {
     if (!response.ok) throw new Error(`${response.status} ${json.error}`);
     return json;
   };
+  const api = featureApi("meal");
   const self = (await api<Person[]>("/people")).find((p) => p.isSelf)!;
-  return { api, self };
+  return { api, self, trainingApi: featureApi("training") };
 }
 
 const jstToday = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(new Date());
@@ -205,6 +206,24 @@ describe("運動した・グラフの API", () => {
     expect(off.exercised).toBe(false);
     await expect(api("/exercise", "PUT", { personId: self.id, date: today, done: "yes" })).rejects.toThrow("400");
     await expect(api("/exercise", "PUT", { personId: self.id, date: "x", done: true })).rejects.toThrow("400");
+  });
+
+  it("筋トレ記録のある日は、その時間とメッツを使う(2026-12-16)。無い日は「した」の印のまま", async () => {
+    const { api, self, trainingApi } = await setup();
+    const today = jstToday();
+    await api("/weights", "POST", { personId: self.id, date: today, time: "07:00", kg: 70 });
+    // ベンチプレス 3セット(時刻が近いので、最初から最後まで + 最後の休憩 240秒)
+    for (let i = 0; i < 3; i++) await trainingApi("/sets", "POST", { date: today, exerciseId: "bench_press", weight: 60, reps: 10, restSeconds: 240 });
+    const state = await api<EnergyState>(`/energy?person=${self.id}&date=${today}`);
+    expect(state.exercised).toBe(true);
+    expect(state.exercise).toMatchObject({ mets: 5, fromTraining: true, minutesRecorded: true, metsIsDefault: false });
+    expect(state.exercise.minutes).toBeGreaterThanOrEqual(4);
+    expect(state.exercise.minutes).toBeLessThan(4.2);
+    expect(state.exercise.kcal).toBe(Math.round(4 * (state.exercise.minutes / 60) * 70));
+    // 筋トレ記録の無い日は、これまでどおり
+    const yesterday = addDays(today, -1);
+    const marked = await api<EnergyState>("/exercise", "PUT", { personId: self.id, date: yesterday, done: true });
+    expect(marked.exercise).toMatchObject({ mets: 3.5, fromTraining: false, minutes: 90 });
   });
 
   it("筋トレのメッツを人ごとに変える。体重があれば1回の分を出す", async () => {

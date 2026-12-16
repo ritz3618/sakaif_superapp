@@ -3,8 +3,32 @@
  * 架空のデータだけを使う。
  */
 import { describe, expect, it } from "vitest";
-import { BODY_PARTS, DEFAULT_SHOWN, DEFAULT_TIMER_BUTTONS, EXERCISES, findExercise, SHOWN_MAX_PER_PART } from "../src/features/training/shared/exercises";
-import { estimate1RM, liftedWeight, setLoad, setsByPart, weightForReps, trainingDateFor, trainingMinutes, trainingSessions } from "../src/features/training/shared/calc";
+import {
+  DEFAULT_SHOWN,
+  DEFAULT_TIMER_BUTTONS,
+  EXERCISES,
+  findBuiltinExercise as findExercise,
+  MAJOR_PARTS,
+  parsePartKey,
+  partLabel,
+  PART_TARGETS,
+  SHOWN_MAX_PER_PART,
+  SUB_PARTS,
+} from "../src/features/training/shared/exercises";
+import { buildCatalog, DEFAULT_CATALOG, EMPTY_CATALOG_DATA, hiddenMajorKey, visibleMajors } from "../src/features/training/shared/catalog";
+import {
+  dayEnergy,
+  estimate1RM,
+  exerciseMets,
+  liftedWeight,
+  setLoad,
+  setsByPart,
+  weightForReps,
+  trainingDateFor,
+  trainingMinutes,
+  trainingSessions,
+} from "../src/features/training/shared/calc";
+import { importChunks, parseImportFile } from "../src/features/training/shared/import";
 
 const MIN = 60_000;
 const T0 = Date.parse("2026-12-15T19:00:00+09:00");
@@ -13,9 +37,10 @@ describe("種目の一覧", () => {
   it("ID が重ならず、部位・休憩・係数が決まりどおり", () => {
     const ids = new Set(EXERCISES.map((e) => e.id));
     expect(ids.size).toBe(EXERCISES.length);
-    const parts = new Set(BODY_PARTS.map((p) => p.id));
+    const parts = new Set(SUB_PARTS.map((p) => p.id));
     for (const e of EXERCISES) {
       expect(parts.has(e.part)).toBe(true);
+      expect(e.id.startsWith("u_")).toBe(false);
       expect(DEFAULT_TIMER_BUTTONS as readonly number[]).toContain(e.restSeconds);
       expect(e.reps[0]).toBeLessThanOrEqual(e.reps[1]);
       const isBodyweight = e.method === "bodyweight" || e.method === "bodyweight_unilateral";
@@ -27,25 +52,93 @@ describe("種目の一覧", () => {
     }
   });
 
-  it("標準で出す種目は、一覧にあり、その部位の種目で、上限以内", () => {
-    for (const [part, ids] of Object.entries(DEFAULT_SHOWN)) {
-      expect(ids!.length).toBeLessThanOrEqual(SHOWN_MAX_PER_PART);
-      for (const id of ids!) expect(findExercise(id)?.part).toBe(part);
+  it("部位は上の6つ。上の部位ごとに、名前の無い「部位全体」の項目がある", () => {
+    expect(MAJOR_PARTS.map((p) => p.label)).toEqual(["胸", "背中", "脚", "肩", "腕", "腹筋"]);
+    for (const m of MAJOR_PARTS) {
+      const common = SUB_PARTS.find((p) => p.id === m.id)!;
+      expect(common.major).toBe(m.id);
+      expect(common.label).toBe("");
     }
+    expect(SUB_PARTS.filter((p) => p.major === "shoulders").map((p) => p.label)).toEqual(["", "前", "横", "後ろ"]);
+    expect(partLabel("shoulder_side")).toBe("肩・横");
+    expect(partLabel("shoulders")).toBe("肩");
   });
 
-  it("目標のある部位には、主の部位にする種目がある", () => {
-    for (const part of BODY_PARTS.filter((p) => p.target)) {
-      expect(EXERCISES.some((e) => e.part === part.id)).toBe(true);
+  it("標準で出す種目は、一覧にあり、上の部位ごとに上限以内", () => {
+    for (const id of DEFAULT_SHOWN) expect(findExercise(id)).toBeDefined();
+    for (const m of MAJOR_PARTS) expect(DEFAULT_CATALOG.shownOf(m.id).length).toBeLessThanOrEqual(SHOWN_MAX_PER_PART);
+    expect(DEFAULT_CATALOG.shownOf("arms").map((e) => e.id)).toEqual([
+      "one_hand_preacher_curl",
+      "preacher_curl",
+      "dumbbell_curl",
+      "cable_curl",
+      "lying_triceps_extension",
+    ]);
+  });
+
+  it("目標のある部位には、その部位の種目がある", () => {
+    for (const { scope } of PART_TARGETS) {
+      if ("sub" in scope) expect(EXERCISES.some((e) => e.part === scope.sub)).toBe(true);
+      else expect(EXERCISES.some((e) => parsePartKey(e.part)!.major === scope.major)).toBe(true);
     }
   });
 });
 
+describe("部位のキー", () => {
+  it("決まっている部位、本人が足した部位、誤った形", () => {
+    expect(parsePartKey("chest_upper")).toEqual({ id: "chest_upper", major: "chest", label: "上部" });
+    expect(parsePartKey("c:legs:内もも")).toEqual({ id: "c:legs:内もも", major: "legs", label: "内もも" });
+    // 決まっている部位と同じ名前なら、決まっている部位にそろえる
+    expect(parsePartKey("c:shoulders:横")?.id).toBe("shoulder_side");
+    expect(parsePartKey("c:neck:首")).toBeNull();
+    expect(parsePartKey("c:legs: 内もも")).toBeNull();
+    expect(parsePartKey("c:legs:" + "あ".repeat(21))).toBeNull();
+    expect(parsePartKey("c:legs:a\nb")).toBeNull();
+    expect(parsePartKey("unknown")).toBeNull();
+  });
+});
+
+describe("本人の種目の一覧", () => {
+  it("部位の変更・足した種目・足した下の部位", () => {
+    const cat = buildCatalog({
+      custom: [{ id: "u_1", name: "アダクション", part: "c:legs:内もも", method: "weight", bodyFactor: null }],
+      overrides: { barbell_squat: "legs_glutes", bench_press: "c:chest:bogus:" },
+      hidden: [],
+    });
+    expect(cat.find("barbell_squat")!.part).toBe("legs_glutes");
+    expect(cat.defaultPart("barbell_squat")).toBe("legs_quads");
+    expect(cat.find("u_1")).toMatchObject({ name: "アダクション", custom: true, restSeconds: 90 });
+    expect(cat.subParts("legs").map((p) => p.label)).toEqual(["", "前もも", "もも裏", "お尻", "ふくらはぎ", "内もも"]);
+    // 足した種目は標準で出す。並びは下の部位の順
+    expect(cat.shownOf("legs").map((e) => e.id)).toEqual(["barbell_squat", "leg_extension", "leg_curl", "u_1"]);
+    const legs = cat.exercisesOf("legs").map((e) => e.id);
+    expect(legs.indexOf("leg_extension")).toBeLessThan(legs.indexOf("leg_curl"));
+    expect(legs.at(-1)).toBe("u_1");
+  });
+
+  it("部位を変えた種目は、変えた先の上の部位に出る", () => {
+    const cat = buildCatalog({ ...EMPTY_CATALOG_DATA, overrides: { deadlift: "legs_hamstrings" } });
+    expect(cat.exercisesOf("legs").some((e) => e.id === "deadlift")).toBe(true);
+    expect(cat.exercisesOf("back").some((e) => e.id === "deadlift")).toBe(false);
+  });
+
+  it("出さない部位(上の部位ごと・下の部位ごと)", () => {
+    const cat = buildCatalog({ ...EMPTY_CATALOG_DATA, hidden: [hiddenMajorKey("abs"), "shoulder_rear", "arms"] });
+    expect(visibleMajors(cat)).toEqual(["chest", "back", "legs", "shoulders", "arms"]);
+    expect(cat.exercisesOf("shoulders").some((e) => e.part === "shoulder_rear")).toBe(false);
+    expect(cat.shownOf("shoulders").map((e) => e.id)).not.toContain("rear_delt_fly_machine");
+    // 下の部位の「部位全体」(ID が上の部位と同じ)を消しても、上の部位は出る
+    expect(cat.isMajorHidden("arms")).toBe(false);
+    expect(cat.isHidden("biceps")).toBe(false);
+    expect(cat.isHidden("abs_rectus")).toBe(true);
+  });
+});
+
 describe("負荷量", () => {
-  it("記録の仕方ごとの計算", () => {
+  it("記録の仕方ごとの計算(片側の種目も2倍しない。今のアプリと同じ)", () => {
     expect(setLoad({ method: "weight", weight: 60, reps: 10 })).toBe(600);
     expect(setLoad({ method: "dumbbell", weight: 40, reps: 10 })).toBe(400);
-    expect(setLoad({ method: "unilateral", weight: 20, reps: 12 })).toBe(480);
+    expect(setLoad({ method: "unilateral", weight: 20, reps: 12 })).toBe(240);
     expect(setLoad({ method: "time", weight: null, reps: 60 })).toBe(0);
   });
 
@@ -58,9 +151,7 @@ describe("負荷量", () => {
     expect(setLoad({ ...base, weight: null })).toBeNull();
 
     const split = findExercise("bulgarian_split_squat")!;
-    expect(setLoad({ method: split.method, weight: 10, reps: 10, bodyKg: 70, bodyFactor: split.bodyFactor })).toBeCloseTo(
-      (70 * 0.89 + 10) * 10 * 2,
-    );
+    expect(setLoad({ method: split.method, weight: 10, reps: 10, bodyKg: 70, bodyFactor: split.bodyFactor })).toBeCloseTo((70 * 0.89 + 10) * 10);
   });
 
   it("1回あたりの重さ(推定1RM用)", () => {
@@ -88,18 +179,93 @@ describe("推定1RM", () => {
     expect(estimate1RM(0, 10)).toBe(0);
     expect(weightForReps(estimate1RM(100, 8), 8)).toBeCloseTo(100);
   });
+
+  it("1回だけのセットは重さそのもの(今のアプリと同じ)", () => {
+    expect(estimate1RM(40, 1)).toBe(40);
+    expect(estimate1RM(40, 2)).toBeCloseTo(42);
+  });
 });
 
 describe("部位ごとのセット数", () => {
-  it("種目は1つの部位だけに数える", () => {
+  it("種目は1つの部位だけに数え、上の部位には下の部位の分をすべて足す", () => {
     const result = setsByPart([
-      { exercise: findExercise("bench_press")!, count: 4 },
-      { exercise: findExercise("dumbbell_curl")!, count: 3 },
-      { exercise: findExercise("incline_bench_press")!, count: 2 },
+      { part: findExercise("bench_press")!.part, count: 4 },
+      { part: findExercise("dumbbell_curl")!.part, count: 3 },
+      { part: findExercise("incline_bench_press")!.part, count: 2 },
+      { part: "c:chest:内側", count: 1 },
     ]);
-    expect(result.get("chest")).toBe(6);
-    expect(result.get("biceps")).toBe(3);
-    expect(result.has("triceps")).toBe(false);
+    expect(result.sub.get("chest_middle")).toBe(4);
+    expect(result.sub.get("chest_upper")).toBe(2);
+    expect(result.major.get("chest")).toBe(7);
+    expect(result.major.get("arms")).toBe(3);
+    expect(result.sub.has("triceps")).toBe(false);
+  });
+});
+
+describe("メッツと時間(サカミルの消費カロリー用)", () => {
+  it("ビッグ3は 5.0、ほかは 3.5", () => {
+    expect(exerciseMets("bench_press")).toBe(5);
+    expect(exerciseMets("barbell_squat")).toBe(5);
+    expect(exerciseMets("deadlift")).toBe(5);
+    expect(exerciseMets("lat_pulldown")).toBe(3.5);
+    expect(exerciseMets("u_3")).toBe(3.5);
+  });
+
+  it("時刻の無い過去の記録は、1セット = 40秒 + 休憩(ビッグ3は4分、ほかは90秒)。種目の間の休憩は足さない", () => {
+    const sets = [
+      ...Array.from({ length: 3 }, () => ({ exerciseId: "bench_press", at: null, restSeconds: null })),
+      ...Array.from({ length: 4 }, () => ({ exerciseId: "lat_pulldown", at: null, restSeconds: null })),
+    ];
+    const e = dayEnergy(sets);
+    expect(e.minutes).toBeCloseTo((3 * 280 + 4 * 130) / 60);
+    // 時間で重みをつけた平均
+    expect(e.mets).toBeCloseTo((3 * 280 * 5 + 4 * 130 * 3.5) / (3 * 280 + 4 * 130), 2);
+  });
+
+  it("時刻のあるセットは時刻から。セットが無ければ 0分・メッツなし", () => {
+    const e = dayEnergy([
+      { exerciseId: "lat_pulldown", at: T0, restSeconds: 90 },
+      { exerciseId: "lat_pulldown", at: T0 + 3 * MIN, restSeconds: 90 },
+    ]);
+    expect(e.minutes).toBeCloseTo(4.5);
+    expect(e.mets).toBe(3.5);
+    expect(dayEnergy([])).toEqual({ minutes: 0, mets: null });
+  });
+});
+
+describe("過去の記録の取り込みファイル", () => {
+  const known = (id: string) => findExercise(id) !== undefined;
+  const file = (days: unknown) => JSON.stringify({ format: "sabu6-training-import", version: 1, days });
+
+  it("日数・セット数・期間と、一覧に無い種目", () => {
+    const parsed = parseImportFile(
+      file([
+        { date: "2025-07-24", exercises: [{ exerciseId: "bench_press", sets: [[60, 10], [60, 8]] }] },
+        { date: "2025-07-26", exercises: [{ exerciseId: "pull_up", sets: [[null, 8]] }, { exerciseId: "nope", sets: [[1, 1]] }] },
+      ]),
+      known,
+    );
+    expect(parsed).toMatchObject({ sets: 4, from: "2025-07-24", to: "2025-07-26", unknown: ["nope"] });
+  });
+
+  it("形の違うファイルは読まない", () => {
+    expect(() => parseImportFile("not json", known)).toThrow("JSON");
+    expect(() => parseImportFile(JSON.stringify({ days: [] }), known)).toThrow("取り込みファイルではありません");
+    expect(() => parseImportFile(file([{ date: "2025-7-1", exercises: [] }]), known)).toThrow("日付");
+    expect(() => parseImportFile(file([{ date: "2025-07-01", exercises: [{ exerciseId: "bench_press", sets: [[60, 0]] }] }]), known)).toThrow("セット");
+    expect(() => parseImportFile(file([]), known)).toThrow("記録が入っていません");
+  });
+
+  it("送る単位は30日か1500セットまで。日の途中では分けない", () => {
+    const days = Array.from({ length: 65 }, (_, i) => ({
+      date: `2025-01-${String((i % 28) + 1).padStart(2, "0")}`,
+      exercises: [{ exerciseId: "bench_press", sets: Array.from({ length: i === 40 ? 1600 : 10 }, () => [60, 10] as [number, number]) }],
+    }));
+    const chunks = importChunks(days);
+    expect(chunks.flat()).toHaveLength(65);
+    expect(chunks[0]).toHaveLength(30);
+    // 1600セットの日は、それだけで1回
+    expect(chunks.some((c) => c.length === 1 && c[0]!.exercises[0]!.sets.length === 1600)).toBe(true);
   });
 });
 

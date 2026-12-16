@@ -15,6 +15,15 @@ export default defineFeature({
   color: "#7CB518",
   order: 40,
   notifications: [{ type: "rest_end", label: "休憩の終わり" }],
+  // サカミルが消費カロリーに使う(2026-12-16 ユーザー決定。共通メモ「筋トレ記録とサカミルの受け渡し」)
+  dataSources: [
+    {
+      id: "training_day",
+      label: "筋トレの時間とメッツ",
+      description:
+        "ログインする人の、日ごとのトレーニング時間とメッツ。種類は training:<ユーザーID>、ID は <ユーザーID>:<日付>、値は分、payload は {\"mets\": メッツ, \"sets\": セット数}。記録が無くなった日は値 0",
+    },
+  ],
   settings: [
     {
       key: "restAlert",

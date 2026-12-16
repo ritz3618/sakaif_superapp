@@ -14,7 +14,8 @@ import { features } from "../src/features/registry";
 import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 import { weekStart } from "../src/features/training/server/service";
-import type { DayState, ExerciseState, HomeState, SelectState } from "../src/features/training/shared/types";
+import type { CatalogData } from "../src/features/training/shared/catalog";
+import type { DayState, ExerciseState, HomeState, ImportResult, SelectState } from "../src/features/training/shared/types";
 import { calendarCells } from "../src/features/training/web/format";
 import { createFakeD1 } from "./helpers/fake-d1";
 
@@ -52,7 +53,12 @@ async function setup() {
     sharedData(db, ["meal_weight"]).upsert("meal_weight", [
       { id: `${userId}:${date}`, kind: `weight:${userId}`, recordedAt: `${date}T07:00:00+09:00`, value: kg, unit: "kg" },
     ]);
-  return { db, api, userId, putWeight };
+  /** 筋トレ記録が共通データに書いた、日ごとの時間とメッツ */
+  const daySummary = async (date: string) => {
+    const [r] = await sharedData(db, []).query("training_day", { kinds: [`training:${userId}`], from: `${date}T00:00:00+09:00`, to: `${date}T00:00:01+09:00` });
+    return r ? { minutes: r.value, ...(JSON.parse(r.payload ?? "{}") as { mets: number | null; sets: number }) } : null;
+  };
+  return { db, api, userId, putWeight, daySummary };
 }
 
 describe("筋トレ記録", () => {
@@ -177,5 +183,100 @@ describe("筋トレ記録", () => {
     const r = await api<{ scheduled: boolean }>("/rest", "POST", { seconds: 90, delaySeconds: 92, date: "2026-12-10", exerciseId: "bench_press" });
     expect(r.scheduled).toBe(false);
     await expect(api("/rest", "POST", { seconds: 0, date: "2026-12-10", exerciseId: "bench_press" })).rejects.toThrow("400");
+  });
+
+  it("セットを足す・直す・消すたびに、その日の時間とメッツを共通データに書く(サカミル用)", async () => {
+    const { api, daySummary } = await setup();
+    const date = "2026-12-11";
+    let s = await api<ExerciseState>("/sets", "POST", { date, exerciseId: "bench_press", weight: 60, reps: 10, restSeconds: 120 });
+    let summary = await daySummary(date);
+    expect(summary).toMatchObject({ sets: 1, mets: 5 });
+    expect(summary!.minutes).toBeCloseTo(2);
+    s = await api<ExerciseState>(`/sets/${s.sets[0]!.id}`, "DELETE");
+    summary = await daySummary(date);
+    // 記録が無くなった日は 0 分で残す
+    expect(summary).toMatchObject({ minutes: 0, sets: 0, mets: null });
+    const day = await api<DayState>(`/day/${date}`);
+    expect(day.totals).toMatchObject({ minutes: 0, mets: null });
+  });
+
+  it("種目を足す・直す・消す(記録がある種目は消せず、記録の仕方も変えられない)", async () => {
+    const { api } = await setup();
+    const added = await api<{ id: string; catalog: CatalogData }>("/exercises", "POST", { name: " アダクション ", part: "c:legs:内もも", method: "weight" });
+    expect(added.id).toMatch(/^u_\d+$/);
+    expect(added.catalog.custom).toEqual([{ id: added.id, name: "アダクション", part: "c:legs:内もも", method: "weight", bodyFactor: null }]);
+    // 決まっている部位と同じ名前は、その部位にそろえる
+    const side = await api<{ id: string; catalog: CatalogData }>("/exercises", "POST", { name: "横の何か", part: "c:shoulders:横", method: "bodyweight" });
+    expect(side.catalog.custom[1]).toMatchObject({ part: "shoulder_side", bodyFactor: 1 });
+
+    await expect(api("/exercises", "POST", { name: "", part: "legs", method: "weight" })).rejects.toThrow("400");
+    await expect(api("/exercises", "POST", { name: "x", part: "c:neck:首", method: "weight" })).rejects.toThrow("400");
+    await expect(api("/exercises", "POST", { name: "x", part: "legs", method: "rocket" })).rejects.toThrow("400");
+
+    // 足した種目で記録できる
+    let s = await api<ExerciseState>("/sets", "POST", { date: "2026-12-10", exerciseId: added.id, weight: 40, reps: 12 });
+    expect(s.sets[0]!.load).toBe(480);
+    s = await api<ExerciseState>(`/exercise/2026-12-10/${added.id}`);
+    expect(s.sets).toHaveLength(1);
+
+    const renamed = await api<{ catalog: CatalogData }>(`/exercises/${added.id}`, "PATCH", { name: "アダクション(マシン)" });
+    expect(renamed.catalog.custom[0]!.name).toBe("アダクション(マシン)");
+    await expect(api(`/exercises/${added.id}`, "PATCH", { method: "dumbbell" })).rejects.toThrow("409");
+    await expect(api(`/exercises/${added.id}`, "DELETE")).rejects.toThrow("409");
+    const removed = await api<{ catalog: CatalogData }>(`/exercises/${side.id}`, "DELETE");
+    expect(removed.catalog.custom.map((c) => c.id)).toEqual([added.id]);
+    await expect(api("/exercises/bench_press", "DELETE")).rejects.toThrow("404");
+  });
+
+  it("種目の部位の変更と、出さない部位は人ごと", async () => {
+    const { api } = await setup();
+    let r = await api<{ catalog: CatalogData }>("/parts/barbell_squat", "PUT", { part: "legs_glutes" });
+    expect(r.catalog.overrides).toEqual({ barbell_squat: "legs_glutes" });
+    // 初期値に戻すと、変更を消す
+    r = await api<{ catalog: CatalogData }>("/parts/barbell_squat", "PUT", { part: "legs_quads" });
+    expect(r.catalog.overrides).toEqual({});
+    await expect(api("/parts/barbell_squat", "PUT", { part: "nowhere" })).rejects.toThrow("400");
+    await expect(api("/parts/u_1", "PUT", { part: "legs" })).rejects.toThrow("404");
+
+    r = await api<{ catalog: CatalogData }>("/hidden", "PUT", { hidden: ["m:abs", "shoulder_rear", "shoulder_rear", "c:legs:内もも"] });
+    expect(r.catalog.hidden.sort()).toEqual(["c:legs:内もも", "m:abs", "shoulder_rear"]);
+    await expect(api("/hidden", "PUT", { hidden: ["m:neck"] })).rejects.toThrow("400");
+    const again = await api<CatalogData>("/catalog");
+    expect(again.hidden).toHaveLength(3);
+  });
+
+  it("過去の記録の取り込み: 入れ直し・手で入れた日は取り込まない・自重は体重から・時間は休憩の目安から", async () => {
+    const { api, putWeight, daySummary } = await setup();
+    await putWeight("2025-07-01", 70);
+    await api("/sets", "POST", { date: "2025-07-26", exerciseId: "bench_press", weight: 50, reps: 10 });
+    const days = [
+      { date: "2025-07-24", exercises: [{ exerciseId: "bench_press", sets: [[60, 10], [60, 8]] }, { exerciseId: "pull_up", sets: [[null, 8], [10, 5]] }] },
+      { date: "2025-07-26", exercises: [{ exerciseId: "lat_pulldown", sets: [[50, 12]] }] },
+    ];
+    let r = await api<ImportResult>("/import", "POST", { reset: true, days });
+    expect(r).toMatchObject({ days: 1, sets: 4, skipped: ["2025-07-26"], cleared: 0 });
+
+    const day = await api<DayState>("/day/2025-07-24");
+    expect(day.exercises.map((e) => e.exerciseId)).toEqual(["bench_press", "pull_up"]);
+    expect(day.exercises[1]!.sets.map((x) => x.load)).toEqual([70 * 0.95 * 8, (70 * 0.95 + 10) * 5]);
+    // 時刻が無いので、1セット = 40秒 + 休憩(ベンチは4分、ほかは90秒)
+    expect(day.totals.minutes).toBeCloseTo((2 * 280 + 2 * 130) / 60);
+    expect((await daySummary("2025-07-24"))!.sets).toBe(4);
+
+    // 種目の選択の経過は、時刻が無ければその日の昼
+    const select = await api<SelectState>("/select/2025-07-30");
+    expect(select.lastDoneAt.pull_up).toBe(new Date("2025-07-24T12:00:00+09:00").toISOString());
+
+    // 入れ直すと、前に取り込んだ分は消える(手で入れた記録は残る)
+    r = await api<ImportResult>("/import", "POST", { reset: true, days: [days[0]!] });
+    expect(r).toMatchObject({ days: 1, sets: 4, cleared: 1 });
+    const again = await api<DayState>("/day/2025-07-24");
+    expect(again.totals.sets).toBe(4);
+    const hand = await api<DayState>("/day/2025-07-26");
+    expect(hand.exercises.map((e) => e.exerciseId)).toEqual(["bench_press"]);
+
+    // 一覧に無い種目や、形の違うものは受け付けない
+    await expect(api("/import", "POST", { days: [{ date: "2025-07-27", exercises: [{ exerciseId: "nope", sets: [[1, 1]] }] }] })).rejects.toThrow("400");
+    await expect(api("/import", "POST", { days: [{ date: "2025-07-27", exercises: [{ exerciseId: "bench_press", sets: [[1, 0]] }] }] })).rejects.toThrow("400");
   });
 });

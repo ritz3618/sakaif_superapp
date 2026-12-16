@@ -5,8 +5,10 @@
 import { useEffect, useState } from "react";
 import { addDays } from "../../../core/shared/time";
 import { Link } from "../../../core/web/feature-api";
-import { bodyPart, findExercise } from "../shared/exercises";
+import { DEFAULT_CATALOG } from "../shared/catalog";
+import { partLabel } from "../shared/exercises";
 import type { DayState, TrainingSet } from "../shared/types";
+import { useCatalog } from "./catalog";
 import { dateLabel, kg, tons } from "./format";
 
 function setText(s: TrainingSet, time: boolean): string {
@@ -28,6 +30,7 @@ export function DayView({
 }) {
   const [state, setState] = useState<DayState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const catalog = useCatalog(apiFetch).catalog ?? DEFAULT_CATALOG;
 
   useEffect(() => {
     let alive = true;
@@ -81,17 +84,21 @@ export function DayView({
               <span>時間</span>
               <strong>{Math.round(state.totals.minutes)}分</strong>
             </div>
+            <div>
+              <span>メッツ</span>
+              <strong>{state.totals.mets !== null ? state.totals.mets.toFixed(1) : "−"}</strong>
+            </div>
           </div>
           {state.exercises.length === 0 && <p className="note">まだ記録がありません。下のボタンから種目を選んでください。</p>}
           <ul className="training-daylist">
             {state.exercises.map(({ exerciseId, sets }) => {
-              const e = findExercise(exerciseId);
+              const e = catalog.find(exerciseId);
               return (
                 <li key={exerciseId}>
                   <Link href={`/${featureId}/day/${date}/ex/${exerciseId}/`} className="training-daylist__item">
                     <span className="training-daylist__name">
                       {e?.name ?? exerciseId}
-                      {e && <small>{bodyPart(e.part).label}</small>}
+                      {e && <small>{partLabel(e.part)}</small>}
                     </span>
                     <span className="training-daylist__sets">{sets.map((s) => setText(s, e?.method === "time")).join("、")}</span>
                   </Link>

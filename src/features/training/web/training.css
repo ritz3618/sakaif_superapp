@@ -364,7 +364,7 @@
 
 .training-totals {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
 }
 
@@ -449,7 +449,10 @@
 }
 
 .training-part__list a {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 13px 14px;
   color: var(--text);
   text-decoration: none;
@@ -641,4 +644,179 @@
   padding: 0;
   border-color: var(--border);
   color: var(--muted);
+}
+
+/* ---- 部位の2階層(2026-12-16) ---- */
+
+.training-sublabel {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--training-accent-soft);
+  color: var(--text);
+  font-size: var(--font-xs);
+  white-space: nowrap;
+}
+
+[data-feature="training"] .training-exhead__part {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--training-accent-ink);
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.training-parteditor,
+.training-form,
+.training-settings__section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.training-parteditor label,
+.training-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.training-parteditor select,
+.training-form select,
+.training-form input[type="text"],
+.training-form input[inputmode] {
+  font-size: 16px;
+  color: var(--text);
+}
+
+.training-select__actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.training-select__settings {
+  padding: 8px;
+  color: var(--training-accent-ink);
+}
+
+/* 上の部位を選ぶボタン(種目の追加) */
+.training-majors {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+[data-feature="training"] .training-majors button {
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+[data-feature="training"] .training-majors button[aria-pressed="true"] {
+  border-color: var(--training-accent-ink);
+  background: var(--training-accent);
+  color: var(--training-on-accent);
+  font-weight: 700;
+}
+
+.training-form__methods {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.training-form__methods label {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text);
+}
+
+.training-form__methods small {
+  display: block;
+  color: var(--muted);
+}
+
+/* 部位と種目の設定 */
+.training-settings__section h3 {
+  margin: 0;
+  font-size: var(--font-md);
+}
+
+.training-settings__subs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding-left: 26px;
+}
+
+.training-settings__check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-md);
+}
+
+.training-settings__subs .training-settings__check {
+  font-size: var(--font-sm);
+}
+
+.training-settings__custom {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.training-settings__custom li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.training-settings__custom li + li {
+  border-top: 1px solid var(--border);
+}
+
+.training-settings__custom small {
+  display: block;
+  color: var(--muted);
+}
+
+.training-import__summary {
+  margin: 0;
+  font-size: var(--font-md);
+}
+
+.training-title {
+  margin: 0;
+  font-size: var(--font-lg);
+}
+
+.training-form__label {
+  margin: 0 0 4px;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.training-form fieldset {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.training-settings__major + .training-settings__major {
+  margin-top: 10px;
 }

@@ -53,7 +53,10 @@ export interface DayTotals {
   sets: number;
   reps: number;
   load: number;
+  /** トレーニング時間(分)。時刻の無い過去の記録は、休憩の目安から出す */
   minutes: number;
+  /** その日のメッツ(セットが無ければ null) */
+  mets: number | null;
 }
 
 export interface DayState {
@@ -88,4 +91,19 @@ export interface ExerciseState {
   /** この日の負荷量の計算に使う体重(分からなければ空) */
   bodyKg: number | null;
   restAlert: RestAlert;
+}
+
+/** 取り込む1日分(shared/import.ts のファイルの形) */
+export interface ImportDay {
+  date: string;
+  exercises: { exerciseId: string; sets: [weight: number | null, reps: number][] }[];
+}
+
+export interface ImportResult {
+  days: number;
+  sets: number;
+  /** 手で入れた記録がすでにあるので、取り込まなかった日 */
+  skipped: string[];
+  /** reset のとき、前に取り込んだ分を消した日数 */
+  cleared?: number;
 }
