@@ -1,4 +1,12 @@
 /** 筋トレ記録の表示の形 */
+import { addDays } from "../../../core/shared/time";
+
+/** 月のカレンダーの42マス(6週)。月の1日を含む週の日曜から並べる(前後の月の日も入る) */
+export function calendarCells(month: string): string[] {
+  const first = `${month}-01`;
+  const start = addDays(first, -new Date(`${first}T00:00:00Z`).getUTCDay());
+  return Array.from({ length: 42 }, (_, i) => addDays(start, i));
+}
 
 /** 負荷量(kg)を t で(小数2桁) */
 export function tons(kg: number): string {

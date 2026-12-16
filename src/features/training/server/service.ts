@@ -117,7 +117,7 @@ export function weekStart(date: string): string {
 
 export async function buildHome(ctx: FeatureRequestContext, today: string, month: string): Promise<HomeState> {
   const from42 = addDays(weekStart(today), -35);
-  const [monthRows, recentRows, total] = await Promise.all([
+  const [monthRows, recentRows, total, todayState] = await Promise.all([
     ctx.db
       .prepare("SELECT DISTINCT date FROM training_sets WHERE user_id = ? AND date >= ? AND date < ? AND reps IS NOT NULL ORDER BY date")
       .bind(ctx.user.id, `${month}-01`, `${month}-32`)
@@ -130,6 +130,7 @@ export async function buildHome(ctx: FeatureRequestContext, today: string, month
       .prepare("SELECT SUM(load) AS load, COUNT(DISTINCT date) AS days FROM training_sets WHERE user_id = ? AND reps IS NOT NULL")
       .bind(ctx.user.id)
       .first<{ load: number | null; days: number }>(),
+    buildDay(ctx, today),
   ]);
   const byDate = new Map(recentRows.results.map((r) => [r.date, r.load ?? 0]));
   const sumSince = (from: string) => [...byDate].filter(([d]) => d >= from).reduce((s, [, v]) => s + v, 0);
@@ -150,6 +151,7 @@ export async function buildHome(ctx: FeatureRequestContext, today: string, month
     weeks,
     monthDays: trainedDates.length,
     totalDays: total?.days ?? 0,
+    todayExercises: todayState.exercises,
   };
 }
 

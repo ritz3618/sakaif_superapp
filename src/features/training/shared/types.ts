@@ -39,6 +39,8 @@ export interface HomeState {
   weeks: WeekLoad[];
   monthDays: number;
   totalDays: number;
+  /** 今日の種目とセット(ホームの下に出す) */
+  todayExercises: DayExercise[];
 }
 
 export interface DayExercise {

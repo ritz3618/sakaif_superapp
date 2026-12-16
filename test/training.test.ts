@@ -15,6 +15,7 @@ import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 import { weekStart } from "../src/features/training/server/service";
 import type { DayState, ExerciseState, HomeState, SelectState } from "../src/features/training/shared/types";
+import { calendarCells } from "../src/features/training/web/format";
 import { createFakeD1 } from "./helpers/fake-d1";
 
 let setupCount = 0;
@@ -150,9 +151,20 @@ describe("筋トレ記録", () => {
     expect(home.weeks[0]!.start).toBe(weekStart(today));
     expect(home.weeks[0]!.load).toBe(1000);
     expect(home.trainedDates).toContain(today);
+    expect(home.todayExercises.map((e) => e.exerciseId)).toEqual(["barbell_squat"]);
+    expect(home.todayExercises[0]!.sets[0]!.weight).toBe(100);
 
     const select = await api<SelectState>(`/select/${today}`);
     expect(Object.keys(select.lastDoneAt)).toEqual(["barbell_squat"]);
+  });
+
+  it("カレンダーは月の1日を含む週の日曜から42マス", () => {
+    const cells = calendarCells("2026-12");
+    expect(cells).toHaveLength(42);
+    expect(cells[0]).toBe("2026-11-29");
+    expect(cells[2]).toBe("2026-12-01");
+    expect(cells[41]).toBe("2027-01-09");
+    expect(calendarCells("2026-11")[0]).toBe("2026-11-01");
   });
 
   it("週の初めは日曜", () => {

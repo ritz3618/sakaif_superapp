@@ -39,142 +39,294 @@
   width: 100%;
 }
 
-/* ---- カレンダー ---- */
+/* ---- ホームの上の帯(並びは今のアプリのホームと同じ。ユーザー指定 2026-12-16。色は自前) ---- */
 
-.training-calendar {
-  background: var(--surface);
-  border-radius: var(--radius-lg);
-  padding: 12px;
+[data-feature="training"] {
+  --training-hero-bg: linear-gradient(160deg, #c92f38 0%, #a3222a 100%);
+  --training-hero-text: #ffffff;
+  --training-hero-line: rgba(255, 255, 255, 0.55);
+  --training-hero-dim: rgba(255, 255, 255, 0.45);
 }
 
-.training-calendar__head {
+@media (prefers-color-scheme: dark) {
+  [data-feature="training"] {
+    --training-hero-bg: linear-gradient(160deg, #4a1519 0%, #2e0d10 100%);
+    --training-hero-text: #ffe9ea;
+    --training-hero-line: rgba(255, 140, 145, 0.5);
+    --training-hero-dim: rgba(255, 233, 234, 0.4);
+  }
+}
+
+.training-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 10px 12px 8px;
+  border-radius: var(--radius-lg);
+  background: var(--training-hero-bg);
+  color: var(--training-hero-text);
+}
+
+@media (max-width: 359px) {
+  .training-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.training-cal {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.training-cal__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-.training-calendar__head h2 {
+.training-cal__head h2 {
   margin: 0;
-  font-size: var(--font-lg);
-  color: var(--training-red);
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
 }
 
-.training-calendar__grid {
+.training-cal__head h2 small {
+  font-size: 13px;
+  font-weight: 600;
+  margin-right: 4px;
+  opacity: 0.85;
+}
+
+[data-feature="training"] .training-cal__nav {
+  background: none;
+  border: none;
+  color: var(--training-hero-text);
+  font-size: 22px;
+  line-height: 1;
+  padding: 4px 8px;
+  min-height: 0;
+}
+
+[data-feature="training"] .training-cal__nav:disabled {
+  opacity: 0.3;
+}
+
+.training-cal__grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 6px 0;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px 2px;
   margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--training-hero-line);
   text-align: center;
 }
 
-.training-calendar__weekday {
-  font-size: var(--font-xs);
-  color: var(--muted);
+.training-cal__weekday {
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0.9;
+  padding-bottom: 2px;
 }
 
-.training-calendar__day {
+.training-cal__day {
   justify-self: center;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
+  width: 100%;
+  max-width: 30px;
+  aspect-ratio: 1;
   border-radius: 50%;
-  color: var(--text);
+  border: 1.5px solid var(--training-hero-line);
+  color: var(--training-hero-text);
   text-decoration: none;
-  font-size: var(--font-md);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
-.training-calendar__day--done {
-  background: var(--training-red);
-  color: var(--training-on-red);
+.training-cal__day--off {
+  border-color: transparent;
+  color: var(--training-hero-dim);
+}
+
+.training-cal__day--future {
+  opacity: 0.6;
+}
+
+.training-cal__day--done {
+  background: rgba(255, 255, 255, 0.3);
+  border-color: transparent;
   font-weight: 700;
 }
 
-.training-calendar__day--today {
-  box-shadow: inset 0 0 0 2px var(--training-red);
+.training-cal__day--today {
+  background: var(--training-hero-text);
+  border-color: transparent;
+  color: #b3262e;
+  font-weight: 800;
 }
 
-.training-calendar__day--future {
-  color: var(--muted);
-  pointer-events: none;
+.training-cal__days {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px dotted var(--training-hero-line);
 }
 
-.training-calendar__count {
-  margin: 10px 0 0;
-  text-align: center;
-  color: var(--muted);
+.training-cal__days div {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  font-size: 11px;
 }
 
-.training-calendar__count strong {
-  color: var(--text);
-  font-size: var(--font-lg);
+.training-cal__days strong {
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
-/* ---- 負荷量 ---- */
-
-.training-loads {
-  background: var(--surface);
-  border-radius: var(--radius-lg);
-  padding: 12px;
+.training-cal__total strong {
+  font-size: 16px;
 }
 
-.training-loads__tiles {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
+/* ---- 負荷量の3枚 ---- */
 
-.training-loads__tile {
+.training-loadcards {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 8px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.training-loadcard {
+  border: 1.5px solid var(--training-hero-line);
   border-radius: var(--radius-md);
-  background: var(--training-red-soft);
+  padding: 7px 9px;
 }
 
-.training-loads__tile span {
-  font-size: var(--font-xs);
-  color: var(--muted);
+.training-loadcard h3 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.9;
 }
 
-.training-loads__tile strong {
-  font-size: 17px;
+.training-loadcard strong {
+  display: block;
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
 
 .training-weeks {
   list-style: none;
-  margin: 12px 0 0;
+  margin: 6px 0 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .training-weeks li {
   display: grid;
-  grid-template-columns: 3.6em 1fr 5em;
+  grid-template-columns: 34px 1fr;
   align-items: center;
-  gap: 8px;
-  font-size: var(--font-sm);
+  gap: 4px;
+  font-size: 10px;
+}
+
+.training-weeks__label {
+  opacity: 0.85;
 }
 
 .training-weeks__bar {
-  height: 12px;
-  border-radius: 6px;
-  background: var(--border);
-  overflow: hidden;
+  height: 9px;
 }
 
 .training-weeks__bar span {
   display: block;
   height: 100%;
-  background: var(--training-red);
+  min-width: 2px;
+  border-radius: 2px;
+  background: var(--training-hero-text);
+  opacity: 0.75;
 }
 
-.training-weeks__value {
+.training-weeks li:first-child .training-weeks__bar span {
+  opacity: 1;
+}
+
+/* ---- ホームの今日の種目 ---- */
+
+.training-today {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.training-today__card {
+  display: block;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1.5px solid var(--training-red-soft);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.training-today__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.training-today__head strong {
+  font-size: var(--font-lg);
+}
+
+.training-today__head span {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.training-today__sets {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.training-today__sets li {
+  display: grid;
+  grid-template-columns: 22px 92px 16px 56px;
+  align-items: baseline;
+  line-height: 1.6;
+}
+
+.training-today__no {
+  color: var(--muted);
   text-align: right;
+  padding-right: 8px;
+}
+
+.training-today__weight,
+.training-today__reps {
+  text-align: right;
+}
+
+.training-today__x {
+  text-align: center;
   color: var(--muted);
 }
 
