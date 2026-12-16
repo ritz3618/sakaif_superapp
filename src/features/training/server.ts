@@ -4,11 +4,41 @@
  *   GET /exercise/:date/:exerciseId(種目のセット・前回・自己ベスト)
  *   POST /sets、PATCH /sets/:id、DELETE /sets/:id、POST /copy(前回のコピー)
  *   POST /rest(休憩の終わりの通知を予約)、DELETE /rest(取り消す)
+ *   GET /catalog(本人の種目の一覧)、POST /exercises・PATCH /exercises/:id・DELETE /exercises/:id(本人が足す種目)、
+ *   PUT /parts/:exerciseId(種目の部位を変える)、PUT /hidden(出さない部位)
+ *   POST /import(今のアプリの過去の記録の取り込み。reset: true で、前に取り込んだ分を消してから)
+ * セットを足す・直す・消すと、その日の時間とメッツを共通データに書く(サカミルが消費カロリーに使う)。
  */
 import { cancelFeatureTimer, defineFeatureServer, featureContext, jstDate, scheduleFeatureTimer } from "../../core/server/feature-api";
 import { messages } from "./messages";
-import { findExercise } from "./shared/exercises";
-import { addSet, buildDay, buildExercise, buildHome, buildSelect, copyLast, deleteSet, getSet, updateSet, type SetInputBody } from "./server/service";
+import { CUSTOM_NAME_MAX, findBuiltinExercise, isMajorPart, isRecordMethod, parsePartKey } from "./shared/exercises";
+import { hiddenMajorKey } from "./shared/catalog";
+import type { ImportDay } from "./shared/types";
+import {
+  addCustomExercise,
+  addSet,
+  buildDay,
+  buildExercise,
+  buildHome,
+  buildSelect,
+  clearImported,
+  copyLast,
+  customRowId,
+  deleteCustomExercise,
+  deleteSet,
+  getSet,
+  hasSets,
+  importDays,
+  loadCatalog,
+  loadCatalogData,
+  setHiddenParts,
+  setPartOverride,
+  updateCustomExercise,
+  updateSet,
+  writeDaySummary,
+  type CustomExerciseInput,
+  type SetInputBody,
+} from "./server/service";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MONTH = /^\d{4}-\d{2}$/;
@@ -45,6 +75,62 @@ function readInput(b: Record<string, unknown>): Partial<SetInputBody> | null {
   return out;
 }
 
+/** 種目の名前(前後の空白を除き、1〜40文字。制御文字なし) */
+function readName(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const name = v.trim();
+  return name.length > 0 && name.length <= CUSTOM_NAME_MAX && !/[\u0000-\u001f\u007f]/.test(name) ? name : null;
+}
+
+/** 部位のキー(決まっている下の部位か「c:<上の部位>:<名前>」)。名前が決まっている部位と同じなら、そのキーにそろえる */
+function readPart(v: unknown): string | null {
+  return typeof v === "string" ? (parsePartKey(v)?.id ?? null) : null;
+}
+
+/** 体重の係数(0.1〜1.5)。自重の種目だけ */
+function readFactor(v: unknown): number | null | undefined {
+  if (v === null || v === undefined) return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0.1 && n <= 1.5 ? Math.round(n * 100) / 100 : undefined;
+}
+
+/** 取り込みの1回あたりの上限(画面が分けて送る) */
+const IMPORT_MAX_DAYS = 120;
+const IMPORT_MAX_SETS = 4000;
+
+function readImportDays(v: unknown, known: (id: string) => boolean): ImportDay[] | null {
+  if (!Array.isArray(v) || v.length > IMPORT_MAX_DAYS) return null;
+  const days: ImportDay[] = [];
+  const seen = new Set<string>();
+  let total = 0;
+  for (const d of v as unknown[]) {
+    if (!d || typeof d !== "object") return null;
+    const { date, exercises } = d as Record<string, unknown>;
+    if (typeof date !== "string" || !DATE.test(date) || seen.has(date) || !Array.isArray(exercises)) return null;
+    seen.add(date);
+    const exs: ImportDay["exercises"] = [];
+    const exSeen = new Set<string>();
+    for (const e of exercises as unknown[]) {
+      if (!e || typeof e !== "object") return null;
+      const { exerciseId, sets } = e as Record<string, unknown>;
+      if (typeof exerciseId !== "string" || !known(exerciseId) || exSeen.has(exerciseId) || !Array.isArray(sets) || sets.length === 0) return null;
+      exSeen.add(exerciseId);
+      const list: ImportDay["exercises"][number]["sets"] = [];
+      for (const s of sets as unknown[]) {
+        if (!Array.isArray(s) || s.length !== 2) return null;
+        const weight = numberOrNull(s[0], MAX_WEIGHT);
+        const reps = numberOrNull(s[1], MAX_REPS);
+        if (weight === undefined || reps === undefined || reps === null || reps <= 0) return null;
+        list.push([weight, reps]);
+      }
+      total += list.length;
+      exs.push({ exerciseId, sets: list });
+    }
+    days.push({ date, exercises: exs });
+  }
+  return total <= IMPORT_MAX_SETS ? days : null;
+}
+
 export default defineFeatureServer({
   messages,
   routes(app) {
@@ -52,13 +138,15 @@ export default defineFeatureServer({
       const today = jstDate(new Date());
       const month = c.req.query("month") ?? today.slice(0, 7);
       if (!MONTH.test(month)) return c.json({ error: "月の形が違います" }, 400);
-      return c.json(await buildHome(featureContext(c), today, month));
+      const ctx = featureContext(c);
+      return c.json(await buildHome(ctx, await loadCatalog(ctx), today, month));
     });
 
     app.get("/day/:date", async (c) => {
       const date = c.req.param("date");
       if (!DATE.test(date)) return c.json({ error: "日付の形が違います" }, 400);
-      return c.json(await buildDay(featureContext(c), date));
+      const ctx = featureContext(c);
+      return c.json(await buildDay(ctx, await loadCatalog(ctx), date));
     });
 
     app.get("/select/:date", async (c) => {
@@ -68,49 +156,60 @@ export default defineFeatureServer({
     });
 
     app.get("/exercise/:date/:exerciseId", async (c) => {
+      const ctx = featureContext(c);
+      const cat = await loadCatalog(ctx);
       const date = c.req.param("date");
-      const exercise = findExercise(c.req.param("exerciseId"));
+      const exercise = cat.find(c.req.param("exerciseId"));
       if (!DATE.test(date) || !exercise) return c.json({ error: "日付か種目が違います" }, 400);
-      return c.json(await buildExercise(featureContext(c), date, exercise));
+      return c.json(await buildExercise(ctx, cat, date, exercise));
     });
 
     app.post("/sets", async (c) => {
       const ctx = featureContext(c);
+      const cat = await loadCatalog(ctx);
       const b = await body(c);
       const date = String(b.date ?? "");
-      const exercise = findExercise(String(b.exerciseId ?? ""));
+      const exercise = cat.find(String(b.exerciseId ?? ""));
       const input = readInput(b);
       if (!DATE.test(date) || !exercise || !input) return c.json({ error: "入力が違います" }, 400);
       await addSet(ctx, date, exercise, { weight: input.weight ?? null, reps: input.reps ?? null, restSeconds: input.restSeconds ?? null });
-      return c.json(await buildExercise(ctx, date, exercise));
+      await writeDaySummary(ctx, date);
+      return c.json(await buildExercise(ctx, cat, date, exercise));
     });
 
     app.patch("/sets/:id", async (c) => {
       const ctx = featureContext(c);
+      const cat = await loadCatalog(ctx);
       const row = await getSet(ctx, Number(c.req.param("id")));
       const input = readInput(await body(c));
-      if (!row) return c.json({ error: "そのセットはありません" }, 404);
+      const exercise = row ? cat.find(row.exercise_id) : undefined;
+      if (!row || !exercise) return c.json({ error: "そのセットはありません" }, 404);
       if (!input) return c.json({ error: "入力が違います" }, 400);
-      await updateSet(ctx, row, input);
-      return c.json(await buildExercise(ctx, row.date, findExercise(row.exercise_id)!));
+      await updateSet(ctx, exercise, row, input);
+      await writeDaySummary(ctx, row.date);
+      return c.json(await buildExercise(ctx, cat, row.date, exercise));
     });
 
     app.delete("/sets/:id", async (c) => {
       const ctx = featureContext(c);
+      const cat = await loadCatalog(ctx);
       const row = await getSet(ctx, Number(c.req.param("id")));
-      if (!row) return c.json({ error: "そのセットはありません" }, 404);
+      const exercise = row ? cat.find(row.exercise_id) : undefined;
+      if (!row || !exercise) return c.json({ error: "そのセットはありません" }, 404);
       await deleteSet(ctx, row.id);
-      return c.json(await buildExercise(ctx, row.date, findExercise(row.exercise_id)!));
+      await writeDaySummary(ctx, row.date);
+      return c.json(await buildExercise(ctx, cat, row.date, exercise));
     });
 
     app.post("/copy", async (c) => {
       const ctx = featureContext(c);
+      const cat = await loadCatalog(ctx);
       const b = await body(c);
       const date = String(b.date ?? "");
-      const exercise = findExercise(String(b.exerciseId ?? ""));
+      const exercise = cat.find(String(b.exerciseId ?? ""));
       if (!DATE.test(date) || !exercise) return c.json({ error: "入力が違います" }, 400);
-      await copyLast(ctx, date, exercise);
-      return c.json(await buildExercise(ctx, date, exercise));
+      await copyLast(ctx, cat, date, exercise);
+      return c.json(await buildExercise(ctx, cat, date, exercise));
     });
 
     // 休憩の終わりの通知を予約する。delaySeconds は、音と通知のときは休憩の秒数 + 少し(音が最後まで流れたら、画面が取り消す)
@@ -120,7 +219,7 @@ export default defineFeatureServer({
       const seconds = Number(b.seconds);
       const delaySeconds = Number(b.delaySeconds ?? b.seconds);
       const date = String(b.date ?? "");
-      const exercise = findExercise(String(b.exerciseId ?? ""));
+      const exercise = (await loadCatalog(ctx)).find(String(b.exerciseId ?? ""));
       if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600 || !Number.isInteger(delaySeconds) || delaySeconds < 1 || delaySeconds > 3600) {
         return c.json({ error: "秒数が違います" }, 400);
       }
@@ -138,5 +237,106 @@ export default defineFeatureServer({
     });
 
     app.delete("/rest", async (c) => c.json({ cancelled: await cancelFeatureTimer(featureContext(c), "rest") }));
+
+    // ---- 本人の種目の一覧 ----
+
+    app.get("/catalog", async (c) => c.json(await loadCatalogData(featureContext(c))));
+
+    app.post("/exercises", async (c) => {
+      const ctx = featureContext(c);
+      const b = await body(c);
+      const name = readName(b.name);
+      const part = readPart(b.part);
+      const method = isRecordMethod(b.method) ? b.method : null;
+      const factor = readFactor(b.bodyFactor);
+      if (!name || !part || !method || factor === undefined) return c.json({ error: "入力が違います" }, 400);
+      const bodyweight = method === "bodyweight" || method === "bodyweight_unilateral";
+      const id = await addCustomExercise(ctx, { name, part, method, bodyFactor: bodyweight ? (factor ?? 1) : null });
+      return c.json({ id, catalog: await loadCatalogData(ctx) });
+    });
+
+    app.patch("/exercises/:id", async (c) => {
+      const ctx = featureContext(c);
+      const exerciseId = c.req.param("id");
+      const rowId = customRowId(exerciseId);
+      const cat = await loadCatalog(ctx);
+      const current = cat.find(exerciseId);
+      if (rowId === null || !current?.custom) return c.json({ error: "その種目はありません" }, 404);
+      const b = await body(c);
+      const patch: Partial<CustomExerciseInput> = {};
+      if ("name" in b) {
+        const name = readName(b.name);
+        if (!name) return c.json({ error: "名前が違います" }, 400);
+        patch.name = name;
+      }
+      if ("part" in b) {
+        const part = readPart(b.part);
+        if (!part) return c.json({ error: "部位が違います" }, 400);
+        patch.part = part;
+      }
+      if ("method" in b || "bodyFactor" in b) {
+        const method = "method" in b ? (isRecordMethod(b.method) ? b.method : null) : current.method;
+        const factor = readFactor(b.bodyFactor);
+        if (!method || factor === undefined) return c.json({ error: "記録の仕方が違います" }, 400);
+        if (await hasSets(ctx, exerciseId)) return c.json({ error: "記録がある種目は、記録の仕方を変えられません" }, 409);
+        const bodyweight = method === "bodyweight" || method === "bodyweight_unilateral";
+        patch.method = method;
+        patch.bodyFactor = bodyweight ? (factor ?? current.bodyFactor ?? 1) : null;
+      }
+      await updateCustomExercise(ctx, rowId, patch);
+      return c.json({ id: exerciseId, catalog: await loadCatalogData(ctx) });
+    });
+
+    app.delete("/exercises/:id", async (c) => {
+      const ctx = featureContext(c);
+      const exerciseId = c.req.param("id");
+      const rowId = customRowId(exerciseId);
+      if (rowId === null) return c.json({ error: "その種目はありません" }, 404);
+      if (await hasSets(ctx, exerciseId)) return c.json({ error: "記録がある種目は消せません" }, 409);
+      await deleteCustomExercise(ctx, rowId);
+      return c.json({ catalog: await loadCatalogData(ctx) });
+    });
+
+    // 決まっている種目の部位を変える(part: null か初期値で、初期値に戻す)
+    app.put("/parts/:exerciseId", async (c) => {
+      const ctx = featureContext(c);
+      const exercise = findBuiltinExercise(c.req.param("exerciseId"));
+      if (!exercise) return c.json({ error: "その種目はありません" }, 404);
+      const b = await body(c);
+      const part = b.part === null ? null : readPart(b.part);
+      if (part === null && b.part !== null) return c.json({ error: "部位が違います" }, 400);
+      await setPartOverride(ctx, exercise.id, part === exercise.part ? null : part);
+      return c.json({ catalog: await loadCatalogData(ctx) });
+    });
+
+    app.put("/hidden", async (c) => {
+      const ctx = featureContext(c);
+      const b = await body(c);
+      const list = Array.isArray(b.hidden) ? (b.hidden as unknown[]) : null;
+      if (!list || list.length > 200) return c.json({ error: "入力が違います" }, 400);
+      const keys: string[] = [];
+      for (const v of list) {
+        if (typeof v !== "string") return c.json({ error: "入力が違います" }, 400);
+        const major = v.startsWith("m:") ? v.slice(2) : null;
+        const key = major !== null ? (isMajorPart(major) ? hiddenMajorKey(major) : null) : readPart(v);
+        if (!key) return c.json({ error: "部位が違います" }, 400);
+        if (!keys.includes(key)) keys.push(key);
+      }
+      await setHiddenParts(ctx, keys);
+      return c.json({ catalog: await loadCatalogData(ctx) });
+    });
+
+    // ---- 過去の記録の取り込み ----
+
+    app.post("/import", async (c) => {
+      const ctx = featureContext(c);
+      const cat = await loadCatalog(ctx);
+      const b = await body(c);
+      const days = readImportDays(b.days, (id) => cat.find(id) !== undefined);
+      if (!days) return c.json({ error: "取り込むファイルの中身が違います" }, 400);
+      const cleared = b.reset === true ? await clearImported(ctx) : [];
+      const result = await importDays(ctx, cat, days);
+      return c.json({ ...result, cleared: cleared.length });
+    });
   },
 });

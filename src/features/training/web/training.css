@@ -1,19 +1,24 @@
 /*
- * 筋トレ記録の画面だけの見た目(2026-12-16)。今のアプリ(筋トレMEMO)の赤を基調にする(色は自前で決めた)。
+ * 筋トレ記録の画面だけの見た目。
+ * 色: 2026-12-16 ユーザー決定で赤をやめ、「やる気の出る色」としてライム(蛍光の黄緑)にした。
+ *   ほかの機能の色(サカミルの橙・ぴよログの黄・天気の青・在庫の灰)と重ならない。
+ *   --training-accent は塗り(上に --training-on-accent の文字)、--training-accent-ink は白や黒の地の上の文字・線に使う。
  * 決まり(テストで確認): クラス名は「training-」で始めるか、[data-feature="training"] の中に限る。
  */
 
 [data-feature="training"] {
-  --training-red: #d9363e;
-  --training-red-soft: rgba(217, 54, 62, 0.14);
-  --training-on-red: #ffffff;
+  --training-accent: #c6f432;
+  --training-accent-soft: rgba(124, 181, 24, 0.28);
+  --training-accent-ink: #4d7c0f;
+  --training-on-accent: #16200a;
 }
 
 @media (prefers-color-scheme: dark) {
   [data-feature="training"] {
-    --training-red: #ff6b70;
-    --training-red-soft: rgba(255, 107, 112, 0.18);
-    --training-on-red: #1c0a0b;
+    --training-accent: #c6f432;
+    --training-accent-soft: rgba(198, 244, 50, 0.22);
+    --training-accent-ink: #c6f432;
+    --training-on-accent: #16200a;
   }
 }
 
@@ -30,8 +35,8 @@
   text-align: center;
   padding: 14px;
   border-radius: var(--radius-lg);
-  background: var(--training-red);
-  color: var(--training-on-red);
+  background: var(--training-accent);
+  color: var(--training-on-accent);
   font-weight: 700;
   font-size: 16px;
   text-decoration: none;
@@ -42,18 +47,22 @@
 /* ---- ホームの上の帯(並びは今のアプリのホームと同じ。ユーザー指定 2026-12-16。色は自前) ---- */
 
 [data-feature="training"] {
-  --training-hero-bg: linear-gradient(160deg, #c92f38 0%, #a3222a 100%);
-  --training-hero-text: #ffffff;
-  --training-hero-line: rgba(255, 255, 255, 0.55);
-  --training-hero-dim: rgba(255, 255, 255, 0.45);
+  --training-hero-bg: linear-gradient(160deg, #d6fa4a 0%, #a6e01c 100%);
+  --training-hero-text: #16200a;
+  --training-hero-line: rgba(22, 32, 10, 0.45);
+  --training-hero-dim: rgba(22, 32, 10, 0.38);
+  --training-hero-mark: rgba(22, 32, 10, 0.14);
+  --training-hero-today: #c6f432;
 }
 
 @media (prefers-color-scheme: dark) {
   [data-feature="training"] {
-    --training-hero-bg: linear-gradient(160deg, #4a1519 0%, #2e0d10 100%);
-    --training-hero-text: #ffe9ea;
-    --training-hero-line: rgba(255, 140, 145, 0.5);
-    --training-hero-dim: rgba(255, 233, 234, 0.4);
+    --training-hero-bg: linear-gradient(160deg, #1f2a0c 0%, #111705 100%);
+    --training-hero-text: #e4fca0;
+    --training-hero-line: rgba(198, 244, 50, 0.45);
+    --training-hero-dim: rgba(228, 252, 160, 0.38);
+    --training-hero-mark: rgba(198, 244, 50, 0.22);
+    --training-hero-today: #16200a;
   }
 }
 
@@ -157,7 +166,7 @@
 }
 
 .training-cal__day--done {
-  background: rgba(255, 255, 255, 0.3);
+  background: var(--training-hero-mark);
   border-color: transparent;
   font-weight: 700;
 }
@@ -165,7 +174,7 @@
 .training-cal__day--today {
   background: var(--training-hero-text);
   border-color: transparent;
-  color: #b3262e;
+  color: var(--training-hero-today);
   font-weight: 800;
 }
 
@@ -278,7 +287,7 @@
   padding: 10px 14px;
   border-radius: var(--radius-lg);
   background: var(--surface);
-  border: 1.5px solid var(--training-red-soft);
+  border: 1.5px solid var(--training-accent-soft);
   color: var(--text);
   text-decoration: none;
 }
@@ -349,13 +358,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--training-red);
+  color: var(--training-accent-ink);
   text-decoration: none;
 }
 
 .training-totals {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
 }
 
@@ -365,7 +374,7 @@
   align-items: center;
   padding: 8px 2px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--training-red);
+  border: 1px solid var(--training-accent-ink);
 }
 
 .training-totals span {
@@ -430,8 +439,8 @@
 .training-part__head {
   margin: 0;
   padding: 8px 14px;
-  background: var(--training-red);
-  color: var(--training-on-red);
+  background: var(--training-accent);
+  color: var(--training-on-accent);
   font-size: var(--font-md);
 }
 
@@ -440,7 +449,10 @@
 }
 
 .training-part__list a {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 13px 14px;
   color: var(--text);
   text-decoration: none;
@@ -498,7 +510,7 @@
   padding: 8px;
   border-radius: var(--radius-lg);
   background: var(--surface);
-  border: 2px solid var(--training-red);
+  border: 2px solid var(--training-accent-ink);
 }
 
 .training-restbar__buttons {
@@ -508,14 +520,14 @@
 }
 
 .training-restbar__sec {
-  border-color: var(--training-red);
-  color: var(--training-red);
+  border-color: var(--training-accent-ink);
+  color: var(--training-accent-ink);
 }
 
 [data-feature="training"] .training-restbar__sec--on {
-  background: var(--training-red);
-  color: var(--training-on-red);
-  border-color: var(--training-red);
+  background: var(--training-accent);
+  color: var(--training-on-accent);
+  border-color: var(--training-accent);
 }
 
 .training-restbar__state {
@@ -528,7 +540,7 @@
 .training-restbar__state strong {
   font-size: var(--font-xl);
   font-variant-numeric: tabular-nums;
-  color: var(--training-red);
+  color: var(--training-accent-ink);
 }
 
 .training-restbar__state span {
@@ -578,7 +590,7 @@
 }
 
 .training-set--done {
-  box-shadow: inset 3px 0 0 var(--training-red);
+  box-shadow: inset 3px 0 0 var(--training-accent-ink);
 }
 
 .training-set__no {
@@ -623,13 +635,188 @@
 [data-feature="training"] .training-set__rest {
   padding: 0 4px;
   font-size: var(--font-sm);
-  background: var(--training-red);
-  border-color: var(--training-red);
-  color: var(--training-on-red);
+  background: var(--training-accent);
+  border-color: var(--training-accent);
+  color: var(--training-on-accent);
 }
 
 [data-feature="training"] .training-set__delete {
   padding: 0;
   border-color: var(--border);
   color: var(--muted);
+}
+
+/* ---- 部位の2階層(2026-12-16) ---- */
+
+.training-sublabel {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--training-accent-soft);
+  color: var(--text);
+  font-size: var(--font-xs);
+  white-space: nowrap;
+}
+
+[data-feature="training"] .training-exhead__part {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--training-accent-ink);
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.training-parteditor,
+.training-form,
+.training-settings__section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.training-parteditor label,
+.training-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.training-parteditor select,
+.training-form select,
+.training-form input[type="text"],
+.training-form input[inputmode] {
+  font-size: 16px;
+  color: var(--text);
+}
+
+.training-select__actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.training-select__settings {
+  padding: 8px;
+  color: var(--training-accent-ink);
+}
+
+/* 上の部位を選ぶボタン(種目の追加) */
+.training-majors {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+[data-feature="training"] .training-majors button {
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+[data-feature="training"] .training-majors button[aria-pressed="true"] {
+  border-color: var(--training-accent-ink);
+  background: var(--training-accent);
+  color: var(--training-on-accent);
+  font-weight: 700;
+}
+
+.training-form__methods {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.training-form__methods label {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text);
+}
+
+.training-form__methods small {
+  display: block;
+  color: var(--muted);
+}
+
+/* 部位と種目の設定 */
+.training-settings__section h3 {
+  margin: 0;
+  font-size: var(--font-md);
+}
+
+.training-settings__subs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding-left: 26px;
+}
+
+.training-settings__check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-md);
+}
+
+.training-settings__subs .training-settings__check {
+  font-size: var(--font-sm);
+}
+
+.training-settings__custom {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.training-settings__custom li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.training-settings__custom li + li {
+  border-top: 1px solid var(--border);
+}
+
+.training-settings__custom small {
+  display: block;
+  color: var(--muted);
+}
+
+.training-import__summary {
+  margin: 0;
+  font-size: var(--font-md);
+}
+
+.training-title {
+  margin: 0;
+  font-size: var(--font-lg);
+}
+
+.training-form__label {
+  margin: 0 0 4px;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.training-form fieldset {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.training-settings__major + .training-settings__major {
+  margin-top: 10px;
 }

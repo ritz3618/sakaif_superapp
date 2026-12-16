@@ -283,18 +283,20 @@ export function EnergyPanel({
   };
 
   const exercised = !!state?.exercised;
+  // 筋トレ記録のある日は、「した」の印を変えても消費カロリーは変わらないので、押せなくする(2026-12-16)
+  const fromTraining = !!state?.exercise.fromTraining;
   const band = (
     <section className="meal-slot meal-slot--exercise" aria-label="筋トレ">
       <div className="meal-slot__band">
         <DumbbellIcon />
         <h2 className="meal-slot__title">筋トレ</h2>
-        <span className="meal-slot__count">{exercised ? `${day}は筋トレした` : ""}</span>
+        <span className="meal-slot__count">{fromTraining ? `${day}は筋トレした(筋トレ記録)` : exercised ? `${day}は筋トレした` : ""}</span>
         <button
           type="button"
           className={exercised ? "meal-slot__record meal-slot__record--on" : "meal-slot__record"}
           aria-pressed={exercised}
           aria-label={`${day}に筋トレした`}
-          disabled={!state || busy}
+          disabled={!state || busy || fromTraining}
           onClick={() => void toggleExercise()}
         >
           {exercised ? "✓ した" : "した"}
@@ -413,7 +415,11 @@ export function EnergyPanel({
               <Detail label="筋トレ">
                 {preset ? `${preset.label}。` : ""}
                 (メッツ − 1) × 時間 × 体重。座って休んでいるときの1メッツ分は「運動しない日」に入っているので除いています。
-                {ex.minutesRecorded ? "時間はその日の記録から。" : "時間の記録が無い日は、一律 1.5 時間で数えます。"}
+                {ex.fromTraining
+                  ? `時間とメッツは、筋トレ記録のその日の記録から(メッツはベンチプレス・スクワット・デッドリフトが 5.0、ほかが 3.5 の、時間で重みをつけた平均)。`
+                  : ex.minutesRecorded
+                    ? "時間はその日の記録から。"
+                    : "筋トレ記録が無い日は、一律 1.5 時間で数えます。"}
                 {ex.metsIsDefault ? "メッツは標準の値です。" : ""}
               </Detail>
               <Detail label="歩行">

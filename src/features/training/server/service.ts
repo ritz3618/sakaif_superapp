@@ -1,14 +1,15 @@
 /**
  * 筋トレ記録のサーバー側の処理(2026-12-16)。
- * - 記録は人ごと(すべての問い合わせを user_id で絞る)。
+ * - 記録は人ごと(すべての問い合わせを user_id で絞る)。種目の一覧も人ごと(本人が足した種目と部位の変更。catalog.ts)。
  * - 負荷量と使った体重は、保存したときに計算して残す。自重の種目の体重は、サカミルが共通データに書き出した体重を使う
  *   (出どころ meal_weight、種類 weight:<ユーザーID>。共通メモ「筋トレ記録とサカミルの受け渡し」)。
  *   その日の体重が無ければ、それより前の最新の体重を仮に使い、その日の体重が後から届いたら、その日の記録だけ入れ替える。
  */
 import { addDays, jstDate, nowIso, type FeatureRequestContext } from "../../../core/server/feature-api";
-import { estimate1RM, liftedWeight, RM_MAX_REPS, setLoad, trainingMinutes } from "../shared/calc";
-import { findExercise, type Exercise } from "../shared/exercises";
-import type { DayState, ExerciseState, HomeState, MaxRecord, RestAlert, SelectState, TrainingSet } from "../shared/types";
+import { buildCatalog, type Catalog, type CatalogData } from "../shared/catalog";
+import { dayEnergy, estimate1RM, liftedWeight, RM_MAX_REPS, setLoad } from "../shared/calc";
+import { isRecordMethod, type Exercise } from "../shared/exercises";
+import type { DayState, ExerciseState, HomeState, ImportDay, ImportResult, MaxRecord, RestAlert, SelectState, TrainingSet } from "../shared/types";
 
 /** サカミルの体重の出どころと種類(共通メモの取り決め。サカミルのコードは読み込めないので、ここに書く) */
 const WEIGHT_SOURCE = "meal_weight";
@@ -71,9 +72,9 @@ function computeLoad(exercise: Exercise, weight: number | null, reps: number | n
  * その日の自重の種目のうち、前の日の体重を仮に使っているもの(または体重が無かったもの)を、
  * その日の体重が届いていれば入れ替える。
  */
-async function refreshBodyWeights(ctx: FeatureRequestContext, date: string, rows: SetRow[]): Promise<SetRow[]> {
+async function refreshBodyWeights(ctx: FeatureRequestContext, cat: Catalog, date: string, rows: SetRow[]): Promise<SetRow[]> {
   const stale = rows.filter((r) => {
-    const e = findExercise(r.exercise_id);
+    const e = cat.find(r.exercise_id);
     return e && isBodyweight(e) && (r.body_date === null || r.body_date < date);
   });
   if (stale.length === 0) return rows;
@@ -83,7 +84,7 @@ async function refreshBodyWeights(ctx: FeatureRequestContext, date: string, rows
   if (changed.length === 0) return rows;
   const now = nowIso();
   const updates = changed.map((r) => {
-    const load = computeLoad(findExercise(r.exercise_id)!, r.weight, r.reps, body.kg);
+    const load = computeLoad(cat.find(r.exercise_id)!, r.weight, r.reps, body.kg);
     r.body_kg = body.kg;
     r.body_date = body.date;
     r.load = load;
@@ -95,12 +96,12 @@ async function refreshBodyWeights(ctx: FeatureRequestContext, date: string, rows
   return rows;
 }
 
-async function setsOfDay(ctx: FeatureRequestContext, date: string): Promise<SetRow[]> {
+async function setsOfDay(ctx: FeatureRequestContext, cat: Catalog, date: string): Promise<SetRow[]> {
   const rows = await ctx.db
     .prepare(`SELECT ${COLUMNS} FROM training_sets WHERE user_id = ? AND date = ? ORDER BY id`)
     .bind(ctx.user.id, date)
     .all<SetRow>();
-  return refreshBodyWeights(ctx, date, rows.results);
+  return refreshBodyWeights(ctx, cat, date, rows.results);
 }
 
 export async function restAlertOf(ctx: FeatureRequestContext): Promise<RestAlert> {
@@ -115,7 +116,7 @@ export function weekStart(date: string): string {
   return addDays(date, -day);
 }
 
-export async function buildHome(ctx: FeatureRequestContext, today: string, month: string): Promise<HomeState> {
+export async function buildHome(ctx: FeatureRequestContext, cat: Catalog, today: string, month: string): Promise<HomeState> {
   const from42 = addDays(weekStart(today), -35);
   const [monthRows, recentRows, total, todayState] = await Promise.all([
     ctx.db
@@ -130,7 +131,7 @@ export async function buildHome(ctx: FeatureRequestContext, today: string, month
       .prepare("SELECT SUM(load) AS load, COUNT(DISTINCT date) AS days FROM training_sets WHERE user_id = ? AND reps IS NOT NULL")
       .bind(ctx.user.id)
       .first<{ load: number | null; days: number }>(),
-    buildDay(ctx, today),
+    buildDay(ctx, cat, today),
   ]);
   const byDate = new Map(recentRows.results.map((r) => [r.date, r.load ?? 0]));
   const sumSince = (from: string) => [...byDate].filter(([d]) => d >= from).reduce((s, [, v]) => s + v, 0);
@@ -157,8 +158,8 @@ export async function buildHome(ctx: FeatureRequestContext, today: string, month
 
 // ---- その日 ----
 
-export async function buildDay(ctx: FeatureRequestContext, date: string): Promise<DayState> {
-  const rows = await setsOfDay(ctx, date);
+export async function buildDay(ctx: FeatureRequestContext, cat: Catalog, date: string): Promise<DayState> {
+  const rows = await setsOfDay(ctx, cat, date);
   const order: string[] = [];
   const byExercise = new Map<string, TrainingSet[]>();
   for (const r of rows) {
@@ -170,17 +171,17 @@ export async function buildDay(ctx: FeatureRequestContext, date: string): Promis
   }
   for (const sets of byExercise.values()) sets.sort((a, b) => a.seq - b.seq);
   const done = rows.filter((r) => r.reps !== null);
+  const energy = dayEnergy(done.map(energySet));
   return {
     date,
     exercises: order.map((exerciseId) => ({ exerciseId, sets: byExercise.get(exerciseId)! })),
     totals: {
       exercises: new Set(done.map((r) => r.exercise_id)).size,
       sets: done.length,
-      reps: done.reduce((s, r) => s + (findExercise(r.exercise_id)?.method === "time" ? 0 : r.reps ?? 0), 0),
+      reps: done.reduce((s, r) => s + (cat.find(r.exercise_id)?.method === "time" ? 0 : r.reps ?? 0), 0),
       load: done.reduce((s, r) => s + (r.load ?? 0), 0),
-      minutes: trainingMinutes(
-        done.filter((r) => r.done_at).map((r) => ({ at: Date.parse(r.done_at!), restSeconds: r.rest_seconds ?? 0 })),
-      ),
+      minutes: energy.minutes,
+      mets: energy.mets,
     },
   };
 }
@@ -189,10 +190,12 @@ export async function buildDay(ctx: FeatureRequestContext, date: string): Promis
 
 export async function buildSelect(ctx: FeatureRequestContext, date: string): Promise<SelectState> {
   const rows = await ctx.db
-    .prepare("SELECT exercise_id, MAX(done_at) AS last FROM training_sets WHERE user_id = ? AND done_at IS NOT NULL GROUP BY exercise_id")
+    .prepare("SELECT exercise_id, MAX(date) AS date, MAX(done_at) AS last FROM training_sets WHERE user_id = ? AND reps IS NOT NULL GROUP BY exercise_id")
     .bind(ctx.user.id)
-    .all<{ exercise_id: string; last: string }>();
-  return { date, lastDoneAt: Object.fromEntries(rows.results.map((r) => [r.exercise_id, r.last])) };
+    .all<{ exercise_id: string; date: string; last: string | null }>();
+  // 取り込んだ過去の記録には時刻が無いので、その日の昼にする
+  const lastOf = (r: { date: string; last: string | null }) => (r.last && jstDate(new Date(r.last)) >= r.date ? r.last : new Date(`${r.date}T12:00:00+09:00`).toISOString());
+  return { date, lastDoneAt: Object.fromEntries(rows.results.map((r) => [r.exercise_id, lastOf(r)])) };
 }
 
 // ---- 種目 ----
@@ -214,9 +217,9 @@ function maxRecords(exercise: Exercise, rows: SetRow[]): ExerciseState["max"] {
   return { weight, reps, oneRm };
 }
 
-export async function buildExercise(ctx: FeatureRequestContext, date: string, exercise: Exercise): Promise<ExerciseState> {
+export async function buildExercise(ctx: FeatureRequestContext, cat: Catalog, date: string, exercise: Exercise): Promise<ExerciseState> {
   const [dayRows, history, restAlert, body] = await Promise.all([
-    setsOfDay(ctx, date),
+    setsOfDay(ctx, cat, date),
     ctx.db
       .prepare(`SELECT ${COLUMNS} FROM training_sets WHERE user_id = ? AND exercise_id = ? AND reps IS NOT NULL ORDER BY date, seq`)
       .bind(ctx.user.id, exercise.id)
@@ -289,8 +292,7 @@ export async function getSet(ctx: FeatureRequestContext, id: number): Promise<Se
  * セットを直す。回数が初めて入った時刻を、トレーニング時間に使う(done_at)。
  * 回数を消したら、予定に戻す(done_at を消す)。
  */
-export async function updateSet(ctx: FeatureRequestContext, row: SetRow, patch: Partial<SetInputBody>): Promise<void> {
-  const exercise = findExercise(row.exercise_id)!;
+export async function updateSet(ctx: FeatureRequestContext, exercise: Exercise, row: SetRow, patch: Partial<SetInputBody>): Promise<void> {
   const weight = patch.weight !== undefined ? patch.weight : row.weight;
   const reps = patch.reps !== undefined ? patch.reps : row.reps;
   const restSeconds = patch.restSeconds !== undefined ? patch.restSeconds : row.rest_seconds;
@@ -309,8 +311,247 @@ export async function deleteSet(ctx: FeatureRequestContext, id: number): Promise
  * 前回の記録をコピーする(メモの決定: 重さまで。回数は空のままにし、画面で前回の回数を薄く出す)。
  * その日にこの種目のセットがあれば、何もしない。
  */
-export async function copyLast(ctx: FeatureRequestContext, date: string, exercise: Exercise): Promise<void> {
-  const state = await buildExercise(ctx, date, exercise);
+export async function copyLast(ctx: FeatureRequestContext, cat: Catalog, date: string, exercise: Exercise): Promise<void> {
+  const state = await buildExercise(ctx, cat, date, exercise);
   if (state.sets.length > 0 || !state.last) return;
   for (const s of state.last.sets) await addSet(ctx, date, exercise, { weight: s.weight, reps: null, restSeconds: null });
+}
+
+// ---- 本人の種目の一覧(本人が足した種目・部位の変更・出さない部位) ----
+
+interface CustomRow {
+  id: number;
+  name: string;
+  part: string;
+  method: string;
+  body_factor: number | null;
+}
+
+/** 本人の種目の一覧を読む */
+export async function loadCatalogData(ctx: FeatureRequestContext): Promise<CatalogData> {
+  const [custom, prefs] = await Promise.all([
+    ctx.db.prepare("SELECT id, name, part, method, body_factor FROM training_custom_exercises WHERE user_id = ? ORDER BY id").bind(ctx.user.id).all<CustomRow>(),
+    ctx.db.prepare("SELECT kind, key, value FROM training_prefs WHERE user_id = ?").bind(ctx.user.id).all<{ kind: string; key: string; value: string }>(),
+  ]);
+  const prefRows = prefs.results;
+  return {
+    custom: custom.results
+      .filter((r) => isRecordMethod(r.method))
+      .map((r) => ({ id: `u_${r.id}`, name: r.name, part: r.part, method: r.method as Exercise["method"], bodyFactor: r.body_factor })),
+    overrides: Object.fromEntries(prefRows.filter((r) => r.kind === "part").map((r) => [r.key, r.value])),
+    hidden: prefRows.filter((r) => r.kind === "hidden").map((r) => r.key),
+  };
+}
+
+export async function loadCatalog(ctx: FeatureRequestContext): Promise<Catalog> {
+  return buildCatalog(await loadCatalogData(ctx));
+}
+
+/** 「u_<番号>」から番号を取り出す(本人が足した種目でなければ null) */
+export function customRowId(exerciseId: string): number | null {
+  const m = /^u_(\d+)$/.exec(exerciseId);
+  return m ? Number(m[1]) : null;
+}
+
+export interface CustomExerciseInput {
+  name: string;
+  part: string;
+  method: Exercise["method"];
+  bodyFactor: number | null;
+}
+
+export async function addCustomExercise(ctx: FeatureRequestContext, input: CustomExerciseInput): Promise<string> {
+  const now = nowIso();
+  const row = await ctx.db
+    .prepare("INSERT INTO training_custom_exercises (user_id, name, part, method, body_factor, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id")
+    .bind(ctx.user.id, input.name, input.part, input.method, input.bodyFactor, now, now)
+    .first<{ id: number }>();
+  return `u_${row!.id}`;
+}
+
+/** 名前と部位は、いつでも直せる。記録の仕方と体重の係数は、記録が無いときだけ(負荷量の計算が変わるため。Claude の判断) */
+export async function updateCustomExercise(ctx: FeatureRequestContext, rowId: number, patch: Partial<CustomExerciseInput>): Promise<void> {
+  const row = await ctx.db
+    .prepare("SELECT id, name, part, method, body_factor FROM training_custom_exercises WHERE id = ? AND user_id = ?")
+    .bind(rowId, ctx.user.id)
+    .first<CustomRow>();
+  if (!row) return;
+  await ctx.db
+    .prepare("UPDATE training_custom_exercises SET name = ?, part = ?, method = ?, body_factor = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+    .bind(
+      patch.name ?? row.name,
+      patch.part ?? row.part,
+      patch.method ?? row.method,
+      patch.bodyFactor !== undefined ? patch.bodyFactor : row.body_factor,
+      nowIso(),
+      rowId,
+      ctx.user.id,
+    )
+    .run();
+}
+
+/** その種目の記録があるか */
+export async function hasSets(ctx: FeatureRequestContext, exerciseId: string): Promise<boolean> {
+  const row = await ctx.db
+    .prepare("SELECT 1 AS ok FROM training_sets WHERE user_id = ? AND exercise_id = ? LIMIT 1")
+    .bind(ctx.user.id, exerciseId)
+    .first<{ ok: number }>();
+  return row !== null;
+}
+
+export async function deleteCustomExercise(ctx: FeatureRequestContext, rowId: number): Promise<void> {
+  await ctx.db.prepare("DELETE FROM training_custom_exercises WHERE id = ? AND user_id = ?").bind(rowId, ctx.user.id).run();
+}
+
+/** 決まっている種目の部位を変える。初期値と同じなら、変更を消す */
+export async function setPartOverride(ctx: FeatureRequestContext, exerciseId: string, part: string | null): Promise<void> {
+  if (part === null) {
+    await ctx.db.prepare("DELETE FROM training_prefs WHERE user_id = ? AND kind = 'part' AND key = ?").bind(ctx.user.id, exerciseId).run();
+    return;
+  }
+  await ctx.db
+    .prepare(
+      "INSERT INTO training_prefs (user_id, kind, key, value, updated_at) VALUES (?, 'part', ?, ?, ?) ON CONFLICT (user_id, kind, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(ctx.user.id, exerciseId, part, nowIso())
+    .run();
+}
+
+/** 出さない部位を入れ替える */
+export async function setHiddenParts(ctx: FeatureRequestContext, hidden: readonly string[]): Promise<void> {
+  const now = nowIso();
+  await ctx.db.batch([
+    ctx.db.prepare("DELETE FROM training_prefs WHERE user_id = ? AND kind = 'hidden'").bind(ctx.user.id),
+    ...hidden.map((key) =>
+      ctx.db.prepare("INSERT INTO training_prefs (user_id, kind, key, value, updated_at) VALUES (?, 'hidden', ?, '', ?)").bind(ctx.user.id, key, now),
+    ),
+  ]);
+}
+
+// ---- サカミルへの受け渡し(日ごとのトレーニング時間とメッツ) ----
+
+/**
+ * 筋トレ記録が書く共通データ(2026-12-16。ユーザー決定。共通メモ「筋トレ記録とサカミルの受け渡し」)。
+ * ID は「ユーザーID:日付」、種類は「training:ユーザーID」、値はトレーニング時間(分)、payload に {"mets": その日のメッツ, "sets": セット数}。
+ * 記録が無くなった日は、値 0 で残す(共通データは期間で消すと、ほかの人の分も消えるため)。サカミルは値が 0 より大きい日を「筋トレした日」とする。
+ */
+export const DAY_SOURCE = "training_day";
+export const dayKind = (userId: number) => `training:${userId}`;
+
+function energySet(r: SetRow) {
+  return { exerciseId: r.exercise_id, at: r.done_at ? Date.parse(r.done_at) : null, restSeconds: r.rest_seconds };
+}
+
+function daySummary(userId: number, date: string, rows: readonly SetRow[]) {
+  const done = rows.filter((r) => r.reps !== null);
+  const energy = dayEnergy(done.map(energySet));
+  return {
+    id: `${userId}:${date}`,
+    kind: dayKind(userId),
+    recordedAt: dayStartIso(date),
+    value: Math.round(energy.minutes * 10) / 10,
+    unit: "min",
+    payload: JSON.stringify({ mets: energy.mets, sets: done.length }),
+  };
+}
+
+/** その日の時間とメッツを書き直す(セットを足す・直す・消すたびに呼ぶ) */
+export async function writeDaySummary(ctx: FeatureRequestContext, date: string): Promise<void> {
+  await writeDaySummaries(ctx, [date]);
+}
+
+export async function writeDaySummaries(ctx: FeatureRequestContext, dates: readonly string[]): Promise<void> {
+  if (dates.length === 0) return;
+  const unique = [...new Set(dates)].sort();
+  const rows = await ctx.db
+    .prepare(`SELECT ${COLUMNS} FROM training_sets WHERE user_id = ? AND date >= ? AND date <= ? AND reps IS NOT NULL`)
+    .bind(ctx.user.id, unique[0], unique.at(-1))
+    .all<SetRow>();
+  const byDate = new Map<string, SetRow[]>(unique.map((d) => [d, []]));
+  for (const r of rows.results) byDate.get(r.date)?.push(r);
+  await ctx.data.upsert(
+    DAY_SOURCE,
+    [...byDate].map(([date, sets]) => daySummary(ctx.user.id, date, sets)),
+  );
+}
+
+// ---- 今のアプリ(筋トレMEMO)の過去の記録の取り込み ----
+
+
+/** 1つの文に入れる行の数(D1 の1つの文の値は100個まで。1行12個) */
+const IMPORT_ROWS_PER_STATEMENT = 8;
+
+/**
+ * 取り込んだ記録を消す(取り込み直しの最初に呼ぶ)。手で入れた記録は消さない。消した日を返す。
+ */
+export async function clearImported(ctx: FeatureRequestContext): Promise<string[]> {
+  const dates = await ctx.db
+    .prepare("SELECT DISTINCT date FROM training_sets WHERE user_id = ? AND source = 'import'")
+    .bind(ctx.user.id)
+    .all<{ date: string }>();
+  await ctx.db.prepare("DELETE FROM training_sets WHERE user_id = ? AND source = 'import'").bind(ctx.user.id).run();
+  const list = dates.results.map((r) => r.date);
+  await writeDaySummaries(ctx, list);
+  return list;
+}
+
+/**
+ * 過去の記録を取り込む(2026-12-16)。
+ * - 時刻は残っていないので done_at は空(トレーニング時間は、休憩の目安から出す。calc.ts の dayEnergy)。
+ * - 手で入れた記録がある日は取り込まない(二重にしないため。Claude の判断)。
+ * - 自重の種目は、その日(無ければ前)のサカミルの体重で負荷量を出す。
+ * - 画面から何回かに分けて送る(1回の処理を短くするため)。
+ */
+export async function importDays(ctx: FeatureRequestContext, cat: Catalog, days: readonly ImportDay[]): Promise<ImportResult> {
+  if (days.length === 0) return { days: 0, sets: 0, skipped: [] };
+  const dates = days.map((d) => d.date).sort();
+  const from = dates[0]!;
+  const to = dates.at(-1)!;
+  const [handRows, weights] = await Promise.all([
+    ctx.db
+      .prepare("SELECT DISTINCT date FROM training_sets WHERE user_id = ? AND date >= ? AND date <= ? AND source IS NULL")
+      .bind(ctx.user.id, from, to)
+      .all<{ date: string }>(),
+    ctx.data.query(WEIGHT_SOURCE, { kinds: [weightKind(ctx.user.id)], to: dayStartIso(addDays(to, 1)), order: "asc" }),
+  ]);
+  const hand = new Set(handRows.results.map((r) => r.date));
+  const weightList = weights.filter((w) => w.value !== null).map((w) => ({ date: jstDate(new Date(w.recordedAt)), kg: w.value! }));
+  const bodyOn = (date: string) => {
+    let found: { date: string; kg: number } | null = null;
+    for (const w of weightList) if (w.date <= date) found = w;
+    return found;
+  };
+  const now = nowIso();
+  const values: (string | number | null)[][] = [];
+  const imported: string[] = [];
+  const skipped: string[] = [];
+  for (const day of days) {
+    if (hand.has(day.date)) {
+      skipped.push(day.date);
+      continue;
+    }
+    imported.push(day.date);
+    for (const ex of day.exercises) {
+      const exercise = cat.find(ex.exerciseId)!;
+      const body = isBodyweight(exercise) ? bodyOn(day.date) : null;
+      ex.sets.forEach(([weight, reps], i) => {
+        const load = computeLoad(exercise, weight, reps, body?.kg ?? null);
+        values.push([ctx.user.id, day.date, exercise.id, i + 1, weight, reps, body?.kg ?? null, body?.date ?? null, load, "import", now, now]);
+      });
+    }
+  }
+  const statements = [];
+  for (let i = 0; i < values.length; i += IMPORT_ROWS_PER_STATEMENT) {
+    const chunk = values.slice(i, i + IMPORT_ROWS_PER_STATEMENT);
+    statements.push(
+      ctx.db
+        .prepare(
+          `INSERT INTO training_sets (user_id, date, exercise_id, seq, weight, reps, body_kg, body_date, load, source, created_at, updated_at) VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`,
+        )
+        .bind(...chunk.flat()),
+    );
+  }
+  if (statements.length > 0) await ctx.db.batch(statements);
+  await writeDaySummaries(ctx, imported);
+  return { days: imported.length, sets: values.length, skipped };
 }

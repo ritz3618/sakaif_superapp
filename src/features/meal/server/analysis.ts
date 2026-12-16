@@ -9,6 +9,8 @@ import { activityFactor, toActivityLevel, walkingMinutes } from "../shared/activ
 import { estimateBase, EXERCISE_METS_DEFAULT, EXERCISE_MINUTES_DEFAULT, exerciseKcal, walkingExtraKcal, type EnergyDay } from "../shared/energy";
 import type { Analysis, BodyProfile, DayGoal, DayIntake, EnergyState, WeeklyReview } from "../shared/types";
 import { activityBetween, exerciseBetween } from "./activity";
+import { trainingDaysBetween, type TrainingDay } from "./training-link";
+import type { SharedData } from "../../../core/server/feature-api";
 import { dailyIntake, dayModesBetween, goalRecords, type PersonRow } from "./repo";
 import { firstWeights, latestBodyFat, latestWeight } from "./weights";
 
@@ -120,20 +122,32 @@ const STEPS_AVG_DAYS = 7;
  * 推定基礎代謝(式から) × 活動レベル = 標準的な維持カロリー(参考)。歩数があれば、歩行による推定消費カロリー(内訳の目安)。
  * あわせて、記録から出す推定維持カロリー(実測。その日の前日までの4週)を並べる。
  */
-export async function buildEnergy(db: D1Database, person: PersonRow, date: string, today: string): Promise<EnergyState> {
+export async function buildEnergy(
+  db: D1Database,
+  person: PersonRow,
+  date: string,
+  today: string,
+  data?: Pick<SharedData, "query">,
+): Promise<EnergyState> {
   // 先の日を開いたときも、実測は今日までの記録で出す
   const base = date < today ? date : today;
   const from = addDays(base, -DEFAULT_TDEE_PERIOD);
   const stepsFrom = addDays(date, -STEPS_AVG_DAYS);
   const records = await goalRecords(db, person.id);
-  const [loaded, latest, bodyFat, activity, modes, exercises] = await Promise.all([
+  const [loaded, latest, bodyFat, activity, modes, marks, training] = await Promise.all([
     loadDays(db, person.id, from, base, records),
     latestWeight(db, person.id),
     latestBodyFat(db, person.id),
     activityBetween(db, person.id, from < stepsFrom ? from : stepsFrom, date),
     dayModesBetween(db, person.id, date, date),
     exerciseBetween(db, person.id, from, date),
+    // 筋トレ記録はログインする人だけ(記録は人ごと)
+    data && person.user_id !== null ? trainingDaysBetween(data, person.user_id, from, date) : Promise.resolve(new Map<string, TrainingDay>()),
   ]);
+  // 筋トレ記録のある日は、その時間とメッツ。無い日は「した」の印(2026-12-16 ユーザー決定)
+  const exercises = new Map<string, { minutes: number | null; mets: number | null }>();
+  for (const [d, minutes] of marks) exercises.set(d, { minutes, mets: null });
+  for (const [d, t] of training) exercises.set(d, { minutes: t.minutes, mets: t.mets });
   // 食べ終わっていない日(base の日)の食事は数えない。体重はその日も使う
   const days = loaded.map((d) => (d.date < base ? d : { ...d, entries: 0, imported: false, intake: { kcal: 0, protein: 0, fat: 0, carbs: 0 } }));
   const measured = estimateTdee(days, DEFAULT_TDEE_PERIOD);
@@ -156,14 +170,17 @@ export async function buildEnergy(db: D1Database, person: PersonRow, date: strin
       weight: d.weight,
       steps: byDate.get(d.date)?.steps ?? null,
       exercised: exercises.has(d.date),
-      exerciseMinutes: exercises.get(d.date) ?? null,
+      exerciseMinutes: exercises.get(d.date)?.minutes ?? null,
+      exerciseMets: exercises.get(d.date)?.mets ?? null,
     }));
   const baseEstimate =
     weight !== null ? estimateBase(measured.status === "ok" ? measured.kcal : null, energyDays, weight, mets) : ({ status: "no_measured" } as const);
   const walkExtra = day?.steps != null && weight !== null ? walkingExtraKcal(day.steps, weight) : null;
   const didExercise = exercises.has(date);
-  const minutes = exercises.get(date) ?? null;
-  const sessionKcal = weight !== null ? exerciseKcal(mets, minutes, weight) : null;
+  const minutes = exercises.get(date)?.minutes ?? null;
+  const fromTraining = training.get(date) ?? null;
+  const dayMets = fromTraining?.mets ?? mets;
+  const sessionKcal = weight !== null ? exerciseKcal(dayMets, minutes, weight) : null;
   const dayEstimate =
     baseEstimate.status === "ok"
       ? (() => {
@@ -190,10 +207,11 @@ export async function buildEnergy(db: D1Database, person: PersonRow, date: strin
     goalKcal: resolveGoal(records, date, modes.get(date) ?? null).goal?.kcal ?? null,
     exercised: didExercise,
     exercise: {
-      mets,
-      metsIsDefault: person.exercise_mets === null,
+      mets: dayMets,
+      metsIsDefault: fromTraining === null && person.exercise_mets === null,
       minutes: minutes ?? EXERCISE_MINUTES_DEFAULT,
       minutesRecorded: minutes !== null,
+      fromTraining: fromTraining !== null,
       kcal: sessionKcal,
     },
     base: baseEstimate,

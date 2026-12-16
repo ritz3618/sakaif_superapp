@@ -724,7 +724,7 @@ export default defineFeatureServer({
       const today = jstDate(new Date());
       const date = c.req.query("date") ?? today;
       if (!isDate(date)) return c.json({ error: "日付が正しくありません" }, 400);
-      return c.json(await buildEnergy(ctx.db, person, date, today));
+      return c.json(await buildEnergy(ctx.db, person, date, today, ctx.data));
     });
 
     // 「運動した」の印を付ける・外す(1日の画面の「筋トレ」の帯のボタン)。新しい目安を返す
@@ -737,7 +737,7 @@ export default defineFeatureServer({
       if (!isDate(input.date)) return c.json({ error: "日付が正しくありません" }, 400);
       if (typeof input.done !== "boolean") return c.json({ error: "done は true か false にしてください" }, 400);
       await setExercised(ctx.db, person.id, input.date, input.done, ctx.user.id);
-      return c.json(await buildEnergy(ctx.db, person, input.date, jstDate(new Date())));
+      return c.json(await buildEnergy(ctx.db, person, input.date, jstDate(new Date()), ctx.data));
     });
 
     // ---- 体重(手順5) ----

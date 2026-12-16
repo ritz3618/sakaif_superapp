@@ -9,7 +9,8 @@
  *   メッツは人ごとに設定で変える。標準は 3.5(2024年版の身体活動のメッツ表 02054「いろいろな種目を 8〜15 回」)、
  *   高強度は 6.0(同 02050「パワーリフティング・ボディビルなど」)。
  *   時間は、その日の記録(meal_exercise.minutes)があればそれ、無ければ 1.5 時間(ユーザー指定。これまでの分は一律)。
- *   その日の時間は、今後作る筋トレ記録機能から入れる想定(ユーザー指定 2026-12-11)。
+ *   2026-12-16: 筋トレ記録のある日は、筋トレ記録の時間とメッツを使う(ユーザー決定。meal/server/training-link.ts)。
+ *   筋トレ記録の無い日は、これまでどおり「した」の印と、人ごとのメッツ × 1.5 時間。
  *   体重は、その日の朝の体重(無ければ、いちばん新しい体重)。
  *   以前は食事と体重の記録から E を推定していた。しかし筋トレが週3〜4回で安定していると、E と「ふだんの消費のゆっくりした変化」を
  *   記録から見分けられない。実際の日程で試算すると、ふだんの消費が期間中に ±200 kcal 変わるだけで E が 980 や −380 になり、
@@ -55,6 +56,8 @@ export interface EnergyDay {
   exercised: boolean;
   /** 筋トレの時間(分)。記録が無ければ null(標準の時間で数える) */
   exerciseMinutes: number | null;
+  /** その日のメッツ(筋トレ記録から)。無ければ人ごとのメッツ */
+  exerciseMets?: number | null;
 }
 
 export type BaseEstimate =
@@ -73,7 +76,7 @@ export function estimateBase(measured: number | null, days: readonly EnergyDay[]
   // 歩数の無い日は、歩数のある日の平均で埋める(1日も無ければ、歩行の分は数えない)
   const walkAvg = stepped.length > 0 ? mean(stepped.map((d) => walkingExtraKcal(d.steps!, d.weight ?? kg))) : 0;
   const exercised = days.filter((d) => d.exercised);
-  const exerciseAvg = exercised.reduce((s, d) => s + exerciseKcal(mets, d.exerciseMinutes, d.weight ?? kg), 0) / days.length;
+  const exerciseAvg = exercised.reduce((s, d) => s + exerciseKcal(d.exerciseMets ?? mets, d.exerciseMinutes, d.weight ?? kg), 0) / days.length;
   return {
     status: "ok",
     kcal: Math.round(measured - walkAvg - exerciseAvg),

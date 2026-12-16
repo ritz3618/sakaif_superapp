@@ -9,8 +9,9 @@
 import { useEffect, useState } from "react";
 import { Link } from "../../../core/web/feature-api";
 import { estimate1RM, liftedWeight } from "../shared/calc";
-import { findExercise } from "../shared/exercises";
+import { DEFAULT_CATALOG, type Catalog } from "../shared/catalog";
 import type { DayExercise, HomeState, TrainingSet } from "../shared/types";
+import { useCatalog } from "./catalog";
 import { calendarCells, kg, tons } from "./format";
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -129,8 +130,8 @@ function weightText(s: TrainingSet, method: string | undefined): string {
 }
 
 /** その日のセットの推定1RM のいちばん大きい値(今のアプリの「RM」) */
-function bestRm(ex: DayExercise): number | null {
-  const e = findExercise(ex.exerciseId);
+function bestRm(ex: DayExercise, catalog: Catalog): number | null {
+  const e = catalog.find(ex.exerciseId);
   if (!e || e.method === "time") return null;
   let best = 0;
   for (const s of ex.sets) {
@@ -141,13 +142,13 @@ function bestRm(ex: DayExercise): number | null {
   return best > 0 ? best : null;
 }
 
-function TodayList({ state, featureId }: { state: HomeState; featureId: string }) {
+function TodayList({ state, featureId, catalog }: { state: HomeState; featureId: string; catalog: Catalog }) {
   if (state.todayExercises.length === 0) return null;
   return (
     <section className="training-today" aria-label="今日のトレーニング">
       {state.todayExercises.map((ex) => {
-        const e = findExercise(ex.exerciseId);
-        const rm = bestRm(ex);
+        const e = catalog.find(ex.exerciseId);
+        const rm = bestRm(ex, catalog);
         const time = e?.method === "time";
         return (
           <Link key={ex.exerciseId} href={`/${featureId}/day/${state.today}/ex/${ex.exerciseId}/`} className="training-today__card">
@@ -182,6 +183,7 @@ export function HomeView({ apiFetch, featureId }: { apiFetch(path: string, init?
   const [month, setMonth] = useState<string | null>(null);
   const [state, setState] = useState<HomeState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const catalog = useCatalog(apiFetch).catalog ?? DEFAULT_CATALOG;
 
   useEffect(() => {
     let alive = true;
@@ -204,7 +206,7 @@ export function HomeView({ apiFetch, featureId }: { apiFetch(path: string, init?
       <Link href={`/${featureId}/day/${state.today}/select/`} className="training-start">
         ＋ 今日のトレーニング追加
       </Link>
-      <TodayList state={state} featureId={featureId} />
+      <TodayList state={state} featureId={featureId} catalog={catalog} />
     </div>
   );
 }
