@@ -12,7 +12,7 @@ export default defineFeature({
   name: "筋トレ記録",
   shortName: "筋トレ",
   kind: "internal",
-  color: "#D9363E",
+  color: "#7CB518",
   order: 40,
   notifications: [{ type: "rest_end", label: "休憩の終わり" }],
   settings: [
