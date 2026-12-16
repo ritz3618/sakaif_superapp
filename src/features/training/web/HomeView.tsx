@@ -1,14 +1,17 @@
 /**
- * 筋トレ記録のホーム(今のアプリのホームを引き継ぐ。2026-12-16)。
- * - 月のカレンダー(記録のある日に印。押すとその日)
- * - 負荷量: 7日間・28日間・これまで。今週から5週前までの週ごとの棒
- * - 今月の日数と、これまでの日数
+ * 筋トレ記録のホーム。
+ * 並びは今のアプリ(筋トレMEMO)のホームと同じにする(ユーザー指定 2026-12-16。色は真似なくてよい)。
+ * - 上の帯: 左に月のカレンダー(前後の月の日も薄く出す)と、今月とこれまでの日数。右に負荷量の3枚(7日間と週ごとの棒・28日間・これまで)
+ * - 「今日のトレーニング追加」のボタン
+ * - 今日の種目ごとのセットと、その日の推定1RM のいちばん大きい値
  * 乗り物の換算は、さぶろーの換算に置き換える予定(段階6)なので、まだ出さない。
  */
 import { useEffect, useState } from "react";
 import { Link } from "../../../core/web/feature-api";
-import type { HomeState } from "../shared/types";
-import { dateLabel, tons } from "./format";
+import { estimate1RM, liftedWeight } from "../shared/calc";
+import { findExercise } from "../shared/exercises";
+import type { DayExercise, HomeState, TrainingSet } from "../shared/types";
+import { calendarCells, kg, tons } from "./format";
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
@@ -20,60 +23,72 @@ function shiftMonth(month: string, delta: number): string {
 
 function Calendar({ state, featureId, onMonth }: { state: HomeState; featureId: string; onMonth(month: string): void }) {
   const [y, m] = state.month.split("-").map(Number) as [number, number];
-  const first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
-  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const trained = new Set(state.trainedDates);
-  const cells: (string | null)[] = [...Array<null>(first).fill(null)];
-  for (let d = 1; d <= days; d++) cells.push(`${state.month}-${String(d).padStart(2, "0")}`);
   return (
-    <section className="training-calendar">
-      <div className="training-calendar__head">
-        <button type="button" className="button--secondary button--small" onClick={() => onMonth(shiftMonth(state.month, -1))} aria-label="前の月">
-          ◀
+    <section className="training-cal" aria-label="カレンダー">
+      <div className="training-cal__head">
+        <button type="button" className="training-cal__nav" onClick={() => onMonth(shiftMonth(state.month, -1))} aria-label="前の月">
+          ‹
         </button>
         <h2>
-          {y}年{m}月
+          <small>{y}年</small>
+          {m}月
         </h2>
         <button
           type="button"
-          className="button--secondary button--small"
+          className="training-cal__nav"
           disabled={state.month >= state.today.slice(0, 7)}
           onClick={() => onMonth(shiftMonth(state.month, 1))}
           aria-label="次の月"
         >
-          ▶
+          ›
         </button>
       </div>
-      <div className="training-calendar__grid">
+      <div className="training-cal__grid">
         {WEEKDAYS.map((w) => (
-          <span key={w} className="training-calendar__weekday">
+          <span key={w} className="training-cal__weekday">
             {w}
           </span>
         ))}
-        {cells.map((date, i) =>
-          date ? (
+        {calendarCells(state.month).map((date) => {
+          const inMonth = date.startsWith(state.month);
+          const day = Number(date.slice(8));
+          if (!inMonth || date > state.today)
+            return (
+              <span key={date} className={`training-cal__day ${inMonth ? "training-cal__day--future" : "training-cal__day--off"}`}>
+                {day}
+              </span>
+            );
+          return (
             <Link
               key={date}
               href={`/${featureId}/day/${date}/`}
               className={[
-                "training-calendar__day",
-                trained.has(date) && "training-calendar__day--done",
-                date === state.today && "training-calendar__day--today",
-                date > state.today && "training-calendar__day--future",
+                "training-cal__day",
+                trained.has(date) && "training-cal__day--done",
+                date === state.today && "training-cal__day--today",
               ]
                 .filter(Boolean)
                 .join(" ")}
+              aria-label={`${m}月${day}日${trained.has(date) ? "(記録あり)" : ""}`}
             >
-              {Number(date.slice(8))}
+              {day}
             </Link>
-          ) : (
-            <span key={`e${i}`} />
-          ),
-        )}
+          );
+        })}
       </div>
-      <p className="training-calendar__count">
-        今月 <strong>{state.monthDays}</strong> 日 / これまで <strong>{state.totalDays}</strong> 日
-      </p>
+      <div className="training-cal__days">
+        <div>
+          <span>今月</span>
+          <strong>{state.monthDays}</strong>
+          <span>日</span>
+        </div>
+        <div className="training-cal__total">
+          <span>これまで</span>
+          <strong>{state.totalDays}</strong>
+          <span>日</span>
+        </div>
+      </div>
     </section>
   );
 }
@@ -81,32 +96,84 @@ function Calendar({ state, featureId, onMonth }: { state: HomeState; featureId: 
 function Loads({ state }: { state: HomeState }) {
   const max = Math.max(1, ...state.weeks.map((w) => w.load));
   return (
-    <section className="training-loads">
-      <div className="training-loads__tiles">
-        <div className="training-loads__tile">
-          <span>7日間</span>
-          <strong>{tons(state.load7)}</strong>
-        </div>
-        <div className="training-loads__tile">
-          <span>28日間</span>
-          <strong>{tons(state.load28)}</strong>
-        </div>
-        <div className="training-loads__tile">
-          <span>これまで</span>
-          <strong>{tons(state.loadTotal)}</strong>
-        </div>
-      </div>
-      <ul className="training-weeks" aria-label="週ごとの負荷量">
-        {state.weeks.map((w, i) => (
-          <li key={w.start}>
-            <span className="training-weeks__label">{i === 0 ? "今週" : `${i}週前`}</span>
-            <span className="training-weeks__bar">
-              <span style={{ width: `${(w.load / max) * 100}%` }} />
-            </span>
-            <span className="training-weeks__value">{tons(w.load)}</span>
-          </li>
-        ))}
-      </ul>
+    <div className="training-loadcards">
+      <section className="training-loadcard">
+        <h3>負荷量 / 7日間</h3>
+        <strong>{tons(state.load7)}</strong>
+        <ul className="training-weeks" aria-label="週ごとの負荷量">
+          {state.weeks.map((w, i) => (
+            <li key={w.start}>
+              <span className="training-weeks__label">{i === 0 ? "今週" : `${i}週前`}</span>
+              <span className="training-weeks__bar">
+                <span style={{ width: `${(w.load / max) * 100}%` }} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="training-loadcard">
+        <h3>負荷量 / 28日間</h3>
+        <strong>{tons(state.load28)}</strong>
+      </section>
+      <section className="training-loadcard">
+        <h3>これまでの負荷量</h3>
+        <strong>{tons(state.loadTotal)}</strong>
+      </section>
+    </div>
+  );
+}
+
+function weightText(s: TrainingSet, method: string | undefined): string {
+  if (method === "bodyweight" || method === "bodyweight_unilateral") return s.weight ? `自重+${kg(s.weight)} kg` : "自重";
+  return s.weight === null ? "−" : `${kg(s.weight)} kg`;
+}
+
+/** その日のセットの推定1RM のいちばん大きい値(今のアプリの「RM」) */
+function bestRm(ex: DayExercise): number | null {
+  const e = findExercise(ex.exerciseId);
+  if (!e || e.method === "time") return null;
+  let best = 0;
+  for (const s of ex.sets) {
+    if (!s.reps) continue;
+    const lifted = liftedWeight({ method: e.method, weight: s.weight, reps: s.reps, bodyKg: s.bodyKg, bodyFactor: e.bodyFactor });
+    if (lifted !== null) best = Math.max(best, estimate1RM(lifted, s.reps));
+  }
+  return best > 0 ? best : null;
+}
+
+function TodayList({ state, featureId }: { state: HomeState; featureId: string }) {
+  if (state.todayExercises.length === 0) return null;
+  return (
+    <section className="training-today" aria-label="今日のトレーニング">
+      {state.todayExercises.map((ex) => {
+        const e = findExercise(ex.exerciseId);
+        const rm = bestRm(ex);
+        const time = e?.method === "time";
+        return (
+          <Link key={ex.exerciseId} href={`/${featureId}/day/${state.today}/ex/${ex.exerciseId}/`} className="training-today__card">
+            <div className="training-today__head">
+              <strong>{e?.name ?? ex.exerciseId}</strong>
+              {rm !== null && <span>RM {kg(Math.round(rm * 100) / 100)} kg</span>}
+            </div>
+            <ol className="training-today__sets">
+              {ex.sets.map((s, i) => (
+                <li key={s.id}>
+                  <span className="training-today__no">{i + 1}</span>
+                  {time ? (
+                    <span className="training-today__reps">{s.reps === null ? "−" : `${s.reps} 秒`}</span>
+                  ) : (
+                    <>
+                      <span className="training-today__weight">{weightText(s, e?.method)}</span>
+                      <span className="training-today__x">×</span>
+                      <span className="training-today__reps">{s.reps === null ? "−" : `${s.reps} 回`}</span>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </Link>
+        );
+      })}
     </section>
   );
 }
@@ -130,11 +197,14 @@ export function HomeView({ apiFetch, featureId }: { apiFetch(path: string, init?
   if (!state) return error ? <p className="message message--error">{error}</p> : <p className="message">読み込み中…</p>;
   return (
     <div className="training-screen">
-      <Link href={`/${featureId}/day/${state.today}/`} className="training-start">
-        ＋ 今日のトレーニング({dateLabel(state.today)})
+      <div className="training-hero">
+        <Calendar state={state} featureId={featureId} onMonth={setMonth} />
+        <Loads state={state} />
+      </div>
+      <Link href={`/${featureId}/day/${state.today}/select/`} className="training-start">
+        ＋ 今日のトレーニング追加
       </Link>
-      <Calendar state={state} featureId={featureId} onMonth={setMonth} />
-      <Loads state={state} />
+      <TodayList state={state} featureId={featureId} />
     </div>
   );
 }
