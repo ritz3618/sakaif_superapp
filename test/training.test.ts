@@ -15,7 +15,7 @@ import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 import { weekStart } from "../src/features/training/server/service";
 import type { CatalogData } from "../src/features/training/shared/catalog";
-import type { DayState, ExerciseState, HomeState, ImportResult, SelectState } from "../src/features/training/shared/types";
+import type { DayState, ExerciseState, HistoryState, HomeState, ImportResult, SelectState } from "../src/features/training/shared/types";
 import { calendarCells } from "../src/features/training/web/format";
 import { createFakeD1 } from "./helpers/fake-d1";
 
@@ -135,6 +135,19 @@ describe("筋トレ記録", () => {
     // 予定(回数なし)は、その日の合計とカレンダーに数えない
     const day = await api<DayState>("/day/2026-12-10");
     expect(day.totals.sets).toBe(0);
+    // 前後の記録のある日(予定だけの日は飛ばす)と、その日より前の推定1RM のいちばん大きい値(12回以下から)
+    expect(day.prevDate).toBe("2026-12-05");
+    expect(day.nextDate).toBeNull();
+    expect(day.bests.lat_pulldown).toBeCloseTo(91);
+    const first = await api<DayState>("/day/2026-12-01");
+    expect(first.prevDate).toBeNull();
+    expect(first.nextDate).toBe("2026-12-05");
+    // その日の分は入れない(初めての日は、前の記録が無い)
+    expect(first.bests.lat_pulldown).toBeUndefined();
+
+    const history = await api<HistoryState>("/history?month=2026-12");
+    expect(history.days.map((d) => d.date)).toEqual(["2026-12-01", "2026-12-05"]);
+    expect(history.days[0]!.exerciseIds).toEqual(["lat_pulldown"]);
   });
 
   it("ホームの集計(7日間・28日間・これまで・週ごと・カレンダー)と、種目の選択の経過", async () => {
@@ -157,8 +170,6 @@ describe("筋トレ記録", () => {
     expect(home.weeks[0]!.start).toBe(weekStart(today));
     expect(home.weeks[0]!.load).toBe(1000);
     expect(home.trainedDates).toContain(today);
-    expect(home.todayExercises.map((e) => e.exerciseId)).toEqual(["barbell_squat"]);
-    expect(home.todayExercises[0]!.sets[0]!.weight).toBe(100);
 
     const select = await api<SelectState>(`/select/${today}`);
     expect(Object.keys(select.lastDoneAt)).toEqual(["barbell_squat"]);
@@ -228,7 +239,7 @@ describe("筋トレ記録", () => {
     await expect(api("/exercises/bench_press", "DELETE")).rejects.toThrow("404");
   });
 
-  it("種目の部位の変更と、出さない部位は人ごと", async () => {
+  it("種目の部位の変更と、下の部位で区切る設定は人ごと", async () => {
     const { api } = await setup();
     let r = await api<{ catalog: CatalogData }>("/parts/barbell_squat", "PUT", { part: "legs_glutes" });
     expect(r.catalog.overrides).toEqual({ barbell_squat: "legs_glutes" });
@@ -238,11 +249,12 @@ describe("筋トレ記録", () => {
     await expect(api("/parts/barbell_squat", "PUT", { part: "nowhere" })).rejects.toThrow("400");
     await expect(api("/parts/u_1", "PUT", { part: "legs" })).rejects.toThrow("404");
 
-    r = await api<{ catalog: CatalogData }>("/hidden", "PUT", { hidden: ["m:abs", "shoulder_rear", "shoulder_rear", "c:legs:内もも"] });
-    expect(r.catalog.hidden.sort()).toEqual(["c:legs:内もも", "m:abs", "shoulder_rear"]);
-    await expect(api("/hidden", "PUT", { hidden: ["m:neck"] })).rejects.toThrow("400");
+    r = await api<{ catalog: CatalogData }>("/grouped", "PUT", { grouped: ["shoulders", "chest", "shoulders"] });
+    // 並びは上の部位の順
+    expect(r.catalog.grouped).toEqual(["chest", "shoulders"]);
+    await expect(api("/grouped", "PUT", { grouped: ["neck"] })).rejects.toThrow("400");
     const again = await api<CatalogData>("/catalog");
-    expect(again.hidden).toHaveLength(3);
+    expect(again.grouped).toEqual(["chest", "shoulders"]);
   });
 
   it("過去の記録の取り込み: 入れ直し・手で入れた日は取り込まない・自重は体重から・時間は休憩の目安から", async () => {

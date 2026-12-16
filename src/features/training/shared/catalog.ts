@@ -2,7 +2,8 @@
  * 本人の種目の一覧(2026-12-16。ユーザー決定)。決まっている種目に、本人の変更を重ねる。
  * - 本人が足した種目(人ごと)
  * - 種目の部位の変更(初期値は、いちばん効く下の部位)
- * - 部位ごとの表示・非表示(上の部位ごと、下の部位ごと)
+ * - 上の部位ごとに、種目の選択を下の部位で区切って出すか(2026-12-16 ユーザー決定。PR #84 の「部位ごとの表示・非表示」から変えた。
+ *   種目はいつもすべて出し、下の部位の札も付ける)
  * 画面とサーバーの両方で使う(計算だけ。テストで確かめる)。
  */
 import {
@@ -31,14 +32,11 @@ export interface CatalogData {
   custom: CustomExerciseData[];
   /** 種目の ID → 本人が選んだ部位のキー */
   overrides: Record<string, string>;
-  /** 出さない部位。上の部位は「m:<ID>」、下の部位はそのキー */
-  hidden: string[];
+  /** 種目の選択を、下の部位で区切って出す上の部位 */
+  grouped: MajorPartId[];
 }
 
-export const EMPTY_CATALOG_DATA: CatalogData = { custom: [], overrides: {}, hidden: [] };
-
-/** 出さない上の部位のキー(下の部位の「部位全体」の項目と ID が同じなので、印を付けて分ける) */
-export const hiddenMajorKey = (major: MajorPartId) => `m:${major}`;
+export const EMPTY_CATALOG_DATA: CatalogData = { custom: [], overrides: {}, grouped: [] };
 
 export interface Catalog {
   data: CatalogData;
@@ -49,10 +47,9 @@ export interface Catalog {
   defaultPart(id: string): string | undefined;
   /** 上の部位の下の部位(決まっているもの、本人が足したもの の順) */
   subParts(major: MajorPartId): SubPart[];
-  isMajorHidden(major: MajorPartId): boolean;
-  /** その下の部位(または、その上の部位)を出さないか */
-  isHidden(partKey: string): boolean;
-  /** 上の部位の、出す種目すべて(下の部位の順) */
+  /** 種目の選択を、下の部位で区切って出すか */
+  isGrouped(major: MajorPartId): boolean;
+  /** 上の部位の種目すべて(下の部位の順) */
   exercisesOf(major: MajorPartId): Exercise[];
   /** 上の部位の、標準で出す種目(初期値の順のあとに、本人が足した種目) */
   shownOf(major: MajorPartId): Exercise[];
@@ -79,7 +76,7 @@ export function buildCatalog(data: CatalogData): Catalog {
   const custom = data.custom.map(customExercise);
   const exercises = [...builtin, ...custom];
   const byId = new Map(exercises.map((e) => [e.id, e]));
-  const hidden = new Set(data.hidden);
+  const grouped = new Set(data.grouped);
   const majorOf = (key: string) => parsePartKey(key)?.major ?? null;
 
   const subParts = (major: MajorPartId): SubPart[] => {
@@ -91,15 +88,10 @@ export function buildCatalog(data: CatalogData): Catalog {
     }
     return [...fixed, ...[...extra.values()].sort((a, b) => a.label.localeCompare(b.label, "ja"))];
   };
-  const isMajorHidden = (major: MajorPartId) => hidden.has(hiddenMajorKey(major));
-  const isHidden = (key: string) => {
-    const major = majorOf(key);
-    return major === null || isMajorHidden(major) || hidden.has(parsePartKey(key)!.id);
-  };
   const exercisesOf = (major: MajorPartId) => {
     const order = subParts(major).map((p) => p.id);
     return exercises
-      .filter((e) => majorOf(e.part) === major && !isHidden(e.part))
+      .filter((e) => majorOf(e.part) === major)
       .map((e, i) => ({ e, i }))
       .sort((a, b) => order.indexOf(parsePartKey(a.e.part)!.id) - order.indexOf(parsePartKey(b.e.part)!.id) || a.i - b.i)
       .map(({ e }) => e);
@@ -116,8 +108,7 @@ export function buildCatalog(data: CatalogData): Catalog {
     find: (id) => byId.get(id),
     defaultPart: (id) => EXERCISES.find((e) => e.id === id)?.part,
     subParts,
-    isMajorHidden,
-    isHidden,
+    isGrouped: (major) => grouped.has(major),
     exercisesOf,
     shownOf,
   };
@@ -126,7 +117,15 @@ export function buildCatalog(data: CatalogData): Catalog {
 /** 決まっている種目と同じ形の部位だけの一覧(本人の変更なし)。サーバーが本人の分を読む前などに使う */
 export const DEFAULT_CATALOG = buildCatalog(EMPTY_CATALOG_DATA);
 
-/** 出す上の部位(この順) */
-export function visibleMajors(catalog: Catalog): MajorPartId[] {
-  return MAJOR_PARTS.map((p) => p.id).filter((id) => !catalog.isMajorHidden(id));
+/**
+ * 種目を下の部位ごとに分ける(下の部位の順。種目の無い下の部位は除く)。区切って出すときに使う。
+ */
+export function groupBySubPart(catalog: Catalog, major: MajorPartId, list: readonly Exercise[]): { part: SubPart; exercises: Exercise[] }[] {
+  return catalog
+    .subParts(major)
+    .map((part) => ({ part, exercises: list.filter((e) => parsePartKey(e.part)?.id === part.id) }))
+    .filter((g) => g.exercises.length > 0);
 }
+
+/** 上の部位(この順) */
+export const ALL_MAJORS: readonly MajorPartId[] = MAJOR_PARTS.map((p) => p.id);

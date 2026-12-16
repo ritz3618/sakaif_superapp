@@ -396,6 +396,14 @@
   color: var(--meal-band-text);
 }
 
+.meal-slot__formula {
+  margin: 0;
+  padding: 6px 16px 8px;
+  font-size: var(--font-sm);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .meal-slot--breakfast {
   --meal-band: #fde6cf;
   --meal-band-text: #8a4b14;

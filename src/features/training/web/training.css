@@ -94,7 +94,8 @@
   justify-content: space-between;
 }
 
-.training-cal__head h2 {
+.training-cal__head h2,
+.training-cal__title {
   margin: 0;
   font-size: 26px;
   font-weight: 800;
@@ -102,7 +103,15 @@
   letter-spacing: 0.02em;
 }
 
-.training-cal__head h2 small {
+.training-cal__title {
+  color: var(--training-hero-text);
+  text-decoration: none;
+  font-family: inherit;
+}
+
+
+.training-cal__head h2 small,
+.training-cal__title small {
   font-size: 13px;
   font-weight: 600;
   margin-right: 4px;
@@ -294,13 +303,13 @@
 
 .training-today__head {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
 }
 
 .training-today__head strong {
-  font-size: var(--font-lg);
+  font-size: var(--font-md);
 }
 
 .training-today__head span {
@@ -819,4 +828,308 @@
 
 .training-settings__major + .training-settings__major {
   margin-top: 10px;
+}
+
+/* ---- 種目の選択: 下の部位の見出し(区切って出すとき) ---- */
+
+.training-part__sub {
+  padding: 6px 14px 4px;
+  background: var(--bg);
+  color: var(--training-accent-ink);
+  font-size: var(--font-sm);
+  font-weight: 700;
+}
+
+.training-settings__subs--flat {
+  padding-left: 0;
+}
+
+/* ---- ホームのその日のトレーニング(スワイプでめくる) ---- */
+
+.training-pager {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  touch-action: pan-y;
+}
+
+.training-pager__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.training-pager__head h2 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-lg);
+}
+
+.training-pager__today {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--training-accent);
+  color: var(--training-on-accent);
+  font-size: var(--font-xs);
+  font-weight: 700;
+}
+
+[data-feature="training"] .training-pager__arrow {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--training-accent-ink);
+  font-size: 28px;
+  line-height: 1;
+}
+
+[data-feature="training"] .training-pager__arrow:disabled {
+  opacity: 0.25;
+}
+
+.training-pager__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.training-pager__body--prev,
+.training-pager__body--next {
+  transition:
+    opacity 0.22s ease-out,
+    transform 0.22s ease-out;
+}
+
+/* めくったとき、来た向きから滑り込ませる(新しい日は key で作り直すので、出だしの形を決めるだけ) */
+@starting-style {
+  .training-pager__body--prev {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+
+  .training-pager__body--next {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .training-pager__body--prev,
+  .training-pager__body--next {
+    transition: none;
+  }
+}
+
+.training-pager__empty {
+  padding: 18px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  text-align: center;
+}
+
+.training-pager__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.training-pager__open {
+  margin-left: auto;
+  color: var(--training-accent-ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.training-totals--compact {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.training-totals--compact div {
+  padding: 6px 0;
+}
+
+.training-totals--compact strong {
+  font-size: var(--font-sm);
+  white-space: nowrap;
+}
+
+.training-today__title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.training-today__title small {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.training-home__history {
+  margin-top: -6px;
+  align-self: flex-end;
+  color: var(--training-accent-ink);
+  font-size: var(--font-sm);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.training-today__undone {
+  opacity: 0.45;
+}
+
+/* ---- 共有の画像 ---- */
+
+.training-share {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.training-share__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 420px;
+  max-height: 100%;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.training-share__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  border-radius: var(--radius-md);
+}
+
+.training-share__scroll img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.training-share__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.training-share__actions > * {
+  flex: 1;
+}
+
+[data-feature="training"] .training-share__primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--training-accent);
+  color: var(--training-on-accent);
+  font-weight: 700;
+  font-size: var(--font-md);
+  text-decoration: none;
+}
+
+.training-day__share {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ---- 部位ごとのカレンダー ---- */
+
+.training-tabs {
+  display: flex;
+  overflow-x: auto;
+  border-bottom: 2px solid var(--training-accent-ink);
+  scrollbar-width: none;
+}
+
+[data-feature="training"] .training-tabs button {
+  flex: 1 0 auto;
+  min-height: 40px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  background: none;
+  color: var(--training-accent-ink);
+  font-size: var(--font-sm);
+  font-weight: 700;
+}
+
+[data-feature="training"] .training-tabs button[aria-selected="true"] {
+  background: var(--training-accent);
+  color: var(--training-on-accent);
+}
+
+.training-history {
+  padding: 4px 8px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  touch-action: pan-y;
+}
+
+.training-history__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px 2px;
+  text-align: center;
+}
+
+.training-history__weekday {
+  font-size: var(--font-xs);
+  font-weight: 700;
+  color: var(--training-accent-ink);
+}
+
+.training-history__day {
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--text);
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.training-history__day--off,
+.training-history__day--future {
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.training-history__day--done {
+  background: var(--training-accent);
+  color: var(--training-on-accent);
+  font-weight: 800;
+}
+
+.training-history__day--today {
+  box-shadow: inset 0 0 0 2px var(--training-accent-ink);
+  font-weight: 800;
+}
+
+.training-history__list h3 {
+  margin: 0 0 6px;
+  font-size: var(--font-md);
+}
+
+.training-history__list h3 strong {
+  font-size: var(--font-lg);
 }

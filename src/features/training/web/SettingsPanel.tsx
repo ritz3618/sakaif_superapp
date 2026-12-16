@@ -1,58 +1,51 @@
 /**
  * 筋トレ記録の設定画面に足す欄(2026-12-16)。
- * - 部位の表示: 上の部位ごと・下の部位ごとに、種目の選択に出すかを選ぶ(ユーザー決定)。
+ * - 下の部位で区切る: 上の部位ごとに、種目の選択を下の部位で区切って出すかを選ぶ(ユーザー決定。PR #84 の「部位の表示」から変えた)。
  * - 自分で足した種目: 直す・消す(記録がある種目は消せない)。
  * - 過去の記録の取り込み: 今のアプリ(筋トレMEMO)の記録を、Claude が作ったファイルから読み込む。
  */
 import { useState } from "react";
 import type { FeatureScreenProps } from "../../../core/web/feature-api";
-import { hiddenMajorKey, type Catalog } from "../shared/catalog";
-import { MAJOR_PARTS, partLabel, RECORD_METHODS, type Exercise } from "../shared/exercises";
+import { ALL_MAJORS, type Catalog } from "../shared/catalog";
+import { MAJOR_PARTS, partLabel, RECORD_METHODS, type Exercise, type MajorPartId } from "../shared/exercises";
 import { ExerciseForm } from "./AddExerciseView";
 import { sendCatalogChange, useCatalog } from "./catalog";
 import { ImportPanel } from "./ImportPanel";
 
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
 
-function PartVisibility({ apiFetch, catalog }: { apiFetch: ApiFetch; catalog: Catalog }) {
+/**
+ * 種目の選択で、上の部位ごとに下の部位(上部・中部・下部 など)で区切って出すか(2026-12-16 ユーザー決定)。
+ * 種目はいつもすべて出し、下の部位の札も付ける。
+ */
+function PartGrouping({ apiFetch, catalog }: { apiFetch: ApiFetch; catalog: Catalog }) {
   const [error, setError] = useState<string | null>(null);
-  const hidden = new Set(catalog.data.hidden);
-  const toggle = async (key: string, show: boolean) => {
-    const next = new Set(hidden);
-    if (show) next.delete(key);
-    else next.add(key);
+  // 送っている間は押せなくする(続けて押すと、前の変更の入る前の一覧から送ってしまうため)
+  const [busy, setBusy] = useState(false);
+  const toggle = async (major: MajorPartId, on: boolean) => {
+    const next = ALL_MAJORS.filter((m) => (m === major ? on : catalog.isGrouped(m)));
+    setBusy(true);
     try {
       setError(null);
-      await sendCatalogChange(apiFetch, "/hidden", { method: "PUT", body: JSON.stringify({ hidden: [...next] }) });
+      await sendCatalogChange(apiFetch, "/grouped", { method: "PUT", body: JSON.stringify({ grouped: next }) });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
   };
   return (
     <section className="panel">
-      <h3 className="settings-group">部位の表示(自分)</h3>
-      <p className="note">チェックを外した部位は、種目の選択に出しません。記録は消えません。</p>
-      {MAJOR_PARTS.map((m) => {
-        const majorShown = !hidden.has(hiddenMajorKey(m.id));
-        return (
-          <div key={m.id} className="training-settings__major">
-            <label className="training-settings__check">
-              <input type="checkbox" checked={majorShown} onChange={(e) => void toggle(hiddenMajorKey(m.id), e.target.checked)} />
-              {m.label}
-            </label>
-            {majorShown && (
-              <div className="training-settings__subs">
-                {catalog.subParts(m.id).map((p) => (
-                  <label key={p.id} className="training-settings__check">
-                    <input type="checkbox" checked={!hidden.has(p.id)} onChange={(e) => void toggle(p.id, e.target.checked)} />
-                    {p.label || "部位全体の種目"}
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-        );
-      })}
+      <h3 className="settings-group">下の部位で区切る(自分)</h3>
+      <p className="note">チェックした部位は、種目の選択で「上部」「中部」のような下の部位ごとに区切って出します。種目と札は、どちらでもすべて出ます。</p>
+      <div className="training-settings__subs training-settings__subs--flat">
+        {MAJOR_PARTS.map((m) => (
+          <label key={m.id} className="training-settings__check">
+            <input type="checkbox" checked={catalog.isGrouped(m.id)} disabled={busy} onChange={(e) => void toggle(m.id, e.target.checked)} />
+            {m.label}
+          </label>
+        ))}
+      </div>
       {error && <p className="message message--error">{error}</p>}
     </section>
   );
@@ -114,7 +107,7 @@ export function SettingsPanel({ apiFetch }: FeatureScreenProps) {
   if (!catalog) return error ? <p className="message message--error">{error}</p> : null;
   return (
     <>
-      <PartVisibility apiFetch={apiFetch} catalog={catalog} />
+      <PartGrouping apiFetch={apiFetch} catalog={catalog} />
       <CustomExercises apiFetch={apiFetch} catalog={catalog} />
       <ImportPanel apiFetch={apiFetch} catalog={catalog} />
     </>

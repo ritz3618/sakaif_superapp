@@ -39,8 +39,6 @@ export interface HomeState {
   weeks: WeekLoad[];
   monthDays: number;
   totalDays: number;
-  /** 今日の種目とセット(ホームの下に出す) */
-  todayExercises: DayExercise[];
 }
 
 export interface DayExercise {
@@ -61,6 +59,11 @@ export interface DayTotals {
 
 export interface DayState {
   date: string;
+  /** その日より前・後(今日まで)の、記録のあるいちばん近い日(ホームのスワイプで使う) */
+  prevDate: string | null;
+  nextDate: string | null;
+  /** 種目ごとの、その日より前の推定1RM のいちばん大きい値(自己ベスト更新の印に使う) */
+  bests: Record<string, number>;
   exercises: DayExercise[];
   totals: DayTotals;
 }
@@ -106,4 +109,12 @@ export interface ImportResult {
   skipped: string[];
   /** reset のとき、前に取り込んだ分を消した日数 */
   cleared?: number;
+}
+
+/** 部位ごとのカレンダー(GET /history?month=YYYY-MM) */
+export interface HistoryState {
+  today: string;
+  month: string;
+  /** その月の、記録のある日と、その日の種目(部位は画面で、本人の種目の一覧から出す) */
+  days: { date: string; exerciseIds: string[] }[];
 }

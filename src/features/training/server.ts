@@ -1,24 +1,24 @@
 /**
  * 筋トレ記録のサーバー側(2026-12-16)。画面用の API:
- *   GET /home?month=YYYY-MM(ホーム)、GET /day/:date(その日)、GET /select/:date(種目の選択)
+ *   GET /home?month=YYYY-MM(ホーム)、GET /history?month=YYYY-MM(部位ごとのカレンダー)、GET /day/:date(その日)、GET /select/:date(種目の選択)
  *   GET /exercise/:date/:exerciseId(種目のセット・前回・自己ベスト)
  *   POST /sets、PATCH /sets/:id、DELETE /sets/:id、POST /copy(前回のコピー)
  *   POST /rest(休憩の終わりの通知を予約)、DELETE /rest(取り消す)
  *   GET /catalog(本人の種目の一覧)、POST /exercises・PATCH /exercises/:id・DELETE /exercises/:id(本人が足す種目)、
- *   PUT /parts/:exerciseId(種目の部位を変える)、PUT /hidden(出さない部位)
+ *   PUT /parts/:exerciseId(種目の部位を変える)、PUT /grouped(下の部位で区切って出す上の部位)
  *   POST /import(今のアプリの過去の記録の取り込み。reset: true で、前に取り込んだ分を消してから)
  * セットを足す・直す・消すと、その日の時間とメッツを共通データに書く(サカミルが消費カロリーに使う)。
  */
 import { cancelFeatureTimer, defineFeatureServer, featureContext, jstDate, scheduleFeatureTimer } from "../../core/server/feature-api";
 import { messages } from "./messages";
-import { CUSTOM_NAME_MAX, findBuiltinExercise, isMajorPart, isRecordMethod, parsePartKey } from "./shared/exercises";
-import { hiddenMajorKey } from "./shared/catalog";
+import { CUSTOM_NAME_MAX, findBuiltinExercise, isMajorPart, isRecordMethod, parsePartKey, type MajorPartId } from "./shared/exercises";
 import type { ImportDay } from "./shared/types";
 import {
   addCustomExercise,
   addSet,
   buildDay,
   buildExercise,
+  buildHistory,
   buildHome,
   buildSelect,
   clearImported,
@@ -31,7 +31,7 @@ import {
   importDays,
   loadCatalog,
   loadCatalogData,
-  setHiddenParts,
+  setGroupedMajors,
   setPartOverride,
   updateCustomExercise,
   updateSet,
@@ -138,15 +138,21 @@ export default defineFeatureServer({
       const today = jstDate(new Date());
       const month = c.req.query("month") ?? today.slice(0, 7);
       if (!MONTH.test(month)) return c.json({ error: "月の形が違います" }, 400);
-      const ctx = featureContext(c);
-      return c.json(await buildHome(ctx, await loadCatalog(ctx), today, month));
+      return c.json(await buildHome(featureContext(c), today, month));
+    });
+
+    app.get("/history", async (c) => {
+      const today = jstDate(new Date());
+      const q = c.req.query("month");
+      const month = q && MONTH.test(q) ? q : today.slice(0, 7);
+      return c.json(await buildHistory(featureContext(c), today, month));
     });
 
     app.get("/day/:date", async (c) => {
       const date = c.req.param("date");
       if (!DATE.test(date)) return c.json({ error: "日付の形が違います" }, 400);
       const ctx = featureContext(c);
-      return c.json(await buildDay(ctx, await loadCatalog(ctx), date));
+      return c.json(await buildDay(ctx, await loadCatalog(ctx), date, jstDate(new Date())));
     });
 
     app.get("/select/:date", async (c) => {
@@ -309,20 +315,17 @@ export default defineFeatureServer({
       return c.json({ catalog: await loadCatalogData(ctx) });
     });
 
-    app.put("/hidden", async (c) => {
+    app.put("/grouped", async (c) => {
       const ctx = featureContext(c);
       const b = await body(c);
-      const list = Array.isArray(b.hidden) ? (b.hidden as unknown[]) : null;
-      if (!list || list.length > 200) return c.json({ error: "入力が違います" }, 400);
-      const keys: string[] = [];
+      const list = Array.isArray(b.grouped) ? (b.grouped as unknown[]) : null;
+      if (!list || list.length > 20) return c.json({ error: "入力が違います" }, 400);
+      const majors: MajorPartId[] = [];
       for (const v of list) {
-        if (typeof v !== "string") return c.json({ error: "入力が違います" }, 400);
-        const major = v.startsWith("m:") ? v.slice(2) : null;
-        const key = major !== null ? (isMajorPart(major) ? hiddenMajorKey(major) : null) : readPart(v);
-        if (!key) return c.json({ error: "部位が違います" }, 400);
-        if (!keys.includes(key)) keys.push(key);
+        if (typeof v !== "string" || !isMajorPart(v)) return c.json({ error: "部位が違います" }, 400);
+        if (!majors.includes(v)) majors.push(v);
       }
-      await setHiddenParts(ctx, keys);
+      await setGroupedMajors(ctx, majors);
       return c.json({ catalog: await loadCatalogData(ctx) });
     });
 
