@@ -31,9 +31,9 @@ export interface HomeState {
   month: string;
   /** その月の、記録のある日 */
   trainedDates: string[];
-  /** 今日までの7日間・28日間・これまでの負荷量(kg) */
+  /** 今日までの7日間・表示している月・これまでの負荷量(kg) */
   load7: number;
-  load28: number;
+  loadMonth: number;
   loadTotal: number;
   /** 今週から5週前まで(今週が先頭) */
   weeks: WeekLoad[];
@@ -93,9 +93,13 @@ export interface ExerciseState {
   /** 前回(この日より前で、いちばん新しい日)の記録 */
   last: { date: string; sets: TrainingSet[] } | null;
   max: { weight: MaxRecord | null; reps: MaxRecord | null; oneRm: MaxRecord | null };
+  /** この日より前の推定1RM のいちばん大きい値(今日の勝ち条件に使う) */
+  prevBest: number | null;
   /** この日の負荷量の計算に使う体重(分からなければ空) */
   bodyKg: number | null;
   restAlert: RestAlert;
+  /** 休憩の秒数のボタン(設定。左から) */
+  timerButtons: number[];
 }
 
 /** 取り込む1日分(shared/import.ts のファイルの形) */

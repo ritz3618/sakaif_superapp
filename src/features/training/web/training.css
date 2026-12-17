@@ -473,6 +473,47 @@
   text-align: right;
 }
 
+/* 標準で出す種目の ☆(2026-12-17) */
+.training-part__item--star {
+  display: flex;
+  align-items: center;
+}
+
+.training-part__item--star a {
+  flex: 1;
+  min-width: 0;
+}
+
+.training-star {
+  flex: none;
+  width: 48px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 22px;
+  line-height: 1;
+}
+
+.training-star--on {
+  color: var(--training-accent-ink);
+}
+
+.training-star:disabled {
+  opacity: 0.35;
+}
+
+.training-part__shown {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
 /* ---- 種目 ---- */
 
 .training-exhead {
@@ -580,6 +621,83 @@
   margin: 0 0 8px;
   padding-left: 1.6em;
   font-variant-numeric: tabular-nums;
+}
+
+/* 今日の勝ち条件(2026-12-17) */
+.training-win {
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  border-left: 4px solid var(--training-accent);
+  padding: 8px 14px 10px;
+}
+
+.training-win h3 {
+  margin: 4px 0 6px;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.training-win__row {
+  display: grid;
+  grid-template-columns: 5.5em 1fr auto;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.training-win__label {
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.training-win__row--done {
+  background: var(--training-accent-soft);
+  border-radius: 8px;
+  margin-inline: -6px;
+  padding-inline: 6px;
+}
+
+.training-win__mark {
+  min-width: 1.4em;
+  text-align: center;
+  font-weight: 700;
+  color: var(--training-accent-ink);
+}
+
+.training-win__note {
+  margin: 6px 0 0;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+/* RM の早見表(2026-12-17) */
+.training-rmtable {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.training-rmtable caption {
+  caption-side: top;
+  text-align: left;
+  font-weight: 700;
+  padding-bottom: 4px;
+}
+
+.training-rmtable th {
+  font-size: var(--font-sm);
+  font-weight: 600;
+  color: var(--muted);
+  padding: 2px;
+}
+
+.training-rmtable td {
+  padding: 4px 2px;
+  border-top: 1px solid var(--border);
+  font-size: var(--font-sm);
 }
 
 .training-sets {

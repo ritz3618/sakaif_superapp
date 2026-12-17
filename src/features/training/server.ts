@@ -12,7 +12,7 @@
  */
 import { cancelFeatureTimer, defineFeatureServer, featureContext, jstDate, scheduleFeatureTimer } from "../../core/server/feature-api";
 import { messages } from "./messages";
-import { CUSTOM_NAME_MAX, findBuiltinExercise, isMajorPart, isRecordMethod, parsePartKey, type MajorPartId } from "./shared/exercises";
+import { CUSTOM_NAME_MAX, findBuiltinExercise, isMajorPart, isRecordMethod, parsePartKey, SHOWN_MAX_PER_PART, type MajorPartId } from "./shared/exercises";
 import type { ImportDay } from "./shared/types";
 import {
   addCustomExercise,
@@ -34,6 +34,7 @@ import {
   loadCatalogData,
   setGroupedMajors,
   setPartOverride,
+  setShownExercises,
   refreshDaySummariesIfOld,
   rewriteDaySummariesOf,
   updateCustomExercise,
@@ -337,6 +338,29 @@ export default defineFeatureServer({
         if (!majors.includes(v)) majors.push(v);
       }
       await setGroupedMajors(ctx, majors);
+      return c.json({ catalog: await loadCatalogData(ctx) });
+    });
+
+    // 標準で出す種目(上の部位ごと、最大10。2026-12-17)。ids が null なら初期値に戻す
+    app.put("/shown/:major", async (c) => {
+      const ctx = featureContext(c);
+      const major = c.req.param("major");
+      if (!isMajorPart(major)) return c.json({ error: "部位が違います" }, 400);
+      const b = await body(c);
+      if (b.ids === null) {
+        await setShownExercises(ctx, major, null);
+        return c.json({ catalog: await loadCatalogData(ctx) });
+      }
+      const list = Array.isArray(b.ids) ? (b.ids as unknown[]) : null;
+      if (!list || list.length > SHOWN_MAX_PER_PART) return c.json({ error: `標準で出す種目は${SHOWN_MAX_PER_PART}までです` }, 400);
+      const cat = await loadCatalog(ctx);
+      const ids: string[] = [];
+      for (const v of list) {
+        const e = typeof v === "string" ? cat.find(v) : undefined;
+        if (!e || parsePartKey(e.part)?.major !== major) return c.json({ error: "種目が違います" }, 400);
+        if (!ids.includes(e.id)) ids.push(e.id);
+      }
+      await setShownExercises(ctx, major, ids);
       return c.json({ catalog: await loadCatalogData(ctx) });
     });
 

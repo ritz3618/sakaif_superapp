@@ -1,19 +1,21 @@
 /**
  * 筋トレ記録のホーム。
  * 並びは今のアプリ(筋トレMEMO)のホームと同じにする(ユーザー指定 2026-12-16。色は真似なくてよい)。
- * - 上の帯: 左に月のカレンダー(前後の月の日も薄く出す)と、今月とこれまでの日数。右に負荷量の3枚(7日間と週ごとの棒・28日間・これまで)
+ * - 上の帯: 左に月のカレンダー(前後の月の日も薄く出す)と、その月とこれまでの日数。右に負荷量の3枚(7日間と週ごとの棒・その月・これまで)
+ * - 上の帯を左右に払うと、月をめくる(2026-12-17 ユーザー依頼)。「負荷量 / 28日間」は、表示している月の負荷量に変えた(同じ日のユーザー依頼)
  * - 「今日のトレーニング追加」のボタン
  * - その下に、その日のトレーニング(合計と種目ごとのセット・RM)。左右のスワイプで前の記録へめくる(DayPager。2026-12-16 ユーザー依頼)
  * - 月の見出しを押すと、部位ごとのカレンダー(HistoryView)
  * 乗り物の換算は、さぶろーの換算に置き換える予定(段階6)なので、まだ出さない。
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "../../../core/web/feature-api";
 import { DEFAULT_CATALOG } from "../shared/catalog";
 import type { HomeState } from "../shared/types";
 import { useCatalog } from "./catalog";
 import { DayPager } from "./DayPager";
 import { calendarCells, tons } from "./format";
+import { flipIn, flipOut, reducedMotion, snapBack, usePageSwipe, type FlipDir } from "./pageSwipe";
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
@@ -23,13 +25,13 @@ function shiftMonth(month: string, delta: number): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
-function Calendar({ state, featureId, onMonth }: { state: HomeState; featureId: string; onMonth(month: string): void }) {
+function Calendar({ state, featureId, onMonth }: { state: HomeState; featureId: string; onMonth(dir: FlipDir): void }) {
   const [y, m] = state.month.split("-").map(Number) as [number, number];
   const trained = new Set(state.trainedDates);
   return (
     <section className="training-cal" aria-label="カレンダー">
       <div className="training-cal__head">
-        <button type="button" className="training-cal__nav" onClick={() => onMonth(shiftMonth(state.month, -1))} aria-label="前の月">
+        <button type="button" className="training-cal__nav" onClick={() => onMonth(-1)} aria-label="前の月">
           ‹
         </button>
         <Link href={`/${featureId}/history/?month=${state.month}`} className="training-cal__title" aria-label="部位ごとのカレンダーを開く">
@@ -40,7 +42,7 @@ function Calendar({ state, featureId, onMonth }: { state: HomeState; featureId: 
           type="button"
           className="training-cal__nav"
           disabled={state.month >= state.today.slice(0, 7)}
-          onClick={() => onMonth(shiftMonth(state.month, 1))}
+          onClick={() => onMonth(1)}
           aria-label="次の月"
         >
           ›
@@ -81,7 +83,7 @@ function Calendar({ state, featureId, onMonth }: { state: HomeState; featureId: 
       </div>
       <div className="training-cal__days">
         <div>
-          <span>今月</span>
+          <span>{m}月</span>
           <strong>{state.monthDays}</strong>
           <span>日</span>
         </div>
@@ -114,8 +116,8 @@ function Loads({ state }: { state: HomeState }) {
         </ul>
       </section>
       <section className="training-loadcard">
-        <h3>負荷量 / 28日間</h3>
-        <strong>{tons(state.load28)}</strong>
+        <h3>負荷量 / {Number(state.month.slice(5))}月</h3>
+        <strong>{tons(state.loadMonth)}</strong>
       </section>
       <section className="training-loadcard">
         <h3>これまでの負荷量</h3>
@@ -125,32 +127,112 @@ function Loads({ state }: { state: HomeState }) {
   );
 }
 
-export function HomeView({ apiFetch, featureId }: { apiFetch(path: string, init?: RequestInit): Promise<Response>; featureId: string }) {
+/**
+ * 月をめくる(上の色の帯を払う・‹ › のボタン)。動きはその日のめくりと同じ(pageSwipe.ts)。
+ * 読んだ月はとっておき、前の月は先に読んでおく(めくったとき、すぐ出るように)。
+ */
+function useMonths(apiFetch: ApiFetch, hero: RefObject<HTMLElement | null>) {
   const [month, setMonth] = useState<string | null>(null);
-  const [state, setState] = useState<HomeState | null>(null);
+  const [homes, setHomes] = useState<Map<string, HomeState>>(new Map());
   const [error, setError] = useState<string | null>(null);
-  const catalog = useCatalog(apiFetch).catalog ?? DEFAULT_CATALOG;
-  // ホームの画面のどこから払っても、下のその日のトレーニングがめくれる(2026-12-17 ユーザー依頼)
-  const screen = useRef<HTMLDivElement>(null);
+  const last = useRef<HomeState | null>(null);
+  const enter = useRef<FlipDir | 0>(0);
+  const busy = useRef(false);
+
+  // 読んだ月(effect の依存に入れると、先読みのたびに読み直すので ref でも持つ)
+  const loaded = useRef(homes);
+  loaded.current = homes;
+
+  const fetchHome = useCallback(
+    (m: string | null) =>
+      apiFetch(m ? `/home?month=${m}` : "/home")
+        .then((r) => r.json() as Promise<HomeState>)
+        .then((s) => {
+          setHomes((prev) => new Map(prev).set(s.month, s));
+          return s;
+        }),
+    [apiFetch],
+  );
 
   useEffect(() => {
+    if (month !== null && loaded.current.has(month)) return;
     let alive = true;
-    apiFetch(month ? `/home?month=${month}` : "/home")
-      .then((r) => r.json() as Promise<HomeState>)
-      .then((s) => alive && setState(s))
-      .catch((e: unknown) => alive && setError(e instanceof Error ? e.message : String(e)));
+    setError(null);
+    fetchHome(month)
+      // 最初は今月(サーバーの今日)を読み、その月を表示中にする
+      .then((s) => alive && month === null && setMonth(s.month))
+      .catch((e: unknown) => {
+        if (!alive) return;
+        setError(e instanceof Error ? e.message : String(e));
+        busy.current = false;
+        if (hero.current) snapBack(hero.current);
+        // 読めなかった月から、出ている月に戻す(もう一度めくれるように)
+        if (month !== null && last.current) setMonth(last.current.month);
+      });
     return () => {
       alive = false;
     };
-  }, [apiFetch, month]);
+  }, [month, fetchHome, hero]);
+
+  const state = (month ? homes.get(month) : undefined) ?? last.current;
+  if (state) last.current = state;
+  const current = state?.today.slice(0, 7) ?? null;
+
+  const prevMonth = state ? shiftMonth(state.month, -1) : null;
+  useEffect(() => {
+    if (prevMonth && !loaded.current.has(prevMonth)) fetchHome(prevMonth).catch(() => undefined);
+  }, [prevMonth, fetchHome]);
+
+  const can = (dir: FlipDir) => Boolean(state && current && (dir < 0 || state.month < current));
+  const go = (dir: FlipDir) => {
+    if (busy.current || !state) return;
+    const el = hero.current;
+    if (!can(dir)) {
+      if (el) snapBack(el);
+      return;
+    }
+    const to = shiftMonth(state.month, dir);
+    if (!el || reducedMotion()) {
+      setMonth(to);
+      return;
+    }
+    busy.current = true;
+    enter.current = dir;
+    flipOut(el, dir, () => setMonth(to), () => busy.current);
+  };
+
+  // 次の月が出たら、めくった向きの反対側から入れる
+  const shown = state?.month ?? null;
+  useEffect(() => {
+    const el = hero.current;
+    const dir = enter.current;
+    if (!shown || !el || dir === 0) return;
+    enter.current = 0;
+    busy.current = false;
+    flipIn(el, dir);
+  }, [shown, hero]);
+
+  usePageSwipe({ root: hero, page: hero, can, go, busy: () => busy.current, ignore: ".training-share", ready: state !== null });
+  return { state, error, go };
+}
+
+type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
+
+export function HomeView({ apiFetch, featureId }: { apiFetch: ApiFetch; featureId: string }) {
+  const catalog = useCatalog(apiFetch).catalog ?? DEFAULT_CATALOG;
+  // ホームの画面のどこから払っても、下のその日のトレーニングがめくれる(2026-12-17 ユーザー依頼)。上の色の帯は月をめくる
+  const screen = useRef<HTMLDivElement>(null);
+  const hero = useRef<HTMLDivElement>(null);
+  const { state, error, go } = useMonths(apiFetch, hero);
 
   if (!state) return error ? <p className="message message--error">{error}</p> : <p className="message">読み込み中…</p>;
   return (
     <div ref={screen} className="training-screen training-screen--home">
-      <div className="training-hero">
-        <Calendar state={state} featureId={featureId} onMonth={setMonth} />
+      <div ref={hero} className="training-hero">
+        <Calendar state={state} featureId={featureId} onMonth={go} />
         <Loads state={state} />
       </div>
+      {error && <p className="message message--error">{error}</p>}
       <Link href={`/${featureId}/history/?month=${state.month}`} className="training-home__history">
         部位ごとのカレンダー ›
       </Link>

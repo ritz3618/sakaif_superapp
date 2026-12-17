@@ -6,19 +6,52 @@
  * - 設定で「下の部位で区切る」にした上の部位は、下の部位の見出しで区切って出す(部位全体の種目は見出しなしで先頭)。
  *   種目はいつもすべて出せて、札も付ける(2026-12-16 ユーザー決定)。
  * - 下に「種目を追加」と「部位と種目の設定」。
+ * - 2026-12-17: 「すべて表示」の中で ☆ を押すと、標準で出す種目を選べる(メモの決定「部位ごとに最大10まで」。選び方は Claude の判断)。
  */
 import { useEffect, useState } from "react";
 import { Link } from "../../../core/web/feature-api";
-import { ALL_MAJORS, groupBySubPart } from "../shared/catalog";
-import { majorLabel, parsePartKey, type Exercise, type MajorPartId } from "../shared/exercises";
+import { ALL_MAJORS, groupBySubPart, toggleShown, type Catalog } from "../shared/catalog";
+import { majorLabel, parsePartKey, SHOWN_MAX_PER_PART, type Exercise, type MajorPartId } from "../shared/exercises";
 import type { SelectState } from "../shared/types";
-import { useCatalog } from "./catalog";
+import { sendCatalogChange, useCatalog } from "./catalog";
 import { elapsedLabel } from "./format";
 
 /** 種目に添える下の部位の名前(部位全体は空) */
 export function SubLabel({ exercise }: { exercise: Exercise }) {
   const label = parsePartKey(exercise.part)?.label;
   return label ? <span className="training-sublabel">{label}</span> : null;
+}
+
+/** 標準で出すかの ☆ / ★ */
+function StarButton({
+  catalog,
+  major,
+  exercise,
+  on,
+  disabled,
+  onChange,
+}: {
+  catalog: Catalog;
+  major: MajorPartId;
+  exercise: Exercise;
+  on: boolean;
+  disabled: boolean;
+  onChange(ids: string[]): void;
+}) {
+  const next = toggleShown(catalog, major, exercise.id);
+  return (
+    <button
+      type="button"
+      className={on ? "training-star training-star--on" : "training-star"}
+      aria-pressed={on}
+      aria-label={`${exercise.name}を${on ? "標準で出さない" : "標準で出す"}`}
+      title={next === null ? `標準で出す種目は${SHOWN_MAX_PER_PART}までです` : undefined}
+      disabled={disabled || next === null}
+      onClick={() => next && onChange(next)}
+    >
+      {on ? "★" : "☆"}
+    </button>
+  );
 }
 
 export function SelectView({
@@ -33,7 +66,21 @@ export function SelectView({
   const { catalog, error } = useCatalog(apiFetch);
   const [state, setState] = useState<SelectState | null>(null);
   const [open, setOpen] = useState<Set<MajorPartId>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const now = Date.now();
+
+  const saveShown = async (major: MajorPartId, ids: string[] | null) => {
+    setBusy(true);
+    setSaveError(null);
+    try {
+      await sendCatalogChange(apiFetch, `/shown/${major}`, { method: "PUT", body: JSON.stringify({ ids }) });
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -54,7 +101,9 @@ export function SelectView({
         const all = catalog.exercisesOf(major);
         if (all.length === 0) return null;
         const isOpen = open.has(major);
-        const list = isOpen ? all : catalog.shownOf(major);
+        const shown = catalog.shownOf(major);
+        const shownIds = new Set(shown.map((e) => e.id));
+        const list = isOpen ? all : shown;
         const groups = catalog.isGrouped(major) ? groupBySubPart(catalog, major, list) : [{ part: null, exercises: list }];
         const last = all
           .map((e) => state?.lastDoneAt[e.id])
@@ -75,14 +124,34 @@ export function SelectView({
                   </li>
                 ) : null,
                 ...exercises.map((e) => (
-                  <li key={e.id}>
+                  <li key={e.id} className={isOpen ? "training-part__item training-part__item--star" : "training-part__item"}>
                     <Link href={`/${featureId}/day/${date}/ex/${e.id}/`}>
                       <span>{e.name}</span>
                       <SubLabel exercise={e} />
                     </Link>
+                    {isOpen && (
+                      <StarButton
+                        catalog={catalog}
+                        major={major}
+                        exercise={e}
+                        on={shownIds.has(e.id)}
+                        disabled={busy}
+                        onChange={(ids) => void saveShown(major, ids)}
+                      />
+                    )}
                   </li>
                 )),
               ])}
+              {isOpen && (
+                <li className="training-part__shown">
+                  ★ は「閉じる」で出る種目({shown.length}/{SHOWN_MAX_PER_PART})
+                  {catalog.isShownCustom(major) && (
+                    <button type="button" className="button--secondary button--small" disabled={busy} onClick={() => void saveShown(major, null)}>
+                      初期に戻す
+                    </button>
+                  )}
+                </li>
+              )}
               <li className="training-part__more">
                 <button
                   type="button"
@@ -103,6 +172,7 @@ export function SelectView({
           </section>
         );
       })}
+      {saveError && <p className="message message--error">{saveError}</p>}
       <div className="training-select__actions">
         <Link href={`/${featureId}/day/${date}/add/`} className="training-start">
           ＋ 種目を追加

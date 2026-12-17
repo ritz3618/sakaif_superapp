@@ -15,7 +15,7 @@ import {
   SHOWN_MAX_PER_PART,
   SUB_PARTS,
 } from "../src/features/training/shared/exercises";
-import { ALL_MAJORS, buildCatalog, DEFAULT_CATALOG, EMPTY_CATALOG_DATA, groupBySubPart } from "../src/features/training/shared/catalog";
+import { ALL_MAJORS, buildCatalog, DEFAULT_CATALOG, EMPTY_CATALOG_DATA, groupBySubPart, toggleShown } from "../src/features/training/shared/catalog";
 import {
   dayEnergy,
   estimate1RM,
@@ -24,6 +24,8 @@ import {
   setLoad,
   setsByPart,
   weightForReps,
+  winProgress,
+  winTarget,
   trainingDateFor,
   trainingMinutes,
   trainingSessions,
@@ -185,6 +187,81 @@ describe("推定1RM", () => {
     for (const [w, r, rm] of cases) expect(estimate1RM(w, r)).toBeCloseTo(rm, 1);
     expect(estimate1RM(0, 10)).toBe(0);
     expect(weightForReps(estimate1RM(100, 8), 8)).toBeCloseTo(100);
+  });
+
+  it("今日の勝ち条件: 前回超えは同じ重さで1回多く、自己ベスト更新は要る回数と重さ", () => {
+    const bench = { method: "weight" as const };
+    const last = [
+      { weight: 60, reps: 10, bodyKg: null },
+      { weight: 70.5, reps: 12, bodyKg: null }, // 1RM 91.65(いちばん)
+      { weight: 70.5, reps: 9, bodyKg: null },
+    ];
+    // 自己ベストなし
+    const t0 = winTarget(bench, last, null)!;
+    expect(t0.top).toEqual({ weight: 70.5, reps: 12, oneRm: expect.closeTo(91.65, 2) });
+    expect(t0.beatLastReps).toBe(13);
+    expect(t0.beatBestReps).toBeNull();
+    expect(t0.beatBestWeight).toBeNull();
+    // 自己ベスト 95: 70.5kg なら 14回要る(70.5 × 1.35 = 95.175)。12回を超えるので、回数ではなく重さを上げる
+    const t1 = winTarget(bench, last, 95)!;
+    expect(t1.beatBestReps).toBeNull();
+    // 12回で 95 を超える重さ: 95 / 1.3 = 73.08… → 75kg(バーベル・マシンは 2.5kg 刻みに切り上げ)
+    expect(t1.beatBestWeight).toBe(75);
+    const t2 = winTarget(bench, last, 92)!;
+    expect(t2.beatBestReps).toBeNull(); // 70.5kg で 92 を超えるのは 13回
+    const t2b = winTarget(bench, last, 91)!;
+    expect(t2b.beatBestReps).toBe(12); // 91.65 > 91
+    const t3 = winTarget(bench, [{ weight: 80, reps: 8, bodyKg: null }], 90)!;
+    // 80kg: 9回で 98、…、5回で 90 ちょうど(超えない)、6回で 92
+    expect(t3.beatBestReps).toBe(6);
+    // ちょうど刻みの重さで並ぶときは、もう一刻み上げる(90 / 1.2 = 75 → 75 は 90 ちょうどなので 77.5)
+    expect(t3.beatBestWeight).toBe(77.5);
+    // ダンベル(両手の合計)は 2kg 刻み: 90 / 1.2 = 75 → 76
+    expect(winTarget({ method: "dumbbell" }, [{ weight: 60, reps: 8, bodyKg: null }], 90)!.beatBestWeight).toBe(76);
+    // 回数の無いセットだけなら、勝ち条件なし
+    expect(winTarget(bench, [{ weight: 80, reps: null, bodyKg: null }], 90)).toBeNull();
+
+    // 今日の進み具合
+    expect(winProgress(bench, [{ weight: 70.5, reps: 13, bodyKg: null }], t1)).toEqual({ last: true, best: false });
+    expect(winProgress(bench, [{ weight: 75, reps: 12, bodyKg: null }], t1)).toEqual({ last: true, best: true });
+    expect(winProgress(bench, [{ weight: 70.5, reps: 12, bodyKg: null }], t1)).toEqual({ last: false, best: false });
+    expect(winProgress(bench, [{ weight: 70.5, reps: null, bodyKg: null }], t1)).toEqual({ last: false, best: false });
+  });
+
+  it("今日の勝ち条件: 自重は体重込みで回数を出し、重さは出さない。時間の種目は秒数 + 1", () => {
+    const pullUp = { method: "bodyweight" as const, bodyFactor: 1 };
+    const t = winTarget(pullUp, [{ weight: 10, reps: 8, bodyKg: 70 }], 100)!;
+    // 80kg × (1 + r/40) > 100 → r = 11(99 は届かず、11回で 102)
+    expect(t.beatBestReps).toBe(11);
+    expect(t.beatBestWeight).toBeNull();
+    const plank = { method: "time" as const };
+    const tp = winTarget(plank, [{ weight: null, reps: 60, bodyKg: null }, { weight: null, reps: 45, bodyKg: null }], null)!;
+    expect(tp.top.reps).toBe(60);
+    expect(tp.beatLastReps).toBe(61);
+    expect(winProgress(plank, [{ weight: null, reps: 61, bodyKg: null }], tp).last).toBe(true);
+    expect(winProgress(plank, [{ weight: null, reps: 60, bodyKg: null }], tp).last).toBe(false);
+  });
+
+  it("標準で出す種目: 選ぶと、その順で出る。足すのは最後。10を超えられない", () => {
+    const cat = buildCatalog({ ...EMPTY_CATALOG_DATA, shown: { chest: ["dumbbell_press", "bench_press"] } });
+    expect(cat.shownOf("chest").map((e) => e.id)).toEqual(["dumbbell_press", "bench_press"]);
+    expect(cat.isShownCustom("chest")).toBe(true);
+    expect(cat.isShownCustom("back")).toBe(false);
+    expect(toggleShown(cat, "chest", "bench_press")).toEqual(["dumbbell_press"]);
+    expect(toggleShown(cat, "chest", "pec_fly_machine")).toEqual(["dumbbell_press", "bench_press", "pec_fly_machine"]);
+    // ほかの部位に移した種目は出さない
+    const moved = buildCatalog({ ...EMPTY_CATALOG_DATA, overrides: { bench_press: "arms" }, shown: { chest: ["dumbbell_press", "bench_press"] } });
+    expect(moved.shownOf("chest").map((e) => e.id)).toEqual(["dumbbell_press"]);
+    const ten = DEFAULT_CATALOG.exercisesOf("chest").slice(0, 10).map((e) => e.id);
+    const full = buildCatalog({ ...EMPTY_CATALOG_DATA, shown: { chest: ten } });
+    const other = DEFAULT_CATALOG.exercisesOf("chest")[10]!.id;
+    expect(toggleShown(full, "chest", other)).toBeNull();
+    expect(toggleShown(full, "chest", ten[0]!)).toHaveLength(9);
+  });
+
+  it("RM の早見表は 1RM の逆(1回は 1RM そのもの)", () => {
+    expect(weightForReps(100, 1)).toBe(100);
+    expect(weightForReps(130, 12)).toBeCloseTo(100);
   });
 
   it("1回だけのセットは重さそのもの(今のアプリと同じ)", () => {
