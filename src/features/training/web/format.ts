@@ -29,6 +29,12 @@ export function addLabel(date: string, today: string): string {
   return `＋ ${year}${d.getUTCMonth() + 1}月${d.getUTCDate()}日(${"日月火水木金土"[d.getUTCDay()]})のトレーニングを登録`;
 }
 
+/** 0時を過ぎても続けているトレーニングのボタンの文字(2026-12-17) */
+export function continueLabel(date: string): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  return `＋ ${d.getUTCMonth() + 1}月${d.getUTCDate()}日(${"日月火水木金土"[d.getUTCDay()]})のトレーニングを続ける`;
+}
+
 /** 前回からの経過(2日22時間前・3時間前・たった今) */
 export function elapsedLabel(iso: string | undefined, now: number): string {
   if (!iso) return "記録なし";

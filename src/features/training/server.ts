@@ -10,6 +10,7 @@
  * セットを足す・直す・消すと、その日の時間とメッツを共通データに書く(サカミルが消費カロリーに使う)。
  * 種目の部位を変えると、その種目をやった日を書き直す。数え方の版(ENERGY_VERSION)が変わったら、ホームを開いたときにすべての日を書き直す。
  */
+import { runDueReminder } from "./server/due";
 import { cancelFeatureTimer, defineFeatureServer, featureContext, jstDate, scheduleFeatureTimer } from "../../core/server/feature-api";
 import { messages } from "./messages";
 import { CUSTOM_NAME_MAX, findBuiltinExercise, isMajorPart, isRecordMethod, parsePartKey, SHOWN_MAX_PER_PART, type MajorPartId } from "./shared/exercises";
@@ -42,6 +43,9 @@ import {
   writeDaySummary,
   type CustomExerciseInput,
   type SetInputBody,
+  cleanTag,
+  setDayTag,
+  TAG_MAX,
 } from "./server/service";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -137,6 +141,12 @@ function readImportDays(v: unknown, known: (id: string) => boolean): ImportDay[]
 
 export default defineFeatureServer({
   messages,
+  // 「そろそろ」の通知(1日1回。server/due.ts)
+  scheduled: {
+    async run(ctx) {
+      await runDueReminder(ctx);
+    },
+  },
   routes(app) {
     app.get("/home", async (c) => {
       const today = jstDate(new Date());
@@ -173,8 +183,23 @@ export default defineFeatureServer({
       const cat = await loadCatalog(ctx);
       const date = c.req.param("date");
       const exercise = cat.find(c.req.param("exerciseId"));
-      if (!DATE.test(date) || !exercise) return c.json({ error: "日付か種目が違います" }, 400);
-      return c.json(await buildExercise(ctx, cat, date, exercise));
+      const tag = cleanTag(c.req.query("tag") ?? null);
+      if (!DATE.test(date) || !exercise || tag === undefined) return c.json({ error: "日付か種目が違います" }, 400);
+      return c.json(await buildExercise(ctx, cat, date, exercise, tag));
+    });
+
+    // その日のその種目のタグを変える(セットがあれば、全部のセットを変える。無ければ、比べる相手だけ変えて返す)
+    app.put("/tag", async (c) => {
+      const ctx = featureContext(c);
+      const cat = await loadCatalog(ctx);
+      const b = await body(c);
+      const date = String(b.date ?? "");
+      const exercise = cat.find(String(b.exerciseId ?? ""));
+      const tag = cleanTag(b.tag ?? null);
+      if (!DATE.test(date) || !exercise) return c.json({ error: "入力が違います" }, 400);
+      if (tag === undefined) return c.json({ error: `タグは${TAG_MAX}文字までです` }, 400);
+      await setDayTag(ctx, date, exercise.id, tag);
+      return c.json(await buildExercise(ctx, cat, date, exercise, tag));
     });
 
     app.post("/sets", async (c) => {
@@ -184,8 +209,9 @@ export default defineFeatureServer({
       const date = String(b.date ?? "");
       const exercise = cat.find(String(b.exerciseId ?? ""));
       const input = readInput(b);
-      if (!DATE.test(date) || !exercise || !input) return c.json({ error: "入力が違います" }, 400);
-      await addSet(ctx, date, exercise, { weight: input.weight ?? null, reps: input.reps ?? null, restSeconds: input.restSeconds ?? null });
+      const tag = cleanTag(b.tag ?? null);
+      if (!DATE.test(date) || !exercise || !input || tag === undefined) return c.json({ error: "入力が違います" }, 400);
+      await addSet(ctx, date, exercise, { weight: input.weight ?? null, reps: input.reps ?? null, restSeconds: input.restSeconds ?? null }, tag);
       await writeDaySummary(ctx, cat, date);
       return c.json(await buildExercise(ctx, cat, date, exercise));
     });
@@ -220,8 +246,9 @@ export default defineFeatureServer({
       const b = await body(c);
       const date = String(b.date ?? "");
       const exercise = cat.find(String(b.exerciseId ?? ""));
-      if (!DATE.test(date) || !exercise) return c.json({ error: "入力が違います" }, 400);
-      await copyLast(ctx, cat, date, exercise);
+      const tag = cleanTag(b.tag ?? null);
+      if (!DATE.test(date) || !exercise || tag === undefined) return c.json({ error: "入力が違います" }, 400);
+      await copyLast(ctx, cat, date, exercise, tag);
       return c.json(await buildExercise(ctx, cat, date, exercise));
     });
 

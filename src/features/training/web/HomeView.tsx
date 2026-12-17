@@ -15,7 +15,7 @@ import { DEFAULT_CATALOG } from "../shared/catalog";
 import type { HomeState } from "../shared/types";
 import { useCatalog } from "./catalog";
 import { DayPager } from "./DayPager";
-import { addLabel, calendarCells, tons } from "./format";
+import { addLabel, calendarCells, continueLabel, tons } from "./format";
 import { flipIn, flipOut, reducedMotion, snapBack, usePageSwipe, type FlipDir } from "./pageSwipe";
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -228,6 +228,10 @@ export function HomeView({ apiFetch, featureId }: { apiFetch: ApiFetch; featureI
   const [pagerDate, setPagerDate] = useState<string | null>(null);
 
   if (!state) return error ? <p className="message message--error">{error}</p> : <p className="message">読み込み中…</p>;
+  // 下のページが今日のとき: 0時をまたいで続けているなら、前の日に足す(2026-12-17)
+  const onToday = !pagerDate || pagerDate === state.today;
+  const continuing = onToday && state.activeDate !== state.today;
+  const target = onToday ? state.activeDate : pagerDate;
   return (
     <div ref={screen} className="training-screen training-screen--home">
       <div ref={hero} className="training-hero">
@@ -239,10 +243,10 @@ export function HomeView({ apiFetch, featureId }: { apiFetch: ApiFetch; featureI
         部位ごとのカレンダー ›
       </Link>
       <Link
-        href={`/${featureId}/day/${pagerDate ?? state.today}/select/`}
-        className={pagerDate && pagerDate !== state.today ? "training-start training-start--past" : "training-start"}
+        href={`/${featureId}/day/${target}/select/`}
+        className={onToday ? "training-start" : "training-start training-start--past"}
       >
-        {addLabel(pagerDate ?? state.today, state.today)}
+        {continuing ? continueLabel(state.activeDate) : addLabel(target, state.today)}
       </Link>
       <DayPager apiFetch={apiFetch} featureId={featureId} today={state.today} catalog={catalog} swipeRoot={screen} onDate={setPagerDate} />
     </div>
