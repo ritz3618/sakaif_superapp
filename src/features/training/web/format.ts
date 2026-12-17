@@ -5,7 +5,12 @@ import { addDays } from "../../../core/shared/time";
 export function calendarCells(month: string): string[] {
   const first = `${month}-01`;
   const start = addDays(first, -new Date(`${first}T00:00:00Z`).getUTCDay());
-  return Array.from({ length: 42 }, (_, i) => addDays(start, i));
+  // 月の最後の日を含む週の土曜まで(PR #93。ユーザー依頼。前は6週の42マスで、翌月の2週目まで出ていた)
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  const last = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  const end = addDays(last, 6 - new Date(`${last}T00:00:00Z`).getUTCDay());
+  const days = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) + 1;
+  return Array.from({ length: days }, (_, i) => addDays(start, i));
 }
 
 /** 負荷量(kg)を t で(小数2桁) */
@@ -33,17 +38,6 @@ export function addLabel(date: string, today: string): string {
 export function continueLabel(date: string): string {
   const d = new Date(`${date}T00:00:00Z`);
   return `＋ ${d.getUTCMonth() + 1}月${d.getUTCDate()}日(${"日月火水木金土"[d.getUTCDay()]})のトレーニングを続ける`;
-}
-
-/** 前回からの経過(2日22時間前・3時間前・たった今) */
-export function elapsedLabel(iso: string | undefined, now: number): string {
-  if (!iso) return "記録なし";
-  const ms = Math.max(0, now - Date.parse(iso));
-  const hours = Math.floor(ms / 3_600_000);
-  const days = Math.floor(hours / 24);
-  if (days > 0) return `${days}日${hours % 24}時間前`;
-  if (hours > 0) return `${hours}時間前`;
-  return "たった今";
 }
 
 /** 重さ(小数があれば1桁まで) */

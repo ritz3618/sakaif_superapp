@@ -8,7 +8,7 @@
 import { addDays, jstDate, nowIso, type FeatureRequestContext } from "../../../core/server/feature-api";
 import { ALL_MAJORS, buildCatalog, type Catalog, type CatalogData } from "../shared/catalog";
 import { dayEnergy, estimate1RM, liftedWeight, oneRmTrend, RM_MAX_REPS, setLoad, trainingDateFor, type EnergySet } from "../shared/calc";
-import { DEFAULT_TIMER_BUTTONS, isRecordMethod, parsePartKey, type Exercise, type MajorPartId } from "../shared/exercises";
+import { DEFAULT_TIMER_BUTTONS, isRecordMethod, parsePartKey, parseTargetOverrides, type Exercise, type MajorPartId, type TargetOverrides } from "../shared/exercises";
 import type { DayState, ExerciseState, HistoryState, HomeState, ImportDay, ImportResult, MaxRecord, RestAlert, SelectState, TrainingSet } from "../shared/types";
 
 /** サカミルの体重の出どころと種類(共通メモの取り決め。サカミルのコードは読み込めないので、ここに書く) */
@@ -128,9 +128,12 @@ export function weekStart(date: string): string {
   return addDays(date, -day);
 }
 
+/** ホームの週ごとの負荷量の棒の数(今週から4週前まで。PR #93 で 5週前をやめた。ユーザー依頼) */
+export const HOME_WEEKS = 5;
+
 export async function buildHome(ctx: FeatureRequestContext, today: string, month: string): Promise<Omit<HomeState, "saburoKg" | "phase">> {
-  const from42 = addDays(weekStart(today), -35);
-  const [monthRows, recentRows, total, latest] = await Promise.all([
+  const from42 = addDays(weekStart(today), -7 * (HOME_WEEKS - 1));
+  const [monthRows, recentRows, total, latest, activity] = await Promise.all([
     ctx.db
       .prepare("SELECT date, SUM(load) AS load FROM training_sets WHERE user_id = ? AND date >= ? AND date < ? AND reps IS NOT NULL GROUP BY date ORDER BY date")
       .bind(ctx.user.id, `${month}-01`, `${month}-32`)
@@ -148,11 +151,13 @@ export async function buildHome(ctx: FeatureRequestContext, today: string, month
       .prepare("SELECT date, done_at FROM training_sets WHERE user_id = ? AND date >= ? AND done_at IS NOT NULL ORDER BY done_at DESC LIMIT 1")
       .bind(ctx.user.id, addDays(today, -1))
       .first<{ date: string; done_at: string }>(),
+    // 部位の状況(PR #93): 今日までの7日間のセット数と、最後にやった日
+    exerciseActivity(ctx.db, ctx.user.id, today),
   ]);
   const byDate = new Map(recentRows.results.map((r) => [r.date, r.load ?? 0]));
   const sumSince = (from: string) => [...byDate].filter(([d]) => d >= from).reduce((s, [, v]) => s + v, 0);
   const thisWeek = weekStart(today);
-  const weeks = Array.from({ length: 6 }, (_, i) => {
+  const weeks = Array.from({ length: HOME_WEEKS }, (_, i) => {
     const start = addDays(thisWeek, -7 * i);
     const end = addDays(start, 7);
     return { start, load: [...byDate].filter(([d]) => d >= start && d < end).reduce((s, [, v]) => s + v, 0) };
@@ -170,6 +175,8 @@ export async function buildHome(ctx: FeatureRequestContext, today: string, month
     weeks,
     monthDays: trainedDates.length,
     totalDays: total?.days ?? 0,
+    lastDates: activity.lastDates,
+    weekSets: activity.weekSets,
   };
 }
 
@@ -293,20 +300,8 @@ export async function buildHistory(ctx: FeatureRequestContext, today: string, mo
 // ---- 種目の選択 ----
 
 export async function buildSelect(ctx: FeatureRequestContext, date: string): Promise<SelectState> {
-  const [rows, activity] = await Promise.all([
-    ctx.db
-      .prepare("SELECT exercise_id, MAX(date) AS date, MAX(done_at) AS last FROM training_sets WHERE user_id = ? AND reps IS NOT NULL GROUP BY exercise_id")
-      .bind(ctx.user.id)
-      .all<{ exercise_id: string; date: string; last: string | null }>(),
-    exerciseActivity(ctx.db, ctx.user.id, date),
-  ]);
-  // 取り込んだ過去の記録には時刻が無いので、その日の昼にする
-  const lastOf = (r: { date: string; last: string | null }) => (r.last && jstDate(new Date(r.last)) >= r.date ? r.last : new Date(`${r.date}T12:00:00+09:00`).toISOString());
-  return {
-    date,
-    lastDoneAt: Object.fromEntries(rows.results.map((r) => [r.exercise_id, lastOf(r)])),
-    ...activity,
-  };
+  // 見出しの経過も日付で数える(PR #93)ので、最後にやった日(lastDates)だけ返す
+  return { date, ...(await exerciseActivity(ctx.db, ctx.user.id, date)) };
 }
 
 /** 部位の充電メーター(段階4)に使う、種目ごとの、その日までの最後の日と、その日までの7日間のセット数 */
@@ -534,7 +529,32 @@ export async function loadCatalogDataOf(db: D1Database, userId: number): Promise
         .map((r) => [r.key, parseIdList(r.value)])
         .filter(([, ids]) => ids !== null),
     ) as NonNullable<CatalogData["shown"]>,
+    ...targetsOf(prefRows.find((r) => r.kind === "meta" && r.key === "targets")?.value),
   };
+}
+
+function targetsOf(value: string | undefined): Pick<CatalogData, "targets"> {
+  if (!value) return {};
+  try {
+    const t = parseTargetOverrides(JSON.parse(value));
+    return t ? { targets: t } : {};
+  } catch {
+    return {};
+  }
+}
+
+/** 部位の目標を保存する(2026-12-17 PR #93。null なら初期値に戻す)。kind 'meta'、key 'targets' に、変えたところだけ */
+export async function setTargets(ctx: FeatureRequestContext, targets: TargetOverrides | null): Promise<void> {
+  if (targets === null) {
+    await ctx.db.prepare("DELETE FROM training_prefs WHERE user_id = ? AND kind = 'meta' AND key = 'targets'").bind(ctx.user.id).run();
+    return;
+  }
+  await ctx.db
+    .prepare(
+      "INSERT INTO training_prefs (user_id, kind, key, value, updated_at) VALUES (?, 'meta', 'targets', ?, ?) ON CONFLICT (user_id, kind, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(ctx.user.id, JSON.stringify(targets), nowIso())
+    .run();
 }
 
 function parseIdList(value: string): string[] | null {

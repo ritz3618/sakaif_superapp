@@ -10,15 +10,19 @@
  * 2026-12-17(PR #91。段階6・7): 負荷量の下に「さぶろー何頭分」、これまでの下に富士山換算(乗り物の換算の代わり。メモの決定)。
  * 2026-12-17(PR #92): 富士山は分かりにくいので、これまでもさぶろー何頭分に(ユーザー決定)。
  *   リンクの行に「分析」「定点写真」を足し、今の期(減量期 3週目など)と大会までの日数を出す
+ * 2026-12-17(PR #93。ユーザー依頼): 部位の状況(目標のある部位ごとの、7日間のセット数と目標・何日前・そろそろ)を足した。
+ *   そのぶん、カレンダーは月の最後の日を含む週まで(翌月の2週目は出さない)、週ごとの負荷量は4週前まで(5週前をやめた)。
+ *   今の期には何日目かも添える(「増量期 19週目(127日目)」)
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "../../../core/web/feature-api";
-import { DEFAULT_CATALOG } from "../shared/catalog";
+import { DEFAULT_CATALOG, partCharges, type Catalog } from "../shared/catalog";
 import type { HomeState } from "../shared/types";
 import { useCatalog } from "./catalog";
 import { DayPager } from "./DayPager";
 import { saburoLabel } from "../shared/analysis";
 import { phaseText } from "./AnalysisView";
+import { ChargeRows } from "./SelectView";
 import { addLabel, calendarCells, continueLabel, tons } from "./format";
 import { flipIn, flipOut, reducedMotion, snapBack, usePageSwipe, type FlipDir } from "./pageSwipe";
 
@@ -226,6 +230,27 @@ function useMonths(apiFetch: ApiFetch, hero: RefObject<HTMLElement | null>) {
 
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
 
+/** 部位の状況(PR #93。ユーザー依頼)。今日までの7日間で数える。目標は設定の「部位の目標」 */
+function PartStatus({ state, catalog, featureId }: { state: HomeState; catalog: Catalog; featureId: string }) {
+  const charges = partCharges(catalog, state.today, state.weekSets, state.lastDates);
+  if (charges.length === 0) return null;
+  const due = charges.filter((c) => c.due).length;
+  return (
+    <section className="training-status" aria-label="部位の状況">
+      <div className="training-status__head">
+        <h3>部位の状況</h3>
+        <span className="note">
+          7日間のセット数{due > 0 && `・そろそろ ${due}`}
+        </span>
+        <Link href={`/${featureId}/settings/`} className="training-status__edit">
+          目標 ›
+        </Link>
+      </div>
+      <ChargeRows charges={charges} withAgo />
+    </section>
+  );
+}
+
 export function HomeView({ apiFetch, featureId }: { apiFetch: ApiFetch; featureId: string }) {
   const catalog = useCatalog(apiFetch).catalog ?? DEFAULT_CATALOG;
   // ホームの画面のどこから払っても、下のその日のトレーニングがめくれる(2026-12-17 ユーザー依頼)。上の色の帯は月をめくる
@@ -271,6 +296,7 @@ export function HomeView({ apiFetch, featureId }: { apiFetch: ApiFetch; featureI
           </Link>
         </span>
       </div>
+      <PartStatus state={state} catalog={catalog} featureId={featureId} />
       <Link
         href={`/${featureId}/day/${target}/select/`}
         className={onToday ? "training-start" : "training-start training-start--past"}

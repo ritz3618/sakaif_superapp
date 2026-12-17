@@ -7,16 +7,17 @@
  *   種目はいつもすべて出せて、札も付ける(2026-12-16 ユーザー決定)。
  * - 下に「種目を追加」と「部位と種目の設定」。
  * - 2026-12-17: 部位の見出しの下に、充電メーター(段階4)。目標のある部位ごとに、7日間のセット数と目標、最後からの日数と「そろそろ」。
+ * - 2026-12-17(PR #93): 見出しの「前回からの経過」も日付で数える(「2日前」。時刻の「4時間前」はやめた。ユーザー決定)。
  * - 2026-12-17(PR #92): 部位の見出しの下に、下の部位ごとの「何日前」(肩なら 前・横・後ろ それぞれ。ユーザー決定)。
  * - 2026-12-17: 「すべて表示」の中で ☆ を押すと、標準で出す種目を選べる(メモの決定「部位ごとに最大10まで」。選び方は Claude の判断)。
  */
 import { useEffect, useState } from "react";
 import { Link } from "../../../core/web/feature-api";
-import { ALL_MAJORS, daysAgoLabel, groupBySubPart, partCharges, partRecency, toggleShown, type Catalog, type PartCharge } from "../shared/catalog";
+import { ALL_MAJORS, chargeLabel, daysAgoLabel, groupBySubPart, partCharges, partRecency, toggleShown, type Catalog, type PartCharge } from "../shared/catalog";
 import { majorLabel, parsePartKey, SHOWN_MAX_PER_PART, type Exercise, type MajorPartId } from "../shared/exercises";
 import type { SelectState } from "../shared/types";
 import { sendCatalogChange, useCatalog } from "./catalog";
-import { elapsedLabel } from "./format";
+import { daysBetween } from "../shared/analysis";
 
 /** 種目に添える下の部位の名前(部位全体は空) */
 export function SubLabel({ exercise }: { exercise: Exercise }) {
@@ -24,11 +25,14 @@ export function SubLabel({ exercise }: { exercise: Exercise }) {
   return label ? <span className="training-sublabel">{label}</span> : null;
 }
 
-/** 部位の充電メーター(段階4)。7日間のセット数を目標の幅と並べ、最後からの日数で「そろそろ」を出す */
-function ChargeRows({ charges }: { charges: PartCharge[] }) {
+/**
+ * 部位の充電メーター(段階4)。7日間のセット数を目標の幅と並べ、最後からの日数で「そろそろ」を出す。
+ * ホーム(PR #93)では、名前を「肩(横)」の形にし、名前の下に「2日前」を添える(withAgo)。
+ */
+export function ChargeRows({ charges, withAgo = false }: { charges: PartCharge[]; withAgo?: boolean }) {
   if (charges.length === 0) return null;
   return (
-    <ul className="training-charge" aria-label="部位の充電メーター">
+    <ul className={withAgo ? "training-charge training-charge--home" : "training-charge"} aria-label="部位の充電メーター">
       {charges.map((c) => {
         const [lo, hi] = c.weeklySets;
         const scale = Math.max(hi, c.sets7) * 1.15;
@@ -36,7 +40,14 @@ function ChargeRows({ charges }: { charges: PartCharge[] }) {
         const status = c.daysSince === null ? "記録なし" : c.due ? "そろそろ" : `あと${c.intervalDays - c.daysSince}日`;
         return (
           <li key={c.key} className="training-charge__row">
-            <span className="training-charge__name">{c.subLabel ?? "全体"}</span>
+            {withAgo ? (
+              <span className="training-charge__name">
+                {chargeLabel(c)}
+                <small>{daysAgoLabel(c.daysSince)}</small>
+              </span>
+            ) : (
+              <span className="training-charge__name">{c.subLabel ?? "全体"}</span>
+            )}
             <span className="training-charge__meter" aria-hidden="true">
               <span className="training-charge__band" style={{ left: pct(lo), width: `calc(${pct(hi)} - ${pct(lo)})` }} />
               <span
@@ -123,7 +134,6 @@ export function SelectView({
   const [open, setOpen] = useState<Set<MajorPartId>>(new Set());
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const now = Date.now();
 
   const saveShown = async (major: MajorPartId, ids: string[] | null) => {
     setBusy(true);
@@ -162,16 +172,17 @@ export function SelectView({
         const shownIds = new Set(shown.map((e) => e.id));
         const list = isOpen ? all : shown;
         const groups = catalog.isGrouped(major) ? groupBySubPart(catalog, major, list) : [{ part: null, exercises: list }];
+        // 見出しも、下の部位の札と同じく日付で数える(PR #93。ユーザー決定。時刻で数えると、過去の日をあとから入れたときに食い違うため)
         const last = all
-          .map((e) => state?.lastDoneAt[e.id])
-          .filter((v): v is string => !!v)
+          .map((e) => state?.lastDates[e.id])
+          .filter((v): v is string => !!v && v <= date)
           .sort()
           .at(-1);
         return (
           <section key={major} className="training-part">
             <h3 className="training-part__head">
               {majorLabel(major)}
-              <span> - {state ? elapsedLabel(last, now) : "…"}</span>
+              <span> - {state ? (last ? daysAgoLabel(daysBetween(last, date)) : "記録なし") : "…"}</span>
             </h3>
             {state && <Recency items={partRecency(catalog, major, date, state.lastDates)} />}
             <ChargeRows charges={charges.filter((c) => c.major === major)} />

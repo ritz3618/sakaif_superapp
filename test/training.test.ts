@@ -14,7 +14,7 @@ import { features } from "../src/features/registry";
 import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 import { weekStart } from "../src/features/training/server/service";
-import type { CatalogData } from "../src/features/training/shared/catalog";
+import { buildCatalog, partCharges, type CatalogData } from "../src/features/training/shared/catalog";
 import type { AnalysisState, DayState, ExerciseState, HistoryState, HomeState, ImportResult, PhotoInfo, SelectState } from "../src/features/training/shared/types";
 import { addLabel, calendarCells, continueLabel } from "../src/features/training/web/format";
 import { createFakeD1 } from "./helpers/fake-d1";
@@ -177,13 +177,13 @@ describe("筋トレ記録", () => {
     expect(oldHome.trainedDates).toContain(added[2]!.date);
     expect(home.loadTotal).toBe(1600);
     expect(home.totalDays).toBe(3);
-    expect(home.weeks).toHaveLength(6);
+    expect(home.weeks).toHaveLength(5);
     expect(home.weeks[0]!.start).toBe(weekStart(today));
     expect(home.weeks[0]!.load).toBe(1000);
     expect(home.trainedDates).toContain(today);
 
     const select = await api<SelectState>(`/select/${today}`);
-    expect(Object.keys(select.lastDoneAt)).toEqual(["barbell_squat"]);
+    expect(Object.keys(select.lastDates)).toEqual(["barbell_squat"]);
   });
 
   it("ホームの登録ボタンは、今日なら「今日」、前の日なら日付(年が違えば年も)", () => {
@@ -192,13 +192,16 @@ describe("筋トレ記録", () => {
     expect(addLabel("2025-12-31", "2026-01-02")).toBe("＋ 2025年12月31日(水)のトレーニングを登録");
   });
 
-  it("カレンダーは月の1日を含む週の日曜から42マス", () => {
+  it("カレンダーは月の1日を含む週の日曜から、最後の日を含む週の土曜まで", () => {
     const cells = calendarCells("2026-12");
-    expect(cells).toHaveLength(42);
+    expect(cells).toHaveLength(35);
     expect(cells[0]).toBe("2026-11-29");
     expect(cells[2]).toBe("2026-12-01");
-    expect(cells[41]).toBe("2027-01-09");
+    expect(cells.at(-1)).toBe("2027-01-02");
     expect(calendarCells("2026-11")[0]).toBe("2026-11-01");
+    expect(calendarCells("2026-11").at(-1)).toBe("2026-12-05");
+    // 2026年2月は日曜に始まり土曜に終わるので4週
+    expect(calendarCells("2026-02")).toHaveLength(28);
   });
 
   it("週の初めは日曜", () => {
@@ -284,6 +287,21 @@ describe("筋トレ記録", () => {
     expect((await api<CatalogData>("/catalog")).shown).toEqual({ chest: ["dumbbell_press", "bench_press"] });
     r = await api<{ catalog: CatalogData }>("/shown/chest", "PUT", { ids: null });
     expect(r.catalog.shown).toEqual({});
+  });
+
+  it("部位の目標: 保存すると、種目の一覧とホームの部位の状況に入る。誤った値は 400。初期値に戻せる(PR #93)", async () => {
+    const { api } = await setup();
+    const today = jstDate(new Date());
+    await api("/sets", "POST", { date: today, exerciseId: "machine_shoulder_press", weight: 40, reps: 10 });
+    const targets = { split: { shoulders: false }, values: { shoulders: { on: true, intervalDays: 2, weeklySets: [10, 20] } } };
+    let r = await api<{ catalog: CatalogData }>("/targets", "PUT", { targets });
+    expect(r.catalog.targets).toEqual(targets);
+    const home = await api<HomeState>("/home");
+    const charges = partCharges(buildCatalog(r.catalog), home.today, home.weekSets, home.lastDates);
+    expect(charges.find((c) => c.key === "shoulders")).toMatchObject({ sets7: 1, daysSince: 0, due: false });
+    await expect(api("/targets", "PUT", { targets: { values: { shoulders: { on: true, intervalDays: 2, weeklySets: [30, 20] } } } })).rejects.toThrow("400");
+    r = await api<{ catalog: CatalogData }>("/targets", "PUT", { targets: null });
+    expect(r.catalog.targets).toBeUndefined();
   });
 
   it("種目の画面: この日より前の自己ベスト(勝ち条件用)と、休憩の秒数のボタン(設定)", async () => {
@@ -424,7 +442,7 @@ describe("筋トレ記録", () => {
 
     a = await api<AnalysisState>("/phases", "PUT", { start: addDays(today, -14), kind: "cut" });
     expect(a.phases).toEqual([{ start: addDays(today, -14), kind: "cut" }]);
-    expect(a.phase).toMatchObject({ tone: "cut", inferred: false, week: 3 });
+    expect(a.phase).toMatchObject({ tone: "cut", inferred: false, week: 3, day: 15 });
     expect(a.cut).toEqual({ start: addDays(today, -14), inferred: false });
     a = await api<AnalysisState>("/contest", "PUT", { date: addDays(today, 30) });
     expect(a.phase.daysToContest).toBe(30);
@@ -484,9 +502,9 @@ describe("筋トレ記録", () => {
     await api("/parts/pull_up", "PUT", { part: null });
     expect((await daySummary("2025-07-24"))!.mets).toBeCloseTo((2 * 280 * 5 + 2 * 160 * 4) / (2 * 280 + 2 * 160), 2);
 
-    // 種目の選択の経過は、時刻が無ければその日の昼
+    // 種目の選択の経過は、日付で数える(取り込んだ記録には時刻が無い)
     const select = await api<SelectState>("/select/2025-07-30");
-    expect(select.lastDoneAt.pull_up).toBe(new Date("2025-07-24T12:00:00+09:00").toISOString());
+    expect(select.lastDates.pull_up).toBe("2025-07-24");
 
     // 入れ直すと、前に取り込んだ分は消える(手で入れた記録は残る)
     r = await api<ImportResult>("/import", "POST", { reset: true, days: [days[0]!] });

@@ -45,10 +45,13 @@ export interface HomeState {
   load7: number;
   loadMonth: number;
   loadTotal: number;
-  /** 今週から5週前まで(今週が先頭) */
+  /** 今週から4週前まで(今週が先頭。PR #93 で 5週前をやめた) */
   weeks: WeekLoad[];
   monthDays: number;
   totalDays: number;
+  /** 部位の状況(PR #93): 種目ごとの、今日までで最後にやった日と、今日までの7日間のセット数 */
+  lastDates: Record<string, string>;
+  weekSets: Record<string, number>;
   /** さぶろーの体重(kg。設定。負荷量の換算に使う) */
   saburoKg: number;
   /** 今の期と大会までの日数 */
@@ -63,6 +66,8 @@ export interface PhaseInfo {
   /** 本人の期分けの、今の期の始まりと何週目か */
   start: string | null;
   week: number | null;
+  /** 今の期の何日目か(始まる日が1日目。PR #93) */
+  day: number | null;
   contest: string | null;
   daysToContest: number | null;
 }
@@ -126,8 +131,6 @@ export interface DayState {
 
 export interface SelectState {
   date: string;
-  /** 種目ごとの、最後に回数を入れた時刻 */
-  lastDoneAt: Record<string, string>;
   /** 種目ごとの、この日までで最後にやった日(部位の充電メーター) */
   lastDates: Record<string, string>;
   /** 種目ごとの、この日までの7日間のセット数(部位の充電メーター。0 の種目は入れない) */

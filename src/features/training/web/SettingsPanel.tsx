@@ -2,12 +2,27 @@
  * 筋トレ記録の設定画面に足す欄(2026-12-16)。
  * - 下の部位で区切る: 上の部位ごとに、種目の選択を下の部位で区切って出すかを選ぶ(ユーザー決定。PR #84 の「部位の表示」から変えた)。
  * - 自分で足した種目: 直す・消す(記録がある種目は消せない)。
+ * - 部位の目標(2026-12-17 PR #93。ユーザー決定): 上の部位ごとに、全体で1つか下の部位ごとか、出すか、間隔の目安と7日間のセット数。初期値は PR #92 までの値。
  * - 過去の記録の取り込み: 今のアプリ(筋トレMEMO)の記録を、Claude が作ったファイルから読み込む。
  */
 import { useState } from "react";
 import type { FeatureScreenProps } from "../../../core/web/feature-api";
 import { ALL_MAJORS, type Catalog } from "../shared/catalog";
-import { MAJOR_PARTS, partLabel, RECORD_METHODS, type Exercise, type MajorPartId } from "../shared/exercises";
+import {
+  DEFAULT_TARGETS,
+  MAJOR_PARTS,
+  parseTargetValue,
+  partLabel,
+  RECORD_METHODS,
+  SUB_PARTS,
+  TARGET_INTERVAL_RANGE,
+  TARGET_SETS_RANGE,
+  type Exercise,
+  type MajorPartId,
+  type TargetOverrides,
+  type TargetPrefs,
+  type TargetValue,
+} from "../shared/exercises";
 import { ExerciseForm } from "./AddExerciseView";
 import { sendCatalogChange, useCatalog } from "./catalog";
 import { ImportPanel } from "./ImportPanel";
@@ -47,6 +62,149 @@ function PartGrouping({ apiFetch, catalog }: { apiFetch: ApiFetch; catalog: Cata
         ))}
       </div>
       {error && <p className="message message--error">{error}</p>}
+    </section>
+  );
+}
+
+/** 入力中の1行(数字は文字のまま持つ) */
+interface DraftRow {
+  on: boolean;
+  interval: string;
+  lo: string;
+  hi: string;
+}
+type Draft = { split: Record<MajorPartId, boolean>; rows: Record<string, DraftRow> };
+
+const toDraft = (p: TargetPrefs): Draft => ({
+  split: { ...p.split },
+  rows: Object.fromEntries(
+    Object.entries(p.values).map(([k, v]) => [k, { on: v.on, interval: String(v.intervalDays), lo: String(v.weeklySets[0]), hi: String(v.weeklySets[1]) }]),
+  ),
+});
+
+const sameValue = (a: TargetValue, b: TargetValue) =>
+  a.on === b.on && a.intervalDays === b.intervalDays && a.weeklySets[0] === b.weeklySets[0] && a.weeklySets[1] === b.weeklySets[1];
+
+/** 入力から、初期値と違うところだけを作る。数字が違えば、その部位の名前を返す */
+function draftToOverrides(d: Draft): TargetOverrides | { bad: string } {
+  const split: Partial<Record<MajorPartId, boolean>> = {};
+  for (const m of MAJOR_PARTS) if (d.split[m.id] !== DEFAULT_TARGETS.split[m.id]) split[m.id] = d.split[m.id];
+  const values: Record<string, TargetValue> = {};
+  for (const [k, r] of Object.entries(d.rows)) {
+    const v = parseTargetValue({ on: r.on, intervalDays: Number(r.interval), weeklySets: [Number(r.lo), Number(r.hi)] });
+    if (!v) return { bad: targetName(k) };
+    if (!sameValue(v, DEFAULT_TARGETS.values[k]!)) values[k] = v;
+  }
+  return { split, values };
+}
+
+function targetName(key: string): string {
+  const major = MAJOR_PARTS.find((m) => m.id === key);
+  if (major) return `${major.label}(全体)`;
+  const sub = SUB_PARTS.find((p) => p.id === key)!;
+  return `${MAJOR_PARTS.find((m) => m.id === sub.major)!.label}(${sub.label})`;
+}
+
+/**
+ * 部位の目標(2026-12-17 PR #93。ユーザー決定「分けて出すか、まとめて出すかと、セット数の幅を設定から」「間隔の目安も設定から」)。
+ * 種目の選択の充電メーター、ホームの部位の状況、週のセット数のグラフ、「そろそろ」の通知に使う。
+ */
+function TargetSettings({ apiFetch, catalog }: { apiFetch: ApiFetch; catalog: Catalog }) {
+  const [draft, setDraft] = useState<Draft>(() => toDraft(catalog.targetPrefs));
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  const setRow = (key: string, patch: Partial<DraftRow>) => setDraft((d) => ({ ...d, rows: { ...d.rows, [key]: { ...d.rows[key]!, ...patch } } }));
+  const send = async (targets: TargetOverrides | null) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await sendCatalogChange(apiFetch, "/targets", { method: "PUT", body: JSON.stringify({ targets }) });
+      if (targets === null) setDraft(toDraft({ ...DEFAULT_TARGETS }));
+      setMessage({ error: false, text: targets === null ? "初期値に戻しました" : "保存しました" });
+    } catch (e) {
+      setMessage({ error: true, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = () => {
+    const o = draftToOverrides(draft);
+    if ("bad" in o) {
+      setMessage({ error: true, text: `${o.bad}の数字を確かめてください(間隔は${TARGET_INTERVAL_RANGE[0]}〜${TARGET_INTERVAL_RANGE[1]}日、セット数は${TARGET_SETS_RANGE[0]}〜${TARGET_SETS_RANGE[1]}で、下限は上限以下)` });
+      return;
+    }
+    void send(o);
+  };
+  const num = (key: string, field: "interval" | "lo" | "hi", label: string) => (
+    <input
+      type="text"
+      inputMode="numeric"
+      className="training-targets__num"
+      aria-label={`${targetName(key)}の${label}`}
+      value={draft.rows[key]![field]}
+      disabled={busy || !draft.rows[key]!.on}
+      onChange={(e) => setRow(key, { [field]: e.target.value.replace(/[^0-9]/g, "").slice(0, 2) })}
+    />
+  );
+  return (
+    <section className="panel">
+      <h3 className="settings-group">部位の目標(自分)</h3>
+      <p className="note">
+        種目の選択とホームの「棒」と「そろそろ」に使います。間隔の目安は、前回からこの日数が過ぎると「そろそろ」。セット数は、その日までの7日間の目標の幅です。
+        「下の部位ごと」にすると、部位全体の種目(例: 背中全体)はどの目標にも数えません。
+      </p>
+      <div className="training-targets__row training-targets__legend" aria-hidden="true">
+        <span>部位</span>
+        <span>間隔の目安</span>
+        <span>7日間のセット数</span>
+      </div>
+      {MAJOR_PARTS.map((m) => {
+        const keys = draft.split[m.id] ? SUB_PARTS.filter((p) => p.major === m.id && p.label !== "").map((p) => p.id) : [m.id];
+        return (
+          <div key={m.id} className="training-targets__major">
+            <div className="training-targets__head">
+              <strong>{m.label}</strong>
+              <label className="training-settings__check">
+                <input
+                  type="checkbox"
+                  checked={draft.split[m.id]}
+                  disabled={busy}
+                  onChange={(e) => setDraft((d) => ({ ...d, split: { ...d.split, [m.id]: e.target.checked } }))}
+                />
+                下の部位ごと
+              </label>
+            </div>
+            <ul className="training-targets__rows">
+              {keys.map((key) => {
+                const sub = SUB_PARTS.find((p) => p.id === key && p.label !== "");
+                return (
+                  <li key={key} className={draft.rows[key]!.on ? "training-targets__row" : "training-targets__row training-targets__row--off"}>
+                    <label className="training-targets__name">
+                      <input type="checkbox" checked={draft.rows[key]!.on} disabled={busy} onChange={(e) => setRow(key, { on: e.target.checked })} />
+                      {sub ? sub.label : "全体"}
+                    </label>
+                    <span className="training-targets__field">
+                      {num(key, "interval", "間隔の目安")}日
+                    </span>
+                    <span className="training-targets__field">
+                      {num(key, "lo", "セット数の下限")}〜{num(key, "hi", "セット数の上限")}セット
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
+      <div className="training-targets__actions">
+        <button type="button" disabled={busy} onClick={save}>
+          保存
+        </button>
+        <button type="button" className="button--secondary" disabled={busy} onClick={() => window.confirm("部位の目標を初期値に戻しますか?") && void send(null)}>
+          初期値に戻す
+        </button>
+      </div>
+      {message && <p className={message.error ? "message message--error" : "message"}>{message.text}</p>}
     </section>
   );
 }
@@ -108,6 +266,7 @@ export function SettingsPanel({ apiFetch }: FeatureScreenProps) {
   return (
     <>
       <PartGrouping apiFetch={apiFetch} catalog={catalog} />
+      <TargetSettings apiFetch={apiFetch} catalog={catalog} />
       <CustomExercises apiFetch={apiFetch} catalog={catalog} />
       <ImportPanel apiFetch={apiFetch} catalog={catalog} />
     </>

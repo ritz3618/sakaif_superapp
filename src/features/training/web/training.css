@@ -1607,7 +1607,9 @@
 
 .training-home__linkrow {
   display: flex;
+  flex-shrink: 0;
   gap: 12px;
+  white-space: nowrap;
 }
 
 .training-home__links .training-home__history {
@@ -1857,4 +1859,139 @@
   align-items: center;
   gap: 4px;
   font-size: var(--font-xs);
+}
+
+/* 部位の目標の設定(PR #93) */
+.training-targets__major {
+  border-top: 1px solid var(--border);
+  padding: 10px 0 6px;
+}
+
+.training-targets__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.training-targets__rows {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.training-targets__row {
+  display: grid;
+  grid-template-columns: minmax(5.5em, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  font-size: 0.9rem;
+}
+
+.training-targets__legend {
+  min-height: 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.training-targets__legend span:not(:first-child) {
+  text-align: center;
+}
+
+.training-targets__row--off .training-targets__field {
+  color: var(--muted);
+}
+
+.training-targets__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.training-targets__field {
+  white-space: nowrap;
+}
+
+.training-targets__num {
+  width: 2.6em;
+  padding: 6px 4px;
+  margin: 0 3px;
+  text-align: center;
+  font-size: 16px;
+}
+
+.training-targets__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* 散布図の説明(PR #93) */
+.training-help h4 {
+  margin: 12px 0 4px;
+  font-size: var(--font-sm, 0.9rem);
+}
+
+.training-help p,
+.training-help ul {
+  margin: 4px 0;
+  font-size: var(--font-sm, 0.9rem);
+  line-height: 1.6;
+}
+
+.training-help ul {
+  padding-left: 1.2em;
+}
+
+/* ホームの部位の状況(PR #93) */
+.training-status {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.training-status__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 14px 0;
+}
+
+.training-status__head h3 {
+  margin: 0;
+  font-size: var(--font-md, 1rem);
+}
+
+.training-status__head .note {
+  flex: 1;
+  margin: 0;
+}
+
+.training-status__edit {
+  font-size: var(--font-sm, 0.9rem);
+}
+
+.training-charge--home {
+  border-bottom: none;
+}
+
+.training-charge--home .training-charge__row {
+  grid-template-columns: 6.6em 1fr 4.4em 4.6em;
+  padding: 3px 0;
+}
+
+.training-charge--home .training-charge__name {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  color: var(--text);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.training-charge--home .training-charge__name small {
+  color: var(--muted);
+  font-size: 0.75rem;
 }

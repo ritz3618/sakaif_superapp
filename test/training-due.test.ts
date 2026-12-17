@@ -28,6 +28,7 @@ async function setup() {
       .run();
   const times: Record<number, string> = {};
   const photoDays: Record<number, string> = {};
+  const offs: Record<number, string[]> = {};
   const sent: NotifyRequest[] = [];
   let outcome: NotifyUserResult["outcome"] = "sent";
   const run = (iso: string) =>
@@ -38,14 +39,18 @@ async function setup() {
       scheduledAt: new Date(iso),
       settings: {
         get: async (_key: string, userId: number) => times[userId] ?? null,
-        getMany: async (keys: string[], userId: number) => ({ dueTime: times[userId] ?? null, photoWeekday: photoDays[userId] ?? null, ...Object.fromEntries(keys.filter((k) => k !== "dueTime" && k !== "photoWeekday").map((k) => [k, null])) }),
+        getMany: async (keys: string[], userId: number) => ({
+          ...Object.fromEntries(keys.map((k) => [k, (offs[userId] ?? []).includes(k) ? false : null])),
+          dueTime: times[userId] ?? null,
+          photoWeekday: photoDays[userId] ?? null,
+        }),
       },
       notify: async (request: NotifyRequest) => {
         sent.push(request);
         return [{ userId: (request.to as number[])[0]!, outcome, sends: [] }];
       },
     } as unknown as FeatureJobContext);
-  return { db, set, times, photoDays, sent, run, setOutcome: (o: NotifyUserResult["outcome"]) => (outcome = o) };
+  return { db, set, times, photoDays, offs, sent, run, setOutcome: (o: NotifyUserResult["outcome"]) => (outcome = o) };
 }
 
 describe("そろそろの部位の通知", () => {
@@ -85,6 +90,45 @@ describe("そろそろの部位の通知", () => {
     expect(sent).toHaveLength(1);
     // 文面の型がある
     expect(messages.part_due.bodies.every((b) => b.includes("{部位}"))).toBe(true);
+  });
+
+  it("新しくそろそろになった部位があるときだけ送り、そのときのそろそろの部位をすべて載せる(PR #93)", async () => {
+    const { set, sent, run } = await setup();
+    await set(1, "2026-12-13", "bench_press");
+    await set(1, "2026-12-13", "dumbbell_lateral_raise");
+    await set(1, "2026-12-16", "barbell_squat");
+    await run("2026-12-17T00:00:00Z");
+    expect(sent).toHaveLength(1);
+    // 次の日も胸と肩(横)はそろそろだが、新しい部位が無いので送らない
+    await run("2026-12-18T00:00:00Z");
+    await run("2026-12-22T00:00:00Z");
+    expect(sent).toHaveLength(1);
+    // 12/23 に脚が新しくそろそろ(7日)。新しい部位が先で、前からの部位も載せる
+    await run("2026-12-23T00:00:00Z");
+    expect(sent).toHaveLength(2);
+    expect((sent[1]!.values as Record<string, string>).部位).toBe("脚・胸・肩(横)");
+    // 胸をやって、また目安(4日)を過ぎたら、胸はもう一度新しくそろそろになる
+    await set(1, "2026-12-24", "bench_press");
+    await run("2026-12-25T00:00:00Z");
+    await run("2026-12-27T00:00:00Z");
+    expect(sent).toHaveLength(2);
+    await run("2026-12-28T00:00:00Z");
+    expect(sent).toHaveLength(3);
+    expect((sent[2]!.values as Record<string, string>).部位).toBe("胸・脚・肩(横)");
+  });
+
+  it("通知の種類ごとにオフにできる(PR #93)", async () => {
+    const { db, set, offs, photoDays, sent, run } = await setup();
+    await db
+      .prepare("INSERT INTO training_prefs (user_id, kind, key, value, updated_at) VALUES (1, 'phase', '2026-12-01', 'cut', ?)")
+      .bind(NOW)
+      .run();
+    await set(1, "2026-11-20", "bench_press", 100, 5);
+    await set(1, "2026-12-12", "bench_press", 94, 5);
+    photoDays[1] = "4";
+    offs[1] = ["notifyDue", "notifyDrop", "notifyPhoto"];
+    await run("2026-12-17T00:00:00Z");
+    expect(sent).toEqual([]);
   });
 
   it("通知を避ける時間帯で保留になったら、次の回にもう一度判定する", async () => {

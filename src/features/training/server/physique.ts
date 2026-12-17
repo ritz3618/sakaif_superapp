@@ -91,6 +91,7 @@ export function phaseInfo(pd: PhaseData, weights: readonly { date: string; kg: n
     inferred: !own,
     start: own?.start ?? null,
     week: own ? Math.floor(daysBetween(own.start, today) / 7) + 1 : null,
+    day: own ? daysBetween(own.start, today) + 1 : null,
     contest: pd.contest,
     daysToContest: daysUntil(today, pd.contest),
   };
