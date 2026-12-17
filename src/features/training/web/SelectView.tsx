@@ -6,11 +6,12 @@
  * - 設定で「下の部位で区切る」にした上の部位は、下の部位の見出しで区切って出す(部位全体の種目は見出しなしで先頭)。
  *   種目はいつもすべて出せて、札も付ける(2026-12-16 ユーザー決定)。
  * - 下に「種目を追加」と「部位と種目の設定」。
+ * - 2026-12-17: 部位の見出しの下に、充電メーター(段階4)。目標のある部位ごとに、7日間のセット数と目標、最後からの日数と「そろそろ」。
  * - 2026-12-17: 「すべて表示」の中で ☆ を押すと、標準で出す種目を選べる(メモの決定「部位ごとに最大10まで」。選び方は Claude の判断)。
  */
 import { useEffect, useState } from "react";
 import { Link } from "../../../core/web/feature-api";
-import { ALL_MAJORS, groupBySubPart, toggleShown, type Catalog } from "../shared/catalog";
+import { ALL_MAJORS, groupBySubPart, partCharges, toggleShown, type Catalog, type PartCharge } from "../shared/catalog";
 import { majorLabel, parsePartKey, SHOWN_MAX_PER_PART, type Exercise, type MajorPartId } from "../shared/exercises";
 import type { SelectState } from "../shared/types";
 import { sendCatalogChange, useCatalog } from "./catalog";
@@ -20,6 +21,43 @@ import { elapsedLabel } from "./format";
 export function SubLabel({ exercise }: { exercise: Exercise }) {
   const label = parsePartKey(exercise.part)?.label;
   return label ? <span className="training-sublabel">{label}</span> : null;
+}
+
+/** 部位の充電メーター(段階4)。7日間のセット数を目標の幅と並べ、最後からの日数で「そろそろ」を出す */
+function ChargeRows({ charges }: { charges: PartCharge[] }) {
+  if (charges.length === 0) return null;
+  return (
+    <ul className="training-charge" aria-label="部位の充電メーター">
+      {charges.map((c) => {
+        const [lo, hi] = c.weeklySets;
+        const scale = Math.max(hi, c.sets7) * 1.15;
+        const pct = (v: number) => `${Math.min(100, (v / scale) * 100)}%`;
+        const status = c.daysSince === null ? "記録なし" : c.due ? "そろそろ" : `あと${c.intervalDays - c.daysSince}日`;
+        return (
+          <li key={c.key} className="training-charge__row">
+            <span className="training-charge__name">{c.subLabel ?? "全体"}</span>
+            <span className="training-charge__meter" aria-hidden="true">
+              <span className="training-charge__band" style={{ left: pct(lo), width: `calc(${pct(hi)} - ${pct(lo)})` }} />
+              <span
+                className={c.sets7 >= lo ? "training-charge__fill training-charge__fill--ok" : "training-charge__fill"}
+                style={{ width: pct(c.sets7) }}
+              />
+            </span>
+            <span className="training-charge__sets">
+              {c.sets7}
+              <small>
+                /{lo}–{hi}
+              </small>
+            </span>
+            <span className={c.due ? "training-charge__status training-charge__status--due" : "training-charge__status"}>{status}</span>
+            <span className="visually-hidden">
+              7日間で{c.sets7}セット、目標は{lo}から{hi}セット。{c.daysSince === null ? "記録なし" : `最後から${c.daysSince}日`}。
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 /** 標準で出すかの ☆ / ★ */
@@ -94,9 +132,11 @@ export function SelectView({
   }, [apiFetch, date]);
 
   if (!catalog) return error ? <p className="message message--error">{error}</p> : <p className="message">読み込み中…</p>;
+  const charges = state ? partCharges(catalog, date, state.weekSets, state.lastDates) : [];
 
   return (
     <div className="training-screen">
+      {state && <p className="training-charge__legend">棒は7日間のセット数(薄い帯が目標)。間隔の目安を過ぎた部位に「そろそろ」</p>}
       {ALL_MAJORS.map((major) => {
         const all = catalog.exercisesOf(major);
         if (all.length === 0) return null;
@@ -116,6 +156,7 @@ export function SelectView({
               {majorLabel(major)}
               <span> - {state ? elapsedLabel(last, now) : "…"}</span>
             </h3>
+            <ChargeRows charges={charges.filter((c) => c.major === major)} />
             <ul className="training-part__list">
               {groups.map(({ part, exercises }) => [
                 part?.label ? (

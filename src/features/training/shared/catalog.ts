@@ -13,6 +13,7 @@ import {
   MAJOR_PARTS,
   parsePartKey,
   SHOWN_MAX_PER_PART,
+  PART_TARGETS,
   SUB_PARTS,
   type Exercise,
   type MajorPartId,
@@ -149,3 +150,63 @@ export function groupBySubPart(catalog: Catalog, major: MajorPartId, list: reado
 
 /** 上の部位(この順) */
 export const ALL_MAJORS: readonly MajorPartId[] = MAJOR_PARTS.map((p) => p.id);
+
+// ---- 部位の充電メーター(段階4。メモの決定「部位ごとに、週のセット数と前回からの日数を一覧で出す」) ----
+
+export interface PartCharge {
+  /** 上の部位(major)か、下の部位のキー */
+  key: string;
+  major: MajorPartId;
+  /** 下の部位の名前(上の部位全体なら null) */
+  subLabel: string | null;
+  intervalDays: number;
+  weeklySets: readonly [number, number];
+  /** その日までの7日間のセット数 */
+  sets7: number;
+  /** 最後にやった日からの日数(記録が無ければ null) */
+  daysSince: number | null;
+  /** 間隔の目安を過ぎた(そろそろやる時期) */
+  due: boolean;
+}
+
+const dayNumber = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
+
+/**
+ * 目標のある部位(PART_TARGETS)ごとに、7日間のセット数と、最後にやった日からの日数を出す。
+ * 週は「その日までの7日間」で数える(曜日で切ると週の初めに毎回 0 になるため。Claude の判断 2026-12-17)。
+ * 種目は、本人が変えた部位で数える。
+ */
+export function partCharges(
+  catalog: Catalog,
+  date: string,
+  weekSets: Readonly<Record<string, number>>,
+  lastDates: Readonly<Record<string, string>>,
+): PartCharge[] {
+  return PART_TARGETS.map((t) => {
+    const inScope = (e: Exercise) => {
+      const p = parsePartKey(e.part);
+      if (!p) return false;
+      return "major" in t.scope ? p.major === t.scope.major : p.id === t.scope.sub;
+    };
+    const list = catalog.exercises.filter(inScope);
+    const sets7 = list.reduce((sum, e) => sum + (weekSets[e.id] ?? 0), 0);
+    const last = list
+      .map((e) => lastDates[e.id])
+      .filter((d): d is string => !!d && d <= date)
+      .sort()
+      .at(-1);
+    const daysSince = last ? Math.round(dayNumber(date) - dayNumber(last)) : null;
+    const sub = "sub" in t.scope ? SUB_PARTS.find((p) => p.id === (t.scope as { sub: string }).sub) : undefined;
+    const major = "major" in t.scope ? t.scope.major : sub!.major;
+    return {
+      key: "major" in t.scope ? t.scope.major : t.scope.sub,
+      major,
+      subLabel: sub?.label ?? null,
+      intervalDays: t.intervalDays,
+      weeklySets: t.weeklySets,
+      sets7,
+      daysSince,
+      due: daysSince === null || daysSince >= t.intervalDays,
+    };
+  });
+}

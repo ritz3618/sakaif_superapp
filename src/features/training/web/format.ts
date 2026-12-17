@@ -21,6 +21,14 @@ export function dateLabel(date: string, withYear = false): string {
   return withYear ? `${d.getUTCFullYear()}/${md}` : md;
 }
 
+/** ホームの「トレーニング追加」のボタンの文字(今日なら今日、前の日なら日付。2026-12-17 ユーザー依頼) */
+export function addLabel(date: string, today: string): string {
+  if (date === today) return "＋ 今日のトレーニング追加";
+  const d = new Date(`${date}T00:00:00Z`);
+  const year = date.slice(0, 4) !== today.slice(0, 4) ? `${d.getUTCFullYear()}年` : "";
+  return `＋ ${year}${d.getUTCMonth() + 1}月${d.getUTCDate()}日(${"日月火水木金土"[d.getUTCDay()]})のトレーニングを登録`;
+}
+
 /** 前回からの経過(2日22時間前・3時間前・たった今) */
 export function elapsedLabel(iso: string | undefined, now: number): string {
   if (!iso) return "記録なし";

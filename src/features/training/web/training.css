@@ -29,6 +29,13 @@
   padding-bottom: 32px;
 }
 
+/* 前の日に登録するとき(2026-12-17)。今日の登録と見分けられるように、枠だけにする */
+.training-start.training-start--past {
+  background: var(--surface);
+  color: var(--training-accent-ink);
+  box-shadow: inset 0 0 0 2px var(--training-accent);
+}
+
 .training-start,
 .training-addset {
   display: block;
@@ -455,6 +462,84 @@
 
 .training-part__head span {
   font-weight: 400;
+}
+
+/* 部位の充電メーター(2026-12-17。段階4) */
+.training-charge__legend {
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.training-charge {
+  list-style: none;
+  margin: 0;
+  padding: 6px 14px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.training-charge__row {
+  display: grid;
+  grid-template-columns: 3em 1fr 4.6em 5em;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: var(--font-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.training-charge__name {
+  color: var(--muted);
+}
+
+.training-charge__meter {
+  position: relative;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.training-charge__band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--training-accent-soft);
+}
+
+.training-charge__fill {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 0 4px 4px 0;
+  background: var(--muted);
+}
+
+.training-charge__fill--ok {
+  background: var(--training-accent-ink);
+}
+
+.training-charge__sets {
+  text-align: right;
+  font-weight: 700;
+}
+
+.training-charge__sets small {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.training-charge__status {
+  text-align: center;
+  color: var(--muted);
+}
+
+.training-charge__status--due {
+  border-radius: 999px;
+  background: var(--training-accent);
+  color: var(--training-on-accent);
+  font-weight: 700;
 }
 
 .training-part__list a {
@@ -1228,4 +1313,127 @@
 
 .training-history__list h3 strong {
   font-size: var(--font-lg);
+}
+
+/* 推定1RM の推移(2026-12-17。段階4) */
+.training-trend {
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  padding: 8px 14px 10px;
+}
+
+.training-trend__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.training-trend__head h3 {
+  margin: 4px 0;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.training-trend__ranges {
+  display: flex;
+  gap: 4px;
+}
+
+.training-trend__range {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--text);
+  font-size: var(--font-sm);
+}
+
+.training-trend__range--on {
+  border-color: var(--training-accent-ink);
+  background: var(--training-accent);
+  color: var(--training-on-accent);
+  font-weight: 700;
+}
+
+.training-trend__summary {
+  margin: 4px 0 0;
+  min-height: 1.5em;
+  font-variant-numeric: tabular-nums;
+}
+
+.training-trend__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.training-trend__grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.training-trend__axis {
+  fill: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.training-trend__line {
+  fill: none;
+  stroke: var(--training-accent-ink);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.training-trend__dot {
+  fill: var(--training-accent-ink);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.training-trend__best,
+.training-trend__active {
+  fill: var(--training-accent);
+  stroke: var(--training-accent-ink);
+  stroke-width: 2;
+}
+
+.training-trend__cross {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.training-trend__label {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.training-trend__table {
+  margin-top: 6px;
+  font-size: var(--font-sm);
+}
+
+.training-trend__table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.training-trend__table th {
+  text-align: left;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.training-trend__table td {
+  text-align: right;
 }

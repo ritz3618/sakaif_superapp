@@ -16,7 +16,7 @@ import { featureServers } from "../src/features/registry.server";
 import { weekStart } from "../src/features/training/server/service";
 import type { CatalogData } from "../src/features/training/shared/catalog";
 import type { DayState, ExerciseState, HistoryState, HomeState, ImportResult, SelectState } from "../src/features/training/shared/types";
-import { calendarCells } from "../src/features/training/web/format";
+import { addLabel, calendarCells } from "../src/features/training/web/format";
 import { createFakeD1 } from "./helpers/fake-d1";
 
 let setupCount = 0;
@@ -186,6 +186,12 @@ describe("筋トレ記録", () => {
     expect(Object.keys(select.lastDoneAt)).toEqual(["barbell_squat"]);
   });
 
+  it("ホームの登録ボタンは、今日なら「今日」、前の日なら日付(年が違えば年も)", () => {
+    expect(addLabel("2026-12-17", "2026-12-17")).toBe("＋ 今日のトレーニング追加");
+    expect(addLabel("2026-12-16", "2026-12-17")).toBe("＋ 12月16日(水)のトレーニングを登録");
+    expect(addLabel("2025-12-31", "2026-01-02")).toBe("＋ 2025年12月31日(水)のトレーニングを登録");
+  });
+
   it("カレンダーは月の1日を含む週の日曜から42マス", () => {
     const cells = calendarCells("2026-12");
     expect(cells).toHaveLength(42);
@@ -295,6 +301,23 @@ describe("筋トレ記録", () => {
     s = await api<ExerciseState>("/exercise/2026-12-01/bench_press");
     expect(s.prevBest).toBeNull();
     expect(s.timerButtons).toEqual([60, 75, 120, 240]);
+    // 推定1RM の推移は、その日まで
+    expect(s.trend.map((p) => p.date)).toEqual(["2026-12-01"]);
+    s = await api<ExerciseState>("/exercise/2026-12-05/bench_press");
+    expect(s.trend.map((p) => [p.date, Math.round(p.oneRm * 100) / 100])).toEqual([
+      ["2026-12-01", 96],
+      ["2026-12-05", 101.25],
+    ]);
+
+    // 種目の選択: その日までの最後の日と、7日間のセット数
+    await api("/sets", "POST", { date: "2026-12-05", exerciseId: "bench_press", weight: 80, reps: 8 });
+    await api("/sets", "POST", { date: "2026-11-20", exerciseId: "lat_pulldown", weight: 50, reps: 10 });
+    let sel = await api<SelectState>("/select/2026-12-06");
+    expect(sel.lastDates).toEqual({ bench_press: "2026-12-05", lat_pulldown: "2026-11-20" });
+    expect(sel.weekSets).toEqual({ bench_press: 3 });
+    sel = await api<SelectState>("/select/2026-12-02");
+    expect(sel.lastDates).toEqual({ bench_press: "2026-12-01", lat_pulldown: "2026-11-20" });
+    expect(sel.weekSets).toEqual({ bench_press: 1 });
   });
 
   it("過去の記録の取り込み: 入れ直し・手で入れた日は取り込まない・自重は体重から・時間は休憩の目安から", async () => {

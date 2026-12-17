@@ -7,7 +7,7 @@
  */
 import { addDays, jstDate, nowIso, type FeatureRequestContext } from "../../../core/server/feature-api";
 import { ALL_MAJORS, buildCatalog, type Catalog, type CatalogData } from "../shared/catalog";
-import { dayEnergy, estimate1RM, liftedWeight, RM_MAX_REPS, setLoad, type EnergySet } from "../shared/calc";
+import { dayEnergy, estimate1RM, liftedWeight, oneRmTrend, RM_MAX_REPS, setLoad, type EnergySet } from "../shared/calc";
 import { DEFAULT_TIMER_BUTTONS, isRecordMethod, parsePartKey, type Exercise, type MajorPartId } from "../shared/exercises";
 import type { DayState, ExerciseState, HistoryState, HomeState, ImportDay, ImportResult, MaxRecord, RestAlert, SelectState, TrainingSet } from "../shared/types";
 
@@ -264,13 +264,27 @@ export async function buildHistory(ctx: FeatureRequestContext, today: string, mo
 // ---- 種目の選択 ----
 
 export async function buildSelect(ctx: FeatureRequestContext, date: string): Promise<SelectState> {
-  const rows = await ctx.db
-    .prepare("SELECT exercise_id, MAX(date) AS date, MAX(done_at) AS last FROM training_sets WHERE user_id = ? AND reps IS NOT NULL GROUP BY exercise_id")
-    .bind(ctx.user.id)
-    .all<{ exercise_id: string; date: string; last: string | null }>();
+  const [rows, upTo] = await Promise.all([
+    ctx.db
+      .prepare("SELECT exercise_id, MAX(date) AS date, MAX(done_at) AS last FROM training_sets WHERE user_id = ? AND reps IS NOT NULL GROUP BY exercise_id")
+      .bind(ctx.user.id)
+      .all<{ exercise_id: string; date: string; last: string | null }>(),
+    // 部位の充電メーター(段階4): この日までの最後の日と、この日までの7日間のセット数
+    ctx.db
+      .prepare(
+        "SELECT exercise_id, MAX(date) AS date, SUM(CASE WHEN date >= ? THEN 1 ELSE 0 END) AS week FROM training_sets WHERE user_id = ? AND reps IS NOT NULL AND date <= ? GROUP BY exercise_id",
+      )
+      .bind(addDays(date, -6), ctx.user.id, date)
+      .all<{ exercise_id: string; date: string; week: number | null }>(),
+  ]);
   // 取り込んだ過去の記録には時刻が無いので、その日の昼にする
   const lastOf = (r: { date: string; last: string | null }) => (r.last && jstDate(new Date(r.last)) >= r.date ? r.last : new Date(`${r.date}T12:00:00+09:00`).toISOString());
-  return { date, lastDoneAt: Object.fromEntries(rows.results.map((r) => [r.exercise_id, lastOf(r)])) };
+  return {
+    date,
+    lastDoneAt: Object.fromEntries(rows.results.map((r) => [r.exercise_id, lastOf(r)])),
+    lastDates: Object.fromEntries(upTo.results.map((r) => [r.exercise_id, r.date])),
+    weekSets: Object.fromEntries(upTo.results.filter((r) => (r.week ?? 0) > 0).map((r) => [r.exercise_id, r.week ?? 0])),
+  };
 }
 
 // ---- 種目 ----
@@ -316,6 +330,11 @@ export async function buildExercise(ctx: FeatureRequestContext, cat: Catalog, da
     max: maxRecords(exercise, history.results),
     // 今日の勝ち条件に使う、この日より前の自己ベスト
     prevBest: maxRecords(exercise, before).oneRm?.oneRm ?? null,
+    // 推定1RM の推移(段階4)。この日までの、日ごとのいちばん大きい値
+    trend: oneRmTrend(
+      exercise,
+      history.results.filter((r) => r.date <= date).map((r) => ({ date: r.date, weight: r.weight, reps: r.reps, bodyKg: r.body_kg })),
+    ),
     bodyKg: body?.kg ?? null,
     restAlert: rest.restAlert,
     timerButtons: rest.timerButtons,

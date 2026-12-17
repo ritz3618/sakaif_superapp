@@ -15,7 +15,7 @@ import {
   SHOWN_MAX_PER_PART,
   SUB_PARTS,
 } from "../src/features/training/shared/exercises";
-import { ALL_MAJORS, buildCatalog, DEFAULT_CATALOG, EMPTY_CATALOG_DATA, groupBySubPart, toggleShown } from "../src/features/training/shared/catalog";
+import { ALL_MAJORS, buildCatalog, DEFAULT_CATALOG, EMPTY_CATALOG_DATA, groupBySubPart, partCharges, toggleShown } from "../src/features/training/shared/catalog";
 import {
   dayEnergy,
   estimate1RM,
@@ -23,6 +23,7 @@ import {
   liftedWeight,
   setLoad,
   setsByPart,
+  oneRmTrend,
   weightForReps,
   winProgress,
   winTarget,
@@ -257,6 +258,40 @@ describe("推定1RM", () => {
     const other = DEFAULT_CATALOG.exercisesOf("chest")[10]!.id;
     expect(toggleShown(full, "chest", other)).toBeNull();
     expect(toggleShown(full, "chest", ten[0]!)).toHaveLength(9);
+  });
+
+  it("部位の充電メーター: 目標のある部位ごとに、7日間のセット数と最後からの日数・そろそろ", () => {
+    const charges = partCharges(
+      DEFAULT_CATALOG,
+      "2026-12-17",
+      { cable_lateral_raise: 6, dumbbell_lateral_raise: 4, bench_press: 3 },
+      { cable_lateral_raise: "2026-12-16", dumbbell_lateral_raise: "2026-12-13", bench_press: "2026-12-12", barbell_squat: "2026-12-30" },
+    );
+    const side = charges.find((c) => c.key === "shoulder_side")!;
+    expect(side).toMatchObject({ major: "shoulders", subLabel: "横", sets7: 10, daysSince: 1, intervalDays: 3, due: false });
+    const chest = charges.find((c) => c.key === "chest")!;
+    // 胸は上の部位全体。12/12 から 5日で、目安の4日を過ぎた
+    expect(chest).toMatchObject({ subLabel: null, sets7: 3, daysSince: 5, due: true });
+    // その日より後の記録は数えない。記録が無ければ「そろそろ」
+    expect(charges.find((c) => c.key === "legs")).toMatchObject({ daysSince: null, due: true, sets7: 0 });
+    // 部位を変えた種目は、変えた先で数える
+    const moved = partCharges(buildCatalog({ ...EMPTY_CATALOG_DATA, overrides: { bench_press: "shoulder_side" } }), "2026-12-17", { bench_press: 3 }, { bench_press: "2026-12-17" });
+    expect(moved.find((c) => c.key === "shoulder_side")).toMatchObject({ sets7: 3, daysSince: 0 });
+    expect(moved.find((c) => c.key === "chest")).toMatchObject({ sets7: 0 });
+  });
+
+  it("推定1RM の推移: 日ごとの最大(12回以下のセットから)、古い順", () => {
+    const bench = { method: "weight" as const };
+    const trend = oneRmTrend(bench, [
+      { date: "2026-12-05", weight: 80, reps: 8, bodyKg: null },
+      { date: "2026-12-01", weight: 60, reps: 10, bodyKg: null },
+      { date: "2026-12-01", weight: 70, reps: 8, bodyKg: null },
+      { date: "2026-12-03", weight: 40, reps: 20, bodyKg: null },
+      { date: "2026-12-05", weight: 80, reps: null, bodyKg: null },
+    ]);
+    expect(trend.map((p) => p.date)).toEqual(["2026-12-01", "2026-12-05"]);
+    expect(trend[0]!.oneRm).toBeCloseTo(84);
+    expect(trend[1]!.oneRm).toBeCloseTo(96);
   });
 
   it("RM の早見表は 1RM の逆(1回は 1RM そのもの)", () => {

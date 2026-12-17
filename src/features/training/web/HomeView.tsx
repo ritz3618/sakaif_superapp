@@ -3,7 +3,8 @@
  * 並びは今のアプリ(筋トレMEMO)のホームと同じにする(ユーザー指定 2026-12-16。色は真似なくてよい)。
  * - 上の帯: 左に月のカレンダー(前後の月の日も薄く出す)と、その月とこれまでの日数。右に負荷量の3枚(7日間と週ごとの棒・その月・これまで)
  * - 上の帯を左右に払うと、月をめくる(2026-12-17 ユーザー依頼)。「負荷量 / 28日間」は、表示している月の負荷量に変えた(同じ日のユーザー依頼)
- * - 「今日のトレーニング追加」のボタン
+ * - 「今日のトレーニング追加」のボタン。下のその日を前の日にめくっているときは「12月16日(水)のトレーニングを登録」にして、その日に入れる
+ *   (2026-12-17 ユーザー依頼)
  * - その下に、その日のトレーニング(合計と種目ごとのセット・RM)。左右のスワイプで前の記録へめくる(DayPager。2026-12-16 ユーザー依頼)
  * - 月の見出しを押すと、部位ごとのカレンダー(HistoryView)
  * 乗り物の換算は、さぶろーの換算に置き換える予定(段階6)なので、まだ出さない。
@@ -14,7 +15,7 @@ import { DEFAULT_CATALOG } from "../shared/catalog";
 import type { HomeState } from "../shared/types";
 import { useCatalog } from "./catalog";
 import { DayPager } from "./DayPager";
-import { calendarCells, tons } from "./format";
+import { addLabel, calendarCells, tons } from "./format";
 import { flipIn, flipOut, reducedMotion, snapBack, usePageSwipe, type FlipDir } from "./pageSwipe";
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -224,6 +225,7 @@ export function HomeView({ apiFetch, featureId }: { apiFetch: ApiFetch; featureI
   const screen = useRef<HTMLDivElement>(null);
   const hero = useRef<HTMLDivElement>(null);
   const { state, error, go } = useMonths(apiFetch, hero);
+  const [pagerDate, setPagerDate] = useState<string | null>(null);
 
   if (!state) return error ? <p className="message message--error">{error}</p> : <p className="message">読み込み中…</p>;
   return (
@@ -236,10 +238,13 @@ export function HomeView({ apiFetch, featureId }: { apiFetch: ApiFetch; featureI
       <Link href={`/${featureId}/history/?month=${state.month}`} className="training-home__history">
         部位ごとのカレンダー ›
       </Link>
-      <Link href={`/${featureId}/day/${state.today}/select/`} className="training-start">
-        ＋ 今日のトレーニング追加
+      <Link
+        href={`/${featureId}/day/${pagerDate ?? state.today}/select/`}
+        className={pagerDate && pagerDate !== state.today ? "training-start training-start--past" : "training-start"}
+      >
+        {addLabel(pagerDate ?? state.today, state.today)}
       </Link>
-      <DayPager apiFetch={apiFetch} featureId={featureId} today={state.today} catalog={catalog} swipeRoot={screen} />
+      <DayPager apiFetch={apiFetch} featureId={featureId} today={state.today} catalog={catalog} swipeRoot={screen} onDate={setPagerDate} />
     </div>
   );
 }
