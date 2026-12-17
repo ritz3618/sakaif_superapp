@@ -14,6 +14,8 @@
  * - 一番下に推定1RM の推移のグラフ(段階4)
  * 2026-12-17(PR #90): 名前の下にタグ(グリップや足幅など)。その日のその種目に1つ。
  *   選ぶと、前回・勝ち条件・自己ベスト・推移が同じタグの記録だけになる(提案をユーザーが「進めて」で採用)
+ * 2026-12-17(PR #91。段階7): 回数を入れたセットの下に RIR(限界まであと何回)の 0・1・2・3+ のボタン。押さなくてもよい。
+ *   もう一度押すと消える。分析の「きついセット」に使う
  */
 import { useEffect, useRef, useState } from "react";
 import { estimate1RM, liftedWeight, weightForReps, winProgress, winTarget } from "../shared/calc";
@@ -108,7 +110,7 @@ function SetRow({
   exercise: Exercise;
   bodyKg: number | null;
   hintReps: number | null;
-  onSave(id: number, patch: { weight?: number | null; reps?: number | null }): void;
+  onSave(id: number, patch: { weight?: number | null; reps?: number | null; rir?: number | null }): void;
   onRest(set: TrainingSet, reps: number): void;
   onDelete(id: number): void;
 }) {
@@ -179,6 +181,22 @@ function SetRow({
       <button type="button" className="training-set__delete button--secondary" aria-label={`${set.seq}セット目を消す`} onClick={() => onDelete(set.id)}>
         ×
       </button>
+      {done && exercise.method !== "time" && (
+        <div className="training-rir" role="group" aria-label={`${set.seq}セット目の、限界まであと何回`}>
+          <span className="training-rir__label">あと何回?</span>
+          {[0, 1, 2, 3].map((n) => (
+            <button
+              key={n}
+              type="button"
+              className={set.rir === n ? "training-rir__button training-rir__button--on" : "training-rir__button"}
+              aria-pressed={set.rir === n}
+              onClick={() => onSave(set.id, { rir: set.rir === n ? null : n })}
+            >
+              {n === 3 ? "3+" : n}
+            </button>
+          ))}
+        </div>
+      )}
     </li>
   );
 }
@@ -414,7 +432,7 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
       setError(e instanceof Error ? e.message : String(e));
     }
   };
-  const save = (id: number, patch: { weight?: number | null; reps?: number | null; restSeconds?: number | null }) =>
+  const save = (id: number, patch: { weight?: number | null; reps?: number | null; restSeconds?: number | null; rir?: number | null }) =>
     void send(`/sets/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
   const addSet = () => {
     const lastSet = state.sets.at(-1);

@@ -15,7 +15,7 @@ import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 import { weekStart } from "../src/features/training/server/service";
 import type { CatalogData } from "../src/features/training/shared/catalog";
-import type { DayState, ExerciseState, HistoryState, HomeState, ImportResult, SelectState } from "../src/features/training/shared/types";
+import type { AnalysisState, DayState, ExerciseState, HistoryState, HomeState, ImportResult, PhotoInfo, SelectState } from "../src/features/training/shared/types";
 import { addLabel, calendarCells, continueLabel } from "../src/features/training/web/format";
 import { createFakeD1 } from "./helpers/fake-d1";
 
@@ -391,6 +391,73 @@ describe("筋トレ記録", () => {
     home = await api<HomeState>("/home");
     expect(home.activeDate).toBe(today);
     expect(continueLabel("2026-12-16")).toBe("＋ 12月16日(水)のトレーニングを続ける");
+  });
+
+  it("RIR: 回数を入れたセットに 0〜3。回数を消すと消える。誤った値は受け付けない", async () => {
+    const { api } = await setup();
+    let s = await api<ExerciseState>("/sets", "POST", { date: "2026-12-10", exerciseId: "bench_press", weight: 60, reps: 10 });
+    const id = s.sets[0]!.id;
+    expect(s.sets[0]!.rir).toBeNull();
+    s = await api<ExerciseState>(`/sets/${id}`, "PATCH", { rir: 2 });
+    expect(s.sets[0]!.rir).toBe(2);
+    await expect(api(`/sets/${id}`, "PATCH", { rir: 4 })).rejects.toThrow("400");
+    await expect(api(`/sets/${id}`, "PATCH", { rir: 1.5 })).rejects.toThrow("400");
+    s = await api<ExerciseState>(`/sets/${id}`, "PATCH", { reps: null });
+    expect(s.sets[0]!.rir).toBeNull();
+  });
+
+  it("分析: 期分け・大会の日・指標(さぶろー・富士山・自己ベストの更新)、ホームの換算", async () => {
+    const { api, putWeight } = await setup();
+    const today = jstDate(new Date());
+    const month = today.slice(0, 7);
+    await putWeight(addDays(today, -1), 72);
+    // 先月にベンチ 60×10、今月に 70×10(更新1回)。スクワット 100×10 = 1000kg × 0.6m
+    await api("/sets", "POST", { date: addDays(`${month}-01`, -3), exerciseId: "bench_press", weight: 60, reps: 10 });
+    await api("/sets", "POST", { date: today, exerciseId: "bench_press", weight: 70, reps: 10 });
+    await api("/sets", "POST", { date: today, exerciseId: "barbell_squat", weight: 100, reps: 10 });
+    let a = await api<AnalysisState>("/analysis");
+    expect(a.metrics.saburoKg).toBe(10);
+    expect(a.metrics.monthPrs).toBe(1);
+    expect(a.metrics.monthLoad).toBe(1700);
+    // (700 × 0.4 + 1000 × 0.6) ÷ 72
+    expect(a.metrics.monthMeters).toBeCloseTo((700 * 0.4 + 1000 * 0.6) / 72);
+    expect(a.phase).toMatchObject({ tone: null, contest: null, daysToContest: null });
+
+    a = await api<AnalysisState>("/phases", "PUT", { start: addDays(today, -14), kind: "cut" });
+    expect(a.phases).toEqual([{ start: addDays(today, -14), kind: "cut" }]);
+    expect(a.phase).toMatchObject({ tone: "cut", inferred: false, week: 3 });
+    expect(a.cut).toEqual({ start: addDays(today, -14), inferred: false });
+    a = await api<AnalysisState>("/contest", "PUT", { date: addDays(today, 30) });
+    expect(a.phase.daysToContest).toBe(30);
+    await expect(api("/phases", "PUT", { start: today, kind: "rest" })).rejects.toThrow("400");
+
+    const home = await api<HomeState>("/home");
+    expect(home.saburoKg).toBe(10);
+    expect(home.totalMeters).toBeCloseTo((1300 * 0.4 + 1000 * 0.6) / 72);
+    expect(home.phase).toMatchObject({ tone: "cut", daysToContest: 30 });
+
+    a = await api<AnalysisState>("/phases", "PUT", { start: addDays(today, -14), kind: null });
+    a = await api<AnalysisState>("/contest", "PUT", { date: null });
+    expect(a.phases).toEqual([]);
+    expect(a.phase.contest).toBeNull();
+  });
+
+  it("定点写真: JPEG だけ受け付け、本人だけが見られる", async () => {
+    const { api, db } = await setup();
+    // 幅 3・高さ 2 の JPEG の頭(SOI と SOF0)だけの架空のデータ
+    const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x02, 0x00, 0x03, 0x03, 0, 0, 0, 0, 0, 0, 0, 0]);
+    const data = btoa(String.fromCharCode(...jpeg));
+    let list = await api<PhotoInfo[]>("/photos", "POST", { date: "2026-12-10", data });
+    expect(list).toMatchObject([{ date: "2026-12-10", width: 3, height: 2 }]);
+    await expect(api("/photos", "POST", { date: "2026-12-10", data: btoa("not a jpeg") })).rejects.toThrow("400");
+    // ほかの人の写真は見えない
+    await db.prepare("INSERT INTO training_photos (user_id, date, data, width, height, created_at) VALUES (999, '2026-12-11', x'ffd8', 1, 1, '2026-12-11T00:00:00Z')").run();
+    list = await api<PhotoInfo[]>("/photos");
+    expect(list).toHaveLength(1);
+    const other = (await db.prepare("SELECT id FROM training_photos WHERE user_id = 999").first<{ id: number }>())!.id;
+    await expect(api(`/photos/${other}`)).rejects.toThrow("404");
+    list = await api<PhotoInfo[]>(`/photos/${list[0]!.id}`, "DELETE");
+    expect(list).toEqual([]);
   });
 
   it("過去の記録の取り込み: 入れ直し・手で入れた日は取り込まない・自重は体重から・時間は休憩の目安から", async () => {

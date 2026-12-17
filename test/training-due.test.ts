@@ -10,6 +10,7 @@ import { featureMigrations } from "../src/features/registry.migrations";
 import training from "../src/features/training/feature";
 import { messages } from "../src/features/training/messages";
 import { minuteOfTime, runDueReminder } from "../src/features/training/server/due";
+import { sharedData } from "../src/core/server/data";
 import { createFakeD1 } from "./helpers/fake-d1";
 
 const NOW = "2026-12-17T00:00:00Z";
@@ -20,33 +21,38 @@ async function setup() {
   for (const id of [1, 2, 3]) {
     await db.prepare("INSERT INTO core_users (id, email, created_at, last_seen_at) VALUES (?, ?, ?, ?)").bind(id, `u${id}@example.invalid`, NOW, NOW).run();
   }
-  const set = (userId: number, date: string, exerciseId: string) =>
+  const set = (userId: number, date: string, exerciseId: string, weight = 50, reps = 10) =>
     db
-      .prepare("INSERT INTO training_sets (user_id, date, exercise_id, seq, weight, reps, load, created_at, updated_at) VALUES (?, ?, ?, 1, 50, 10, 500, ?, ?)")
-      .bind(userId, date, exerciseId, NOW, NOW)
+      .prepare("INSERT INTO training_sets (user_id, date, exercise_id, seq, weight, reps, load, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)")
+      .bind(userId, date, exerciseId, weight, reps, weight * reps, NOW, NOW)
       .run();
   const times: Record<number, string> = {};
+  const photoDays: Record<number, string> = {};
   const sent: NotifyRequest[] = [];
   let outcome: NotifyUserResult["outcome"] = "sent";
   const run = (iso: string) =>
     runDueReminder({
       db,
+      data: sharedData(db, []),
       feature: training,
       scheduledAt: new Date(iso),
-      settings: { get: async (_key: string, userId: number) => times[userId] ?? null },
+      settings: {
+        get: async (_key: string, userId: number) => times[userId] ?? null,
+        getMany: async (keys: string[], userId: number) => ({ dueTime: times[userId] ?? null, photoWeekday: photoDays[userId] ?? null, ...Object.fromEntries(keys.filter((k) => k !== "dueTime" && k !== "photoWeekday").map((k) => [k, null])) }),
+      },
       notify: async (request: NotifyRequest) => {
         sent.push(request);
         return [{ userId: (request.to as number[])[0]!, outcome, sends: [] }];
       },
     } as unknown as FeatureJobContext);
-  return { db, set, times, sent, run, setOutcome: (o: NotifyUserResult["outcome"]) => (outcome = o) };
+  return { db, set, times, photoDays, sent, run, setOutcome: (o: NotifyUserResult["outcome"]) => (outcome = o) };
 }
 
 describe("そろそろの部位の通知", () => {
-  it("時刻の設定を分にする(形が違えば 18:00)", () => {
+  it("時刻の設定を分にする(形が違えば 7:00。2026-12-15 のユーザー決定)", () => {
     expect(minuteOfTime("07:30")).toBe(450);
-    expect(minuteOfTime(null)).toBe(1080);
-    expect(minuteOfTime("25:00")).toBe(1080);
+    expect(minuteOfTime(null)).toBe(420);
+    expect(minuteOfTime("25:00")).toBe(420);
   });
 
   it("設定の時刻を過ぎたら1日1回、間隔を過ぎた部位をまとめて送る。今日やった人・使っていない人には送らない", async () => {
@@ -62,7 +68,8 @@ describe("そろそろの部位の通知", () => {
     await set(3, "2026-10-01", "bench_press");
     times[1] = "19:00";
 
-    await run("2026-12-17T09:55:00Z"); // 18:55 JST(1 の設定は 19:00、2・3 は初期の 18:00)
+    await run("2026-12-17T09:55:00Z"); // 18:55 JST(1 の設定は 19:00、2・3 は初期の 7:00)
+    await run("2026-12-17T09:56:00Z");
     expect(sent).toEqual([]);
     await run("2026-12-17T10:00:00Z"); // 19:00 JST
     expect(sent).toHaveLength(1);
@@ -91,5 +98,32 @@ describe("そろそろの部位の通知", () => {
     expect(sent).toHaveLength(2);
     await run("2026-12-17T09:10:00Z");
     expect(sent).toHaveLength(2);
+  });
+
+  it("減量期に、よくやる種目の推定1RM が5%以上落ちたら知らせる(週に1回まで)", async () => {
+    const { db, set, sent, run } = await setup();
+    await db
+      .prepare("INSERT INTO training_prefs (user_id, kind, key, value, updated_at) VALUES (1, 'phase', '2026-12-01', 'cut', ?)")
+      .bind(NOW)
+      .run();
+    await set(1, "2026-11-20", "bench_press", 100, 5);
+    await set(1, "2026-12-16", "bench_press", 94, 5);
+    await set(1, "2026-12-17", "lat_pulldown", 60, 10); // 今日やったので「そろそろ」は送らない
+    await run("2026-12-17T00:00:00Z"); // 9:00 JST
+    expect(sent.map((r) => r.type)).toEqual(["strength_drop"]);
+    expect(sent[0]).toMatchObject({ dedupeKey: "strength_drop:2026-12-13", url: "/training/analysis/", values: { 種目: "ベンチプレス", 割合: "6%" } });
+  });
+
+  it("定点写真の日: 設定の曜日に、6日以内の写真が無ければ知らせる", async () => {
+    const { db, set, photoDays, sent, run } = await setup();
+    await set(1, "2026-12-17", "bench_press");
+    photoDays[1] = "4"; // 木曜(12/17)
+    await run("2026-12-17T00:00:00Z");
+    expect(sent.map((r) => r.type)).toEqual(["photo_day"]);
+    // 写真があれば知らせない(次の日の木曜で確かめる)
+    await db.prepare("INSERT INTO training_photos (user_id, date, data, width, height, created_at) VALUES (1, '2026-12-20', x'ffd8', 1, 1, ?)").bind(NOW).run();
+    await set(1, "2026-12-24", "bench_press");
+    await run("2026-12-24T00:00:00Z");
+    expect(sent.map((r) => r.type)).toEqual(["photo_day"]);
   });
 });

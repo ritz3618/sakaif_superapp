@@ -28,9 +28,10 @@ interface SetRow {
   rest_seconds: number | null;
   done_at: string | null;
   tag: string | null;
+  rir: number | null;
 }
 
-const COLUMNS = "id, date, exercise_id, seq, weight, reps, body_kg, body_date, load, rest_seconds, done_at, tag";
+const COLUMNS = "id, date, exercise_id, seq, weight, reps, body_kg, body_date, load, rest_seconds, done_at, tag, rir";
 
 function toSet(r: SetRow): TrainingSet {
   return {
@@ -45,6 +46,7 @@ function toSet(r: SetRow): TrainingSet {
     restSeconds: r.rest_seconds,
     doneAt: r.done_at,
     tag: r.tag ?? null,
+    rir: r.rir ?? null,
   };
 }
 
@@ -126,7 +128,7 @@ export function weekStart(date: string): string {
   return addDays(date, -day);
 }
 
-export async function buildHome(ctx: FeatureRequestContext, today: string, month: string): Promise<HomeState> {
+export async function buildHome(ctx: FeatureRequestContext, today: string, month: string): Promise<Omit<HomeState, "saburoKg" | "totalMeters" | "phase">> {
   const from42 = addDays(weekStart(today), -35);
   const [monthRows, recentRows, total, latest] = await Promise.all([
     ctx.db
@@ -430,6 +432,8 @@ export interface SetInputBody {
   weight: number | null;
   reps: number | null;
   restSeconds: number | null;
+  /** 限界まであと何回(0〜3。3 は「3回以上」)。直すときだけ */
+  rir?: number | null;
 }
 
 /** セットを足す。タグは、その日のその種目のセットがあればそれを引き継ぎ、無ければ tag(画面で選んだタグ)を使う */
@@ -472,9 +476,11 @@ export async function updateSet(ctx: FeatureRequestContext, exercise: Exercise, 
   const reps = patch.reps !== undefined ? patch.reps : row.reps;
   const restSeconds = patch.restSeconds !== undefined ? patch.restSeconds : row.rest_seconds;
   const doneAt = reps === null ? null : row.done_at ?? nowIso();
+  // 回数を消したら RIR も消す(予定のセットに RIR は無い)
+  const rir = reps === null ? null : patch.rir !== undefined ? patch.rir : row.rir;
   await ctx.db
-    .prepare("UPDATE training_sets SET weight = ?, reps = ?, load = ?, rest_seconds = ?, done_at = ?, updated_at = ? WHERE id = ? AND user_id = ?")
-    .bind(weight, reps, computeLoad(exercise, weight, reps, row.body_kg), restSeconds, doneAt, nowIso(), row.id, ctx.user.id)
+    .prepare("UPDATE training_sets SET weight = ?, reps = ?, load = ?, rest_seconds = ?, done_at = ?, rir = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+    .bind(weight, reps, computeLoad(exercise, weight, reps, row.body_kg), restSeconds, doneAt, rir, nowIso(), row.id, ctx.user.id)
     .run();
 }
 

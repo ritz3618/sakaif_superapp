@@ -7,7 +7,8 @@
  *   (2026-12-17 ユーザー依頼)
  * - その下に、その日のトレーニング(合計と種目ごとのセット・RM)。左右のスワイプで前の記録へめくる(DayPager。2026-12-16 ユーザー依頼)
  * - 月の見出しを押すと、部位ごとのカレンダー(HistoryView)
- * 乗り物の換算は、さぶろーの換算に置き換える予定(段階6)なので、まだ出さない。
+ * 2026-12-17(PR #91。段階6・7): 負荷量の下に「さぶろー何頭分」、これまでの下に富士山換算(乗り物の換算の代わり。メモの決定)。
+ *   リンクの行に「分析」「定点写真」を足し、今の期(減量期 3週目など)と大会までの日数を出す
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "../../../core/web/feature-api";
@@ -15,6 +16,8 @@ import { DEFAULT_CATALOG } from "../shared/catalog";
 import type { HomeState } from "../shared/types";
 import { useCatalog } from "./catalog";
 import { DayPager } from "./DayPager";
+import { fujiLabel, saburoLabel } from "../shared/analysis";
+import { phaseText } from "./AnalysisView";
 import { addLabel, calendarCells, continueLabel, tons } from "./format";
 import { flipIn, flipOut, reducedMotion, snapBack, usePageSwipe, type FlipDir } from "./pageSwipe";
 
@@ -105,6 +108,7 @@ function Loads({ state }: { state: HomeState }) {
       <section className="training-loadcard">
         <h3>負荷量 / 7日間</h3>
         <strong>{tons(state.load7)}</strong>
+        <small className="training-loadcard__sub">{saburoLabel(state.load7, state.saburoKg)}</small>
         <ul className="training-weeks" aria-label="週ごとの負荷量">
           {state.weeks.map((w, i) => (
             <li key={w.start}>
@@ -119,10 +123,14 @@ function Loads({ state }: { state: HomeState }) {
       <section className="training-loadcard">
         <h3>負荷量 / {Number(state.month.slice(5))}月</h3>
         <strong>{tons(state.loadMonth)}</strong>
+        <small className="training-loadcard__sub">{saburoLabel(state.loadMonth, state.saburoKg)}</small>
       </section>
       <section className="training-loadcard">
         <h3>これまでの負荷量</h3>
         <strong>{tons(state.loadTotal)}</strong>
+        <small className="training-loadcard__sub">
+          {state.totalMeters !== null ? fujiLabel(state.totalMeters) : saburoLabel(state.loadTotal, state.saburoKg)}
+        </small>
       </section>
     </div>
   );
@@ -239,9 +247,31 @@ export function HomeView({ apiFetch, featureId }: { apiFetch: ApiFetch; featureI
         <Loads state={state} />
       </div>
       {error && <p className="message message--error">{error}</p>}
-      <Link href={`/${featureId}/history/?month=${state.month}`} className="training-home__history">
-        部位ごとのカレンダー ›
-      </Link>
+      <div className="training-home__links">
+        {(() => {
+          const now = phaseText(state.phase);
+          const days = state.phase.daysToContest;
+          if (!now && days === null) return <span />;
+          return (
+            <span className="training-home__phase">
+              {now}
+              {now && days !== null && "・"}
+              {days !== null && `大会まで${days}日`}
+            </span>
+          );
+        })()}
+        <span className="training-home__linkrow">
+          <Link href={`/${featureId}/analysis/`} className="training-home__history">
+            分析 ›
+          </Link>
+          <Link href={`/${featureId}/photos/`} className="training-home__history">
+            写真 ›
+          </Link>
+          <Link href={`/${featureId}/history/?month=${state.month}`} className="training-home__history">
+            部位ごと ›
+          </Link>
+        </span>
+      </div>
       <Link
         href={`/${featureId}/day/${target}/select/`}
         className={onToday ? "training-start" : "training-start training-start--past"}

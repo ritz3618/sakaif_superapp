@@ -6,11 +6,15 @@
  *   /<機能ID>/day/<日付>/ex/<種目ID>/    種目(セットの入力)
  *   /<機能ID>/day/<日付>/add/           種目を追加(2026-12-16)
  *   /<機能ID>/history/?month=YYYY-MM    部位ごとのカレンダー(2026-12-16)
+ *   /<機能ID>/analysis/                 分析(期分け・指標・筋力低下・散布図。2026-12-17)
+ *   /<機能ID>/photos/                   定点写真(2026-12-17)
  * 設定画面には、部位の表示・自分で足した種目・過去の記録の取り込みを足す(SettingsPanel)。
  */
 import { jstDate } from "../../core/shared/time";
 import { useBackLink, type FeatureScreenProps } from "../../core/web/feature-api";
 import { AddExerciseView } from "./web/AddExerciseView";
+import { AnalysisView } from "./web/AnalysisView";
+import { PhotosView } from "./web/PhotosView";
 import { DayView } from "./web/DayView";
 import { ExerciseView } from "./web/ExerciseView";
 import { HistoryView } from "./web/HistoryView";
@@ -37,6 +41,9 @@ export default function TrainingScreen({ apiFetch, feature, subPath }: FeatureSc
         ? { href: `/${feature.id}/day/${date}/`, label: "その日" }
         : null,
   );
+
+  if (subPath === "/analysis/") return <AnalysisView apiFetch={apiFetch} featureId={feature.id} />;
+  if (subPath === "/photos/") return <PhotosView apiFetch={apiFetch} featureId={feature.id} today={jstDate(new Date())} />;
 
   if (isHistory) {
     const month = new URLSearchParams(window.location.search).get("month");
