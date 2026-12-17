@@ -93,21 +93,116 @@ export function partLabel(key: string): string {
   return p.label ? `${majorLabel(p.major)}・${p.label}` : majorLabel(p.major);
 }
 
+/** 目標を付けられる部位のキー: 上の部位全体(ID = 上の部位)か、決まっている下の部位 */
+export type TargetKey = string;
+
+/** 1つの部位の目標: 出すか、間隔の目安(日)、7日間のセット数の幅 */
+export interface TargetValue {
+  on: boolean;
+  intervalDays: number;
+  weeklySets: readonly [number, number];
+}
+
+/** 部位の目標の設定(人ごと)。上の部位ごとに、全体で1つか、下の部位ごとかを選ぶ */
+export interface TargetPrefs {
+  split: Readonly<Record<MajorPartId, boolean>>;
+  values: Readonly<Record<TargetKey, TargetValue>>;
+}
+
+/** 本人が変えたところだけ(保存する形) */
+export interface TargetOverrides {
+  split?: Partial<Record<MajorPartId, boolean>>;
+  values?: Record<TargetKey, TargetValue>;
+}
+
+export const TARGET_INTERVAL_RANGE: readonly [number, number] = [1, 30];
+export const TARGET_SETS_RANGE: readonly [number, number] = [0, 60];
+
+const tv = (on: boolean, intervalDays: number, lo: number, hi: number): TargetValue => ({ on, intervalDays, weeklySets: [lo, hi] });
+
 /**
- * 週のセット数の目標と、間隔の目安(フィジーク向けの初期値。筋トレ記録のメモの表。ユーザー採用 2026-12-15)。
- * 2階層にしたので、目標は上の部位か下の部位に付ける(Claude の判断。表の「肩(横)」は肩・横、「背中(広背筋)」は背中・広背筋)。
- * 目標の無い部位は、日数とセット数を出すだけで、遅れの通知はしない。
+ * 部位の目標の初期値(2026-12-17 PR #93 で設定から変えられるようにした。ユーザー決定「初期値は今の値」)。
+ * 出している目標は、メモの表(ユーザー採用 2026-12-15)と PR #93 までの値のまま:
+ * 胸 4日 10〜14、背中(広背筋)3日 12〜16、脚 7日 6〜10、肩(横)3日 12〜16、肩(後ろ)3日 8〜12、二頭・三頭 4日 8〜12、腹筋 4日 6〜10。
+ * 出していない部位(分け方を変えたときに出る値)は Claude の判断の一般的な目安。
  */
-export const PART_TARGETS: readonly { scope: { major: MajorPartId } | { sub: string }; intervalDays: number; weeklySets: readonly [number, number] }[] = [
-  { scope: { sub: "shoulder_side" }, intervalDays: 3, weeklySets: [12, 16] },
-  { scope: { sub: "back_lats" }, intervalDays: 3, weeklySets: [12, 16] },
-  { scope: { sub: "shoulder_rear" }, intervalDays: 3, weeklySets: [8, 12] },
-  { scope: { major: "chest" }, intervalDays: 4, weeklySets: [10, 14] },
-  { scope: { sub: "biceps" }, intervalDays: 4, weeklySets: [8, 12] },
-  { scope: { sub: "triceps" }, intervalDays: 4, weeklySets: [8, 12] },
-  { scope: { major: "abs" }, intervalDays: 4, weeklySets: [6, 10] },
-  { scope: { major: "legs" }, intervalDays: 7, weeklySets: [6, 10] },
-];
+export const DEFAULT_TARGETS: TargetPrefs = {
+  split: { chest: false, back: true, legs: false, shoulders: true, arms: true, abs: false },
+  values: {
+    chest: tv(true, 4, 10, 14),
+    chest_upper: tv(true, 4, 6, 10),
+    chest_middle: tv(true, 4, 6, 10),
+    chest_lower: tv(true, 4, 4, 8),
+    back: tv(true, 3, 12, 16),
+    back_lats: tv(true, 3, 12, 16),
+    back_traps: tv(false, 4, 4, 8),
+    back_lower: tv(false, 7, 3, 6),
+    legs: tv(true, 7, 6, 10),
+    legs_quads: tv(true, 7, 6, 10),
+    legs_hamstrings: tv(true, 7, 4, 8),
+    legs_glutes: tv(true, 7, 4, 8),
+    legs_calves: tv(false, 7, 4, 8),
+    shoulders: tv(true, 3, 16, 24),
+    shoulder_front: tv(false, 4, 0, 6),
+    shoulder_side: tv(true, 3, 12, 16),
+    shoulder_rear: tv(true, 3, 8, 12),
+    arms: tv(true, 4, 8, 12),
+    biceps: tv(true, 4, 8, 12),
+    triceps: tv(true, 4, 8, 12),
+    forearm: tv(false, 4, 4, 8),
+    abs: tv(true, 4, 6, 10),
+    abs_rectus: tv(true, 4, 6, 10),
+    abs_obliques: tv(false, 4, 4, 8),
+  },
+};
+
+const isInt = (v: unknown, [lo, hi]: readonly [number, number]): v is number => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
+
+/** 1つの目標の値として正しいか(下限 ≦ 上限) */
+export function parseTargetValue(v: unknown): TargetValue | null {
+  if (typeof v !== "object" || v === null) return null;
+  const o = v as Record<string, unknown>;
+  const ws = o.weeklySets;
+  if (typeof o.on !== "boolean" || !isInt(o.intervalDays, TARGET_INTERVAL_RANGE) || !Array.isArray(ws) || ws.length !== 2) return null;
+  const [lo, hi] = ws as unknown[];
+  if (!isInt(lo, TARGET_SETS_RANGE) || !isInt(hi, TARGET_SETS_RANGE) || lo > hi) return null;
+  return { on: o.on, intervalDays: o.intervalDays, weeklySets: [lo, hi] };
+}
+
+/** 保存する形として正しいか。知らないキーや誤った値があれば null */
+export function parseTargetOverrides(v: unknown): TargetOverrides | null {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const out: TargetOverrides = {};
+  if (o.split !== undefined) {
+    if (typeof o.split !== "object" || o.split === null) return null;
+    const split: Partial<Record<MajorPartId, boolean>> = {};
+    for (const [k, b] of Object.entries(o.split)) {
+      if (!isMajorPart(k) || typeof b !== "boolean") return null;
+      split[k] = b;
+    }
+    out.split = split;
+  }
+  if (o.values !== undefined) {
+    if (typeof o.values !== "object" || o.values === null) return null;
+    const values: Record<TargetKey, TargetValue> = {};
+    for (const [k, raw] of Object.entries(o.values)) {
+      const val = parseTargetValue(raw);
+      if (!(k in DEFAULT_TARGETS.values) || !val) return null;
+      values[k] = val;
+    }
+    out.values = values;
+  }
+  return out;
+}
+
+/** 初期値に、本人が変えたところを重ねる */
+export function mergeTargets(o: TargetOverrides | undefined): TargetPrefs {
+  return {
+    split: { ...DEFAULT_TARGETS.split, ...(o?.split ?? {}) },
+    values: { ...DEFAULT_TARGETS.values, ...(o?.values ?? {}) },
+  };
+}
 
 /**
  * 記録の仕方(負荷量の計算が変わる)。

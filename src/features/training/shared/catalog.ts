@@ -14,12 +14,14 @@ import {
   majorLabel,
   parsePartKey,
   SHOWN_MAX_PER_PART,
-  PART_TARGETS,
+  mergeTargets,
   SUB_PARTS,
   type Exercise,
   type MajorPartId,
   type RecordMethod,
   type SubPart,
+  type TargetOverrides,
+  type TargetPrefs,
 } from "./exercises";
 
 export interface CustomExerciseData {
@@ -39,6 +41,8 @@ export interface CatalogData {
   grouped: MajorPartId[];
   /** 本人が選んだ、標準で出す種目(上の部位ごと、並び順のまま)。無い部位は初期値(前の形のデータには無い) */
   shown?: Partial<Record<MajorPartId, string[]>>;
+  /** 本人が変えた部位の目標(2026-12-17 PR #93。無ければ初期値) */
+  targets?: TargetOverrides;
 }
 
 export const EMPTY_CATALOG_DATA: CatalogData = { custom: [], overrides: {}, grouped: [], shown: {} };
@@ -60,6 +64,34 @@ export interface Catalog {
   shownOf(major: MajorPartId): Exercise[];
   /** 標準で出す種目を、本人が選んでいるか */
   isShownCustom(major: MajorPartId): boolean;
+  /** 部位の目標の設定(初期値に本人の変更を重ねたもの) */
+  targetPrefs: TargetPrefs;
+  /** 出す目標(上の部位の順。分けた部位は下の部位の順) */
+  targets: readonly ResolvedTarget[];
+}
+
+/** 出す目標の1つ */
+export interface ResolvedTarget {
+  key: string;
+  major: MajorPartId;
+  /** 下の部位(上の部位全体なら null) */
+  sub: SubPart | null;
+  intervalDays: number;
+  weeklySets: readonly [number, number];
+}
+
+/**
+ * 出す目標の一覧。上の部位ごとに、分けていなければ全体の1つ、分けていれば決まっている下の部位ごと(「出す」にしたものだけ)。
+ * 分けたとき、部位全体の種目(ID が上の部位と同じ部位)と本人が足した下の部位の種目は、どの目標にも数えない(Claude の判断)。
+ */
+export function resolveTargets(prefs: TargetPrefs): ResolvedTarget[] {
+  return MAJOR_PARTS.flatMap(({ id: major }) => {
+    const keys = prefs.split[major] ? SUB_PARTS.filter((p) => p.major === major && p.label !== "") : [null];
+    return keys.flatMap((sub) => {
+      const v = prefs.values[sub?.id ?? major];
+      return v?.on ? [{ key: sub?.id ?? major, major, sub, intervalDays: v.intervalDays, weeklySets: v.weeklySets }] : [];
+    });
+  });
 }
 
 export function customExercise(c: CustomExerciseData): Exercise {
@@ -85,6 +117,7 @@ export function buildCatalog(data: CatalogData): Catalog {
   const byId = new Map(exercises.map((e) => [e.id, e]));
   const grouped = new Set(data.grouped);
   const majorOf = (key: string) => parsePartKey(key)?.major ?? null;
+  const targetPrefs = mergeTargets(data.targets);
 
   const subParts = (major: MajorPartId): SubPart[] => {
     const fixed = SUB_PARTS.filter((p) => p.major === major);
@@ -122,6 +155,8 @@ export function buildCatalog(data: CatalogData): Catalog {
     exercisesOf,
     shownOf,
     isShownCustom: (major) => data.shown?.[major] !== undefined,
+    targetPrefs,
+    targets: resolveTargets(targetPrefs),
   };
 }
 
@@ -166,6 +201,8 @@ export interface PartCharge {
   sets7: number;
   /** 最後にやった日からの日数(記録が無ければ null) */
   daysSince: number | null;
+  /** 最後にやった日(記録が無ければ null。通知で「新しくそろそろになったか」を見るのに使う) */
+  lastDate: string | null;
   /** 間隔の目安を過ぎた(そろそろやる時期) */
   due: boolean;
 }
@@ -178,15 +215,15 @@ export function chargeLabel(c: Pick<PartCharge, "major" | "subLabel">): string {
 const dayNumber = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
 
 /**
- * 目標のある部位(PART_TARGETS)ごとに、7日間のセット数と、最後にやった日からの日数を出す。
+ * 出す目標(catalog.targets)ごとに、7日間のセット数と、最後にやった日からの日数を出す。
  * 週は「その日までの7日間」で数える(曜日で切ると週の初めに毎回 0 になるため。Claude の判断 2026-12-17)。
  * 種目は、本人が変えた部位で数える。
  */
 /** 目標のある部位に入る種目か(本人が変えた部位で見る) */
-function inTarget(t: (typeof PART_TARGETS)[number], e: Exercise): boolean {
+function inTarget(t: ResolvedTarget, e: Exercise): boolean {
   const p = parsePartKey(e.part);
   if (!p) return false;
-  return "major" in t.scope ? p.major === t.scope.major : p.id === t.scope.sub;
+  return t.sub ? p.id === t.sub.id : p.major === t.major;
 }
 
 export interface WeeklySeries {
@@ -198,7 +235,7 @@ export interface WeeklySeries {
 }
 
 /**
- * 週のセット数のグラフ(段階4)の系列。「すべて」は全部のセット数、上の部位は、その部位の目標(PART_TARGETS)ごと。
+ * 週のセット数のグラフ(段階4)の系列。「すべて」は全部のセット数、上の部位は、その部位の目標(catalog.targets)ごと。
  * 目標の無い上の部位は、その部位の全部のセット数。
  */
 export function weeklySeries(catalog: Catalog, weeks: readonly { sets: Readonly<Record<string, number>> }[], tab: MajorPartId | "all"): WeeklySeries[] {
@@ -208,17 +245,14 @@ export function weeklySeries(catalog: Catalog, weeks: readonly { sets: Readonly<
       return e && pick(e) ? acc + n : acc;
     }, 0));
   if (tab === "all") return [{ key: "all", label: "すべての部位", weeklySets: null, values: weeks.map((w) => Object.values(w.sets).reduce((a, n) => a + n, 0)) }];
-  const targets = PART_TARGETS.filter((t) => ("major" in t.scope ? t.scope.major === tab : SUB_PARTS.find((p) => p.id === (t.scope as { sub: string }).sub)?.major === tab));
+  const targets = catalog.targets.filter((t) => t.major === tab);
   if (targets.length === 0) return [{ key: tab, label: majorLabel(tab), weeklySets: null, values: sum((e) => parsePartKey(e.part)?.major === tab) }];
-  return targets.map((t) => {
-    const sub = "sub" in t.scope ? SUB_PARTS.find((p) => p.id === (t.scope as { sub: string }).sub) : undefined;
-    return {
-      key: "major" in t.scope ? t.scope.major : t.scope.sub,
-      label: chargeLabel({ major: tab, subLabel: sub?.label ?? null }),
-      weeklySets: t.weeklySets,
-      values: sum((e) => inTarget(t, e)),
-    };
-  });
+  return targets.map((t) => ({
+    key: t.key,
+    label: chargeLabel({ major: tab, subLabel: t.sub?.label ?? null }),
+    weeklySets: t.weeklySets,
+    values: sum((e) => inTarget(t, e)),
+  }));
 }
 
 export function partCharges(
@@ -227,7 +261,7 @@ export function partCharges(
   weekSets: Readonly<Record<string, number>>,
   lastDates: Readonly<Record<string, string>>,
 ): PartCharge[] {
-  return PART_TARGETS.map((t) => {
+  return catalog.targets.map((t) => {
     const list = catalog.exercises.filter((e) => inTarget(t, e));
     const sets7 = list.reduce((sum, e) => sum + (weekSets[e.id] ?? 0), 0);
     const last = list
@@ -236,16 +270,15 @@ export function partCharges(
       .sort()
       .at(-1);
     const daysSince = last ? Math.round(dayNumber(date) - dayNumber(last)) : null;
-    const sub = "sub" in t.scope ? SUB_PARTS.find((p) => p.id === (t.scope as { sub: string }).sub) : undefined;
-    const major = "major" in t.scope ? t.scope.major : sub!.major;
     return {
-      key: "major" in t.scope ? t.scope.major : t.scope.sub,
-      major,
-      subLabel: sub?.label ?? null,
+      key: t.key,
+      major: t.major,
+      subLabel: t.sub?.label ?? null,
       intervalDays: t.intervalDays,
       weeklySets: t.weeklySets,
       sets7,
       daysSince,
+      lastDate: last ?? null,
       due: daysSince === null || daysSince >= t.intervalDays,
     };
   });

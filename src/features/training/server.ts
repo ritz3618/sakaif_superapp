@@ -5,7 +5,7 @@
  *   POST /sets、PATCH /sets/:id、DELETE /sets/:id、POST /copy(前回のコピー)
  *   POST /rest(休憩の終わりの通知を予約)、DELETE /rest(取り消す)
  *   GET /catalog(本人の種目の一覧)、POST /exercises・PATCH /exercises/:id・DELETE /exercises/:id(本人が足す種目)、
- *   PUT /parts/:exerciseId(種目の部位を変える)、PUT /grouped(下の部位で区切って出す上の部位)
+ *   PUT /parts/:exerciseId(種目の部位を変える)、PUT /grouped(下の部位で区切って出す上の部位)、PUT /targets(部位の目標)
  *   POST /import(今のアプリの過去の記録の取り込み。reset: true で、前に取り込んだ分を消してから)
  * セットを足す・直す・消すと、その日の時間とメッツを共通データに書く(サカミルが消費カロリーに使う)。
  * 種目の部位を変えると、その種目をやった日を書き直す。数え方の版(ENERGY_VERSION)が変わったら、ホームを開いたときにすべての日を書き直す。
@@ -28,7 +28,7 @@ import {
 import { isPhaseKind } from "./shared/analysis";
 import { cancelFeatureTimer, defineFeatureServer, featureContext, jstDate, scheduleFeatureTimer } from "../../core/server/feature-api";
 import { messages } from "./messages";
-import { CUSTOM_NAME_MAX, findBuiltinExercise, isMajorPart, isRecordMethod, parsePartKey, SHOWN_MAX_PER_PART, type MajorPartId } from "./shared/exercises";
+import { CUSTOM_NAME_MAX, findBuiltinExercise, isMajorPart, isRecordMethod, parsePartKey, parseTargetOverrides, SHOWN_MAX_PER_PART, type MajorPartId } from "./shared/exercises";
 import type { ImportDay } from "./shared/types";
 import {
   addCustomExercise,
@@ -51,6 +51,7 @@ import {
   setGroupedMajors,
   setPartOverride,
   setShownExercises,
+  setTargets,
   refreshDaySummariesIfOld,
   rewriteDaySummariesOf,
   updateCustomExercise,
@@ -339,6 +340,8 @@ export default defineFeatureServer({
         return c.json({ error: "秒数が違います" }, 400);
       }
       if (!DATE.test(date) || !exercise) return c.json({ error: "入力が違います" }, 400);
+      // 休憩の終わりの通知をオフにしていれば予約しない(PR #93。ユーザー決定「通知の種類ごとにオン/オフ」)
+      if ((await ctx.settings.get("notifyRest", ctx.user.id)) === false) return c.json({ scheduled: false, fireAt: null });
       const result = await scheduleFeatureTimer(ctx, messages, {
         key: "rest",
         delaySeconds,
@@ -463,6 +466,20 @@ export default defineFeatureServer({
         if (!ids.includes(e.id)) ids.push(e.id);
       }
       await setShownExercises(ctx, major, ids);
+      return c.json({ catalog: await loadCatalogData(ctx) });
+    });
+
+    // 部位の目標(分け方・間隔の目安・7日間のセット数。2026-12-17 PR #93)。targets が null なら初期値に戻す
+    app.put("/targets", async (c) => {
+      const ctx = featureContext(c);
+      const b = await body(c);
+      if (b.targets === null) {
+        await setTargets(ctx, null);
+        return c.json({ catalog: await loadCatalogData(ctx) });
+      }
+      const t = parseTargetOverrides(b.targets);
+      if (!t) return c.json({ error: "目標の値が違います(間隔は1〜30日、セット数は0〜60で、下限は上限以下)" }, 400);
+      await setTargets(ctx, t);
       return c.json({ catalog: await loadCatalogData(ctx) });
     });
 

@@ -11,11 +11,12 @@ import {
   MAJOR_PARTS,
   parsePartKey,
   partLabel,
-  PART_TARGETS,
+  DEFAULT_TARGETS,
+  parseTargetOverrides,
   SHOWN_MAX_PER_PART,
   SUB_PARTS,
 } from "../src/features/training/shared/exercises";
-import { ALL_MAJORS, buildCatalog, DEFAULT_CATALOG, EMPTY_CATALOG_DATA, chargeLabel, daysAgoLabel, groupBySubPart, partCharges, partRecency, toggleShown, weeklySeries } from "../src/features/training/shared/catalog";
+import { ALL_MAJORS, buildCatalog, DEFAULT_CATALOG, EMPTY_CATALOG_DATA, chargeLabel, daysAgoLabel, resolveTargets, groupBySubPart, partCharges, partRecency, toggleShown, weeklySeries } from "../src/features/training/shared/catalog";
 import {
   dayEnergy,
   estimate1RM,
@@ -80,9 +81,8 @@ describe("種目の一覧", () => {
   });
 
   it("目標のある部位には、その部位の種目がある", () => {
-    for (const { scope } of PART_TARGETS) {
-      if ("sub" in scope) expect(EXERCISES.some((e) => e.part === scope.sub)).toBe(true);
-      else expect(EXERCISES.some((e) => parsePartKey(e.part)!.major === scope.major)).toBe(true);
+    for (const key of Object.keys(DEFAULT_TARGETS.values)) {
+      expect(EXERCISES.some((e) => e.part === key || parsePartKey(e.part)!.major === key)).toBe(true);
     }
   });
 });
@@ -290,6 +290,43 @@ describe("推定1RM", () => {
     const moved = partCharges(buildCatalog({ ...EMPTY_CATALOG_DATA, overrides: { bench_press: "shoulder_side" } }), "2026-12-17", { bench_press: 3 }, { bench_press: "2026-12-17" });
     expect(moved.find((c) => c.key === "shoulder_side")).toMatchObject({ sets7: 3, daysSince: 0 });
     expect(moved.find((c) => c.key === "chest")).toMatchObject({ sets7: 0 });
+  });
+
+  it("部位の目標: 初期値は PR #92 までの8つ。分け方・出すか・数字を変えられる(PR #93)", () => {
+    expect(DEFAULT_CATALOG.targets.map((t) => [t.key, t.intervalDays, ...t.weeklySets])).toEqual([
+      ["chest", 4, 10, 14],
+      ["back_lats", 3, 12, 16],
+      ["legs", 7, 6, 10],
+      ["shoulder_side", 3, 12, 16],
+      ["shoulder_rear", 3, 8, 12],
+      ["biceps", 4, 8, 12],
+      ["triceps", 4, 8, 12],
+      ["abs", 4, 6, 10],
+    ]);
+    // 肩をまとめると、肩の種目すべてで1つ。胸を分けると上部・中部・下部
+    const cat = buildCatalog({
+      ...EMPTY_CATALOG_DATA,
+      targets: { split: { shoulders: false, chest: true }, values: { shoulders: { on: true, intervalDays: 2, weeklySets: [20, 30] }, chest_lower: { on: false, intervalDays: 4, weeklySets: [4, 8] } } },
+    });
+    expect(cat.targets.filter((t) => t.major === "shoulders").map((t) => t.key)).toEqual(["shoulders"]);
+    expect(cat.targets.filter((t) => t.major === "chest").map((t) => t.key)).toEqual(["chest_upper", "chest_middle"]);
+    const charges = partCharges(cat, "2026-12-17", { machine_shoulder_press: 4, cable_lateral_raise: 6 }, { machine_shoulder_press: "2026-12-15", cable_lateral_raise: "2026-12-16" });
+    expect(charges.find((c) => c.key === "shoulders")).toMatchObject({ sets7: 10, daysSince: 1, intervalDays: 2, weeklySets: [20, 30], due: false, lastDate: "2026-12-16" });
+    expect(weeklySeries(cat, [{ sets: { machine_shoulder_press: 3 } }], "shoulders")).toMatchObject([{ label: "肩", weeklySets: [20, 30], values: [3] }]);
+    expect(resolveTargets({ ...DEFAULT_TARGETS, values: { ...DEFAULT_TARGETS.values, abs: { on: false, intervalDays: 4, weeklySets: [6, 10] } } }).some((t) => t.key === "abs")).toBe(false);
+  });
+
+  it("部位の目標の保存の形を確かめる", () => {
+    expect(parseTargetOverrides({ split: { arms: false }, values: { arms: { on: true, intervalDays: 5, weeklySets: [6, 10] } } })).toEqual({
+      split: { arms: false },
+      values: { arms: { on: true, intervalDays: 5, weeklySets: [6, 10] } },
+    });
+    expect(parseTargetOverrides({ split: { neck: true } })).toBeNull();
+    expect(parseTargetOverrides({ values: { arms: { on: true, intervalDays: 0, weeklySets: [6, 10] } } })).toBeNull();
+    expect(parseTargetOverrides({ values: { arms: { on: true, intervalDays: 4, weeklySets: [12, 10] } } })).toBeNull();
+    expect(parseTargetOverrides({ values: { arms: { on: true, intervalDays: 4, weeklySets: [6, 61] } } })).toBeNull();
+    expect(parseTargetOverrides({ values: { c_x: { on: true, intervalDays: 4, weeklySets: [6, 10] } } })).toBeNull();
+    expect(parseTargetOverrides([])).toBeNull();
   });
 
   it("下の部位ごとの何日前: 肩なら前・横・後ろそれぞれ。その日より後は数えない", () => {

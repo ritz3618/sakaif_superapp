@@ -1,6 +1,10 @@
 /**
  * 1日1回の通知(2026-12-17)。設定の時刻(初期 7:00。2026-12-15 のユーザー決定)を過ぎたら判定する。
- * - 「そろそろ」の部位(段階4。PR #90): 間隔の目安(PART_TARGETS)を過ぎた部位を、1つの通知にまとめて知らせる。
+ * - 「そろそろ」の部位(段階4。PR #90): 間隔の目安(本人の部位の目標。PR #93 から設定で変えられる)を過ぎた部位を、1つの通知にまとめて知らせる。
+ *   PR #93(ユーザー決定。毎日届くと煩わしいため): 新しく「そろそろ」になった部位があるときだけ送る。同じ部位は、その部位をやって
+ *   また目安を過ぎるまで送らない。送るときは、その時点で「そろそろ」の部位をすべて載せる(新しい部位が先)。
+ *   送った部位と、そのときの最後にやった日を training_prefs(kind 'meta'、key 'dueNotified')に残して比べる。
+ * - 通知の種類ごとのオン/オフ(PR #93。ユーザー決定): 設定の notifyDue・notifyDrop・notifyPhoto(初期はオン)。
  * - 減量中の筋力低下(段階7。PR #91): 減量中に、よくやる種目の推定1RM が5%以上落ちたら知らせる(週に1回まで)。
  * - 定点写真の日(段階7。PR #91): 設定の曜日に、6日以内の写真が無ければ知らせる(初期は知らせない)。
  *
@@ -29,6 +33,41 @@ export function minuteOfTime(value: unknown): number {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? ""));
   const [h, min] = m ? [Number(m[1]), Number(m[2])] : [7, 0];
   return h < 24 && min < 60 ? h * 60 + min : 7 * 60;
+}
+
+/** 通知の種類ごとのオン/オフ(初期はオン。オフのときだけ false) */
+export const isOn = (v: unknown) => v !== false;
+
+/** 「そろそろ」を送った部位と、そのときの最後にやった日 */
+async function loadNotified(ctx: FeatureJobContext, userId: number): Promise<Record<string, string>> {
+  const row = await ctx.db
+    .prepare("SELECT value FROM training_prefs WHERE user_id = ? AND kind = 'meta' AND key = 'dueNotified'")
+    .bind(userId)
+    .first<{ value: string }>();
+  try {
+    const v: unknown = row ? JSON.parse(row.value) : {};
+    return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function saveNotified(ctx: FeatureJobContext, userId: number, value: Record<string, string>): Promise<void> {
+  await ctx.db
+    .prepare(
+      "INSERT INTO training_prefs (user_id, kind, key, value, updated_at) VALUES (?, 'meta', 'dueNotified', ?, ?) ON CONFLICT (user_id, kind, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(userId, JSON.stringify(value), nowIso())
+    .run();
+}
+
+/**
+ * 「そろそろ」の部位のうち、新しくそろそろになったもの(前に送ったときと、最後にやった日が違う部位)。
+ * notified は、今そろそろの部位だけに入れ替える(そろそろでなくなった部位は消える)。
+ */
+export function newlyDue(due: readonly { key: string; lastDate: string | null }[], notified: Readonly<Record<string, string>>): { fresh: string[]; notified: Record<string, string> } {
+  const fresh = due.filter((d) => d.lastDate !== null && notified[d.key] !== d.lastDate).map((d) => d.key);
+  return { fresh, notified: Object.fromEntries(due.filter((d) => d.lastDate !== null).map((d) => [d.key, d.lastDate!])) };
 }
 
 async function checkedOn(ctx: FeatureJobContext, userId: number): Promise<string | null> {
@@ -64,7 +103,7 @@ export async function runDueReminder(ctx: FeatureJobContext): Promise<void> {
   const minute = jstMinuteOfDay(at);
   for (const user of await listFamilyUsers(ctx.db)) {
     if ((await checkedOn(ctx, user.id)) === today) continue;
-    const own = await ctx.settings.getMany(["dueTime", "photoWeekday"], user.id);
+    const own = await ctx.settings.getMany(["dueTime", "photoWeekday", "notifyDue", "notifyDrop", "notifyPhoto"], user.id);
     if (minute < minuteOfTime(own.dueTime)) continue;
     const last = await ctx.db
       .prepare("SELECT MAX(date) AS date FROM training_sets WHERE user_id = ? AND reps IS NOT NULL AND date <= ?")
@@ -83,7 +122,7 @@ export async function runDueReminder(ctx: FeatureJobContext): Promise<void> {
     const cat = buildCatalog(data);
 
     // 減量中の筋力低下(週に1回まで)
-    const cut = cutStartOn(pd.phases, weights, today);
+    const cut = isOn(own.notifyDrop) ? cutStartOn(pd.phases, weights, today) : null;
     if (cut) {
       const rows = await analysisRows(ctx.db, user.id, addDays(cut.start, -BLOCK_DAYS));
       const drops = strengthDrops((id) => cat.find(id), rows.map((r) => ({ date: r.date, exerciseId: r.exercise_id, weight: r.weight, reps: r.reps, bodyKg: r.body_kg, rir: r.rir })), cut.start, today);
@@ -101,7 +140,7 @@ export async function runDueReminder(ctx: FeatureJobContext): Promise<void> {
     }
 
     // 定点写真の日(その曜日で、6日以内に写真が無ければ)
-    const weekday = photoWeekdayOf(own.photoWeekday);
+    const weekday = isOn(own.notifyPhoto) ? photoWeekdayOf(own.photoWeekday) : null;
     if (weekday !== null && new Date(`${today}T00:00:00Z`).getUTCDay() === weekday) {
       const recent = await ctx.db
         .prepare("SELECT 1 AS found FROM training_photos WHERE user_id = ? AND date >= ? LIMIT 1")
@@ -120,21 +159,27 @@ export async function runDueReminder(ctx: FeatureJobContext): Promise<void> {
       }
     }
 
-    // そろそろの部位(その日にもう記録があれば送らない)
-    if (last.date !== today) {
+    // そろそろの部位(その日にもう記録があれば送らない。新しくそろそろになった部位があるときだけ)
+    if (last.date !== today && isOn(own.notifyDue)) {
       const activity = await exerciseActivity(ctx.db, user.id, today);
       const due = partCharges(cat, today, activity.weekSets, activity.lastDates).filter((c) => c.due && c.daysSince !== null);
-      if (due.length > 0) {
+      const before = await loadNotified(ctx, user.id);
+      const { fresh, notified } = newlyDue(due, before);
+      let outcome: string | undefined;
+      if (fresh.length > 0) {
+        const ordered = [...due.filter((c) => fresh.includes(c.key)), ...due.filter((c) => !fresh.includes(c.key))];
         const [r] = await ctx.notify({
           type: DUE_TYPE,
           to: [user.id],
           dedupeKey: `${DUE_TYPE}:${today}`,
-          values: { 部位: due.map(chargeLabel).join("・") },
+          values: { 部位: ordered.map(chargeLabel).join("・") },
           url: `/${ctx.feature.id}/day/${today}/select/`,
           tag: `${ctx.feature.id}-${DUE_TYPE}`,
         });
-        outcomes.push(r?.outcome);
+        outcome = r?.outcome;
+        outcomes.push(outcome);
       }
+      if (outcome !== "deferred_quiet" && JSON.stringify(notified) !== JSON.stringify(before)) await saveNotified(ctx, user.id, notified);
     }
     // 通知を避ける時間帯で保留になったものがあれば、次の回にもう一度判定する(送ったものは dedupeKey で二重にならない)
     // 保留のあいだは同じ人を毎回判定するので、ほかの人はその後になる(同じ日のうちには届く)
