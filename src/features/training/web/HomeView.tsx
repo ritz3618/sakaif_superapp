@@ -13,6 +13,7 @@
  * 2026-12-17(PR #93。ユーザー依頼): 部位の状況(目標のある部位ごとの、7日間のセット数と目標・何日前・そろそろ)を足した。
  *   そのぶん、カレンダーは月の最後の日を含む週まで(翌月の2週目は出さない)、週ごとの負荷量は4週前まで(5週前をやめた)。
  *   今の期には何日目かも添える(「増量期 19週目(127日目)」)
+ * 2026-12-18(PR #94。ユーザー依頼): 上の帯をコンパクトに。負荷量は「今週」と「その月」の2枚にし、「これまで」と「7日間」をやめた
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "../../../core/web/feature-api";
@@ -106,14 +107,19 @@ function Calendar({ state, featureId, onMonth }: { state: HomeState; featureId: 
   );
 }
 
+/**
+ * 負荷量の2枚(PR #94。ユーザー依頼「今週と今月に。これまではいらない。今ほど大きくなくてよい」)。
+ * 今週は日曜からの合計で、下に今週から4週前までの棒。もう1枚は表示している月。
+ */
 function Loads({ state }: { state: HomeState }) {
   const max = Math.max(1, ...state.weeks.map((w) => w.load));
+  const week = state.weeks[0]?.load ?? 0;
   return (
     <div className="training-loadcards">
       <section className="training-loadcard">
-        <h3>負荷量 / 7日間</h3>
-        <strong>{tons(state.load7)}</strong>
-        <small className="training-loadcard__sub">{saburoLabel(state.load7, state.saburoKg)}</small>
+        <h3>負荷量 / 今週</h3>
+        <strong>{tons(week)}</strong>
+        <small className="training-loadcard__sub">{saburoLabel(week, state.saburoKg)}</small>
         <ul className="training-weeks" aria-label="週ごとの負荷量">
           {state.weeks.map((w, i) => (
             <li key={w.start}>
@@ -129,11 +135,6 @@ function Loads({ state }: { state: HomeState }) {
         <h3>負荷量 / {Number(state.month.slice(5))}月</h3>
         <strong>{tons(state.loadMonth)}</strong>
         <small className="training-loadcard__sub">{saburoLabel(state.loadMonth, state.saburoKg)}</small>
-      </section>
-      <section className="training-loadcard">
-        <h3>これまでの負荷量</h3>
-        <strong>{tons(state.loadTotal)}</strong>
-        <small className="training-loadcard__sub">{saburoLabel(state.loadTotal, state.saburoKg)}</small>
       </section>
     </div>
   );

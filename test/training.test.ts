@@ -293,7 +293,7 @@ describe("筋トレ記録", () => {
     const { api } = await setup();
     const today = jstDate(new Date());
     await api("/sets", "POST", { date: today, exerciseId: "machine_shoulder_press", weight: 40, reps: 10 });
-    const targets = { split: { shoulders: false }, values: { shoulders: { on: true, intervalDays: 2, weeklySets: [10, 20] } } };
+    const targets = { values: { shoulders: { on: true, intervalDays: 2, weeklySets: [10, 20] } } };
     let r = await api<{ catalog: CatalogData }>("/targets", "PUT", { targets });
     expect(r.catalog.targets).toEqual(targets);
     const home = await api<HomeState>("/home");
