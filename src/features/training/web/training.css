@@ -471,6 +471,36 @@
   color: var(--muted);
 }
 
+/* 下の部位ごとの「何日前」(PR #92) */
+.training-recency {
+  list-style: none;
+  margin: 0;
+  padding: 6px 14px 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.training-recency__item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+
+.training-recency__name {
+  color: var(--muted);
+}
+
+.training-recency__days {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 .training-charge {
   list-style: none;
   margin: 0;

@@ -7,11 +7,12 @@
  *   種目はいつもすべて出せて、札も付ける(2026-12-16 ユーザー決定)。
  * - 下に「種目を追加」と「部位と種目の設定」。
  * - 2026-12-17: 部位の見出しの下に、充電メーター(段階4)。目標のある部位ごとに、7日間のセット数と目標、最後からの日数と「そろそろ」。
+ * - 2026-12-17(PR #92): 部位の見出しの下に、下の部位ごとの「何日前」(肩なら 前・横・後ろ それぞれ。ユーザー決定)。
  * - 2026-12-17: 「すべて表示」の中で ☆ を押すと、標準で出す種目を選べる(メモの決定「部位ごとに最大10まで」。選び方は Claude の判断)。
  */
 import { useEffect, useState } from "react";
 import { Link } from "../../../core/web/feature-api";
-import { ALL_MAJORS, groupBySubPart, partCharges, toggleShown, type Catalog, type PartCharge } from "../shared/catalog";
+import { ALL_MAJORS, daysAgoLabel, groupBySubPart, partCharges, partRecency, toggleShown, type Catalog, type PartCharge } from "../shared/catalog";
 import { majorLabel, parsePartKey, SHOWN_MAX_PER_PART, type Exercise, type MajorPartId } from "../shared/exercises";
 import type { SelectState } from "../shared/types";
 import { sendCatalogChange, useCatalog } from "./catalog";
@@ -56,6 +57,22 @@ function ChargeRows({ charges }: { charges: PartCharge[] }) {
           </li>
         );
       })}
+    </ul>
+  );
+}
+
+/** 下の部位ごとの「何日前」(一度もやっていない下の部位は出さない。Claude の判断: 「なし」が並ぶと読みにくい) */
+function Recency({ items }: { items: { id: string; label: string; daysSince: number | null }[] }) {
+  const done = items.filter((r) => r.daysSince !== null);
+  if (done.length === 0) return null;
+  return (
+    <ul className="training-recency" aria-label="下の部位ごとの、最後にやった日">
+      {done.map((r) => (
+        <li key={r.id} className="training-recency__item">
+          <span className="training-recency__name">{r.label}</span>
+          <span className="training-recency__days">{daysAgoLabel(r.daysSince)}</span>
+        </li>
+      ))}
     </ul>
   );
 }
@@ -156,6 +173,7 @@ export function SelectView({
               {majorLabel(major)}
               <span> - {state ? elapsedLabel(last, now) : "…"}</span>
             </h3>
+            {state && <Recency items={partRecency(catalog, major, date, state.lastDates)} />}
             <ChargeRows charges={charges.filter((c) => c.major === major)} />
             <ul className="training-part__list">
               {groups.map(({ part, exercises }) => [

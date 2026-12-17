@@ -128,7 +128,7 @@ export function weekStart(date: string): string {
   return addDays(date, -day);
 }
 
-export async function buildHome(ctx: FeatureRequestContext, today: string, month: string): Promise<Omit<HomeState, "saburoKg" | "totalMeters" | "phase">> {
+export async function buildHome(ctx: FeatureRequestContext, today: string, month: string): Promise<Omit<HomeState, "saburoKg" | "phase">> {
   const from42 = addDays(weekStart(today), -35);
   const [monthRows, recentRows, total, latest] = await Promise.all([
     ctx.db

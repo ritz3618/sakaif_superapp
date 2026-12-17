@@ -1,6 +1,6 @@
 /**
  * 分析と指標・フィジーク向けの計算(段階6・7。2026-12-17 PR #91。画面とサーバーの両方で使う)。
- * - さぶろー何頭分・富士山換算(メモ「さぶろー以外の指標」)
+ * - さぶろー何頭分(メモ「さぶろー以外の指標」。富士山換算は 2026-12-17 にやめた: 分かりにくいため。ユーザー決定)
  * - 期分け(増量期・減量期・調整期)と、期分けが無い期間の体重からの推定
  * - 4週ごとの散布図(その4週の週セット数・回数・頻度と、次の4週の推定1RM の伸び率)
  * - 減量中の筋力低下(推定1RM が5%以上落ちた種目)
@@ -19,11 +19,10 @@ export const shiftDate = (date: string, days: number) => fromNum(dayNum(date) + 
 export const sundayOf = (date: string) => shiftDate(date, -new Date(`${date}T00:00:00Z`).getUTCDay());
 export const daysBetween = (from: string, to: string) => dayNum(to) - dayNum(from);
 
-// ---- さぶろー・富士山 ----
+// ---- さぶろー ----
 
 /** さぶろーの体重の初期値(kg)。設定で変える(メモの決定)。実際の値が分からないので仮の値(Claude の判断) */
 export const DEFAULT_SABURO_KG = 10;
-export const FUJI_M = 3776;
 
 /** 負荷量(kg)が、さぶろー何頭分か */
 export function saburoCount(loadKg: number, saburoKg: number): number {
@@ -34,52 +33,6 @@ export function saburoCount(loadKg: number, saburoKg: number): number {
 export function saburoLabel(loadKg: number, saburoKg: number): string {
   const n = saburoCount(loadKg, saburoKg);
   return `さぶろー ${n >= 10 ? Math.round(n).toLocaleString("ja-JP") : n.toFixed(1)}頭分`;
-}
-
-/**
- * 1回で動く距離(m)の目安。種目の下の部位ごとの初期値と、種目ごとの例外(Claude の判断。身長170cm前後の一般的な可動域)。
- * 富士山換算だけに使う(負荷量・メッツには使わない)。
- */
-const PART_DISTANCE: Record<string, number> = {
-  chest: 0.4, chest_upper: 0.4, chest_middle: 0.4, chest_lower: 0.4,
-  shoulders: 0.5, shoulder_front: 0.5, shoulder_side: 0.5, shoulder_rear: 0.4,
-  back: 0.4, back_lats: 0.5, back_traps: 0.1, back_lower: 0.4,
-  arms: 0.4, biceps: 0.4, triceps: 0.4, forearm: 0.1,
-  abs: 0.3, abs_rectus: 0.3, abs_obliques: 0.2,
-  legs: 0.5, legs_quads: 0.5, legs_hamstrings: 0.4, legs_glutes: 0.4, legs_calves: 0.1,
-};
-const EXERCISE_DISTANCE: Record<string, number> = {
-  barbell_squat: 0.6, smith_squat: 0.6, hack_squat: 0.5, deadlift: 0.5, romanian_deadlift: 0.5,
-  pull_up: 0.6, dips: 0.5, push_up: 0.3, hip_thrust: 0.3, shrug: 0.1, calf_raise: 0.1, wrist_curl: 0.1,
-  dumbbell_fly: 0.4, cable_fly: 0.4, pec_fly_machine: 0.4, crunch: 0.2, ab_roller: 0.4, hanging_leg_raise: 0.4,
-};
-
-export function liftDistanceM(exercise: Pick<Exercise, "id" | "part" | "method">): number {
-  if (exercise.method === "time") return 0;
-  const fixed = EXERCISE_DISTANCE[exercise.id];
-  if (fixed !== undefined) return fixed;
-  const sub = exercise.part.startsWith("c:") ? exercise.part.split(":")[1]! : exercise.part;
-  return PART_DISTANCE[sub] ?? 0.4;
-}
-
-/**
- * 体を何m持ち上げたか: 負荷量(kg)× 動く距離(m)の合計を、体重で割る。
- * 体重が分からなければ null。
- */
-export function bodyMeters(rows: readonly { load: number; distanceM: number }[], bodyKg: number | null): number | null {
-  if (!bodyKg || bodyKg <= 0) return null;
-  return rows.reduce((sum, r) => sum + r.load * r.distanceM, 0) / bodyKg;
-}
-
-/**
- * 富士山で表す。合目は、高さを10等分した目安(本当の合目は高さで等分されていない。Claude の判断)。
- * 例: 「富士山 2回と7合目」「富士山の4合目」「富士山の1合目まであと58m」
- */
-export function fujiLabel(meters: number): string {
-  const climbs = Math.floor(meters / FUJI_M);
-  const gome = Math.floor(((meters % FUJI_M) / FUJI_M) * 10);
-  if (climbs === 0) return gome === 0 ? `富士山の1合目まであと${Math.ceil(FUJI_M / 10 - meters)}m` : `富士山の${gome}合目`;
-  return gome === 0 ? `富士山 ${climbs}回` : `富士山 ${climbs}回と${gome}合目`;
 }
 
 // ---- 期分け ----

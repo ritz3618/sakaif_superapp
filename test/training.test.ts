@@ -406,12 +406,12 @@ describe("筋トレ記録", () => {
     expect(s.sets[0]!.rir).toBeNull();
   });
 
-  it("分析: 期分け・大会の日・指標(さぶろー・富士山・自己ベストの更新)、ホームの換算", async () => {
+  it("分析: 期分け・大会の日・指標(さぶろー・自己ベストの更新)、ホームの換算", async () => {
     const { api, putWeight } = await setup();
     const today = jstDate(new Date());
     const month = today.slice(0, 7);
     await putWeight(addDays(today, -1), 72);
-    // 先月にベンチ 60×10、今月に 70×10(更新1回)。スクワット 100×10 = 1000kg × 0.6m
+    // 先月にベンチ 60×10、今月に 70×10(更新1回)。スクワット 100×10
     await api("/sets", "POST", { date: addDays(`${month}-01`, -3), exerciseId: "bench_press", weight: 60, reps: 10 });
     await api("/sets", "POST", { date: today, exerciseId: "bench_press", weight: 70, reps: 10 });
     await api("/sets", "POST", { date: today, exerciseId: "barbell_squat", weight: 100, reps: 10 });
@@ -419,8 +419,7 @@ describe("筋トレ記録", () => {
     expect(a.metrics.saburoKg).toBe(10);
     expect(a.metrics.monthPrs).toBe(1);
     expect(a.metrics.monthLoad).toBe(1700);
-    // (700 × 0.4 + 1000 × 0.6) ÷ 72
-    expect(a.metrics.monthMeters).toBeCloseTo((700 * 0.4 + 1000 * 0.6) / 72);
+    expect(a.metrics.totalLoad).toBe(2300);
     expect(a.phase).toMatchObject({ tone: null, contest: null, daysToContest: null });
 
     a = await api<AnalysisState>("/phases", "PUT", { start: addDays(today, -14), kind: "cut" });
@@ -433,7 +432,6 @@ describe("筋トレ記録", () => {
 
     const home = await api<HomeState>("/home");
     expect(home.saburoKg).toBe(10);
-    expect(home.totalMeters).toBeCloseTo((1300 * 0.4 + 1000 * 0.6) / 72);
     expect(home.phase).toMatchObject({ tone: "cut", daysToContest: 30 });
 
     a = await api<AnalysisState>("/phases", "PUT", { start: addDays(today, -14), kind: null });

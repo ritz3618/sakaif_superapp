@@ -8,6 +8,7 @@
  * - その下に、その日のトレーニング(合計と種目ごとのセット・RM)。左右のスワイプで前の記録へめくる(DayPager。2026-12-16 ユーザー依頼)
  * - 月の見出しを押すと、部位ごとのカレンダー(HistoryView)
  * 2026-12-17(PR #91。段階6・7): 負荷量の下に「さぶろー何頭分」、これまでの下に富士山換算(乗り物の換算の代わり。メモの決定)。
+ * 2026-12-17(PR #92): 富士山は分かりにくいので、これまでもさぶろー何頭分に(ユーザー決定)。
  *   リンクの行に「分析」「定点写真」を足し、今の期(減量期 3週目など)と大会までの日数を出す
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
@@ -16,7 +17,7 @@ import { DEFAULT_CATALOG } from "../shared/catalog";
 import type { HomeState } from "../shared/types";
 import { useCatalog } from "./catalog";
 import { DayPager } from "./DayPager";
-import { fujiLabel, saburoLabel } from "../shared/analysis";
+import { saburoLabel } from "../shared/analysis";
 import { phaseText } from "./AnalysisView";
 import { addLabel, calendarCells, continueLabel, tons } from "./format";
 import { flipIn, flipOut, reducedMotion, snapBack, usePageSwipe, type FlipDir } from "./pageSwipe";
@@ -128,9 +129,7 @@ function Loads({ state }: { state: HomeState }) {
       <section className="training-loadcard">
         <h3>これまでの負荷量</h3>
         <strong>{tons(state.loadTotal)}</strong>
-        <small className="training-loadcard__sub">
-          {state.totalMeters !== null ? fujiLabel(state.totalMeters) : saburoLabel(state.loadTotal, state.saburoKg)}
-        </small>
+        <small className="training-loadcard__sub">{saburoLabel(state.loadTotal, state.saburoKg)}</small>
       </section>
     </div>
   );
