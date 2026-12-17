@@ -62,6 +62,8 @@ export interface DayState {
   /** その日より前・後(今日まで)の、記録のあるいちばん近い日(ホームのスワイプで使う) */
   prevDate: string | null;
   nextDate: string | null;
+  /** その月の、この日までの記録のある日数(この日を含む。共有の画像の「12月 6回目」) */
+  monthCount: number;
   /** 種目ごとの、その日より前の推定1RM のいちばん大きい値(自己ベスト更新の印に使う) */
   bests: Record<string, number>;
   exercises: DayExercise[];

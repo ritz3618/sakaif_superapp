@@ -142,6 +142,8 @@ describe("筋トレ記録", () => {
     const first = await api<DayState>("/day/2026-12-01");
     expect(first.prevDate).toBeNull();
     expect(first.nextDate).toBe("2026-12-05");
+    expect(first.monthCount).toBe(1);
+    expect(day.monthCount).toBe(2);
     // その日の分は入れない(初めての日は、前の記録が無い)
     expect(first.bests.lat_pulldown).toBeUndefined();
 
@@ -271,9 +273,17 @@ describe("筋トレ記録", () => {
     const day = await api<DayState>("/day/2025-07-24");
     expect(day.exercises.map((e) => e.exerciseId)).toEqual(["bench_press", "pull_up"]);
     expect(day.exercises[1]!.sets.map((x) => x.load)).toEqual([70 * 0.95 * 8, (70 * 0.95 + 10) * 5]);
-    // 時刻が無いので、1セット = 40秒 + 休憩(ベンチは4分、ほかは90秒)
-    expect(day.totals.minutes).toBeCloseTo((2 * 280 + 2 * 130) / 60);
+    // 時刻が無いので、1セット = 40秒 + 休憩(ベンチは4分、ほかは120秒)
+    expect(day.totals.minutes).toBeCloseTo((2 * 280 + 2 * 160) / 60);
+    // メッツ: ベンチ 5.0、懸垂(背中)4.0 の、時間で重みをつけた平均
+    expect(day.totals.mets).toBeCloseTo((2 * 280 * 5 + 2 * 160 * 4) / (2 * 280 + 2 * 160), 2);
     expect((await daySummary("2025-07-24"))!.sets).toBe(4);
+
+    // 種目の部位を変えると、その種目をやった日のメッツを書き直す(懸垂を腕にすると 3.5)
+    await api("/parts/pull_up", "PUT", { part: "arms" });
+    expect((await daySummary("2025-07-24"))!.mets).toBeCloseTo((2 * 280 * 5 + 2 * 160 * 3.5) / (2 * 280 + 2 * 160), 2);
+    await api("/parts/pull_up", "PUT", { part: null });
+    expect((await daySummary("2025-07-24"))!.mets).toBeCloseTo((2 * 280 * 5 + 2 * 160 * 4) / (2 * 280 + 2 * 160), 2);
 
     // 種目の選択の経過は、時刻が無ければその日の昼
     const select = await api<SelectState>("/select/2025-07-30");

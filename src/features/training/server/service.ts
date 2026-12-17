@@ -7,8 +7,8 @@
  */
 import { addDays, jstDate, nowIso, type FeatureRequestContext } from "../../../core/server/feature-api";
 import { ALL_MAJORS, buildCatalog, type Catalog, type CatalogData } from "../shared/catalog";
-import { dayEnergy, estimate1RM, liftedWeight, RM_MAX_REPS, setLoad } from "../shared/calc";
-import { isRecordMethod, type Exercise, type MajorPartId } from "../shared/exercises";
+import { dayEnergy, estimate1RM, liftedWeight, RM_MAX_REPS, setLoad, type EnergySet } from "../shared/calc";
+import { isRecordMethod, parsePartKey, type Exercise, type MajorPartId } from "../shared/exercises";
 import type { DayState, ExerciseState, HistoryState, HomeState, ImportDay, ImportResult, MaxRecord, RestAlert, SelectState, TrainingSet } from "../shared/types";
 
 /** サカミルの体重の出どころと種類(共通メモの取り決め。サカミルのコードは読み込めないので、ここに書く) */
@@ -182,8 +182,12 @@ async function priorBests(ctx: FeatureRequestContext, cat: Catalog, date: string
 }
 
 /** その日より前と後の、記録のあるいちばん近い日(後ろは今日まで) */
-async function neighborDates(ctx: FeatureRequestContext, date: string, today: string): Promise<{ prev: string | null; next: string | null }> {
-  const [prev, next] = await Promise.all([
+async function neighborDates(
+  ctx: FeatureRequestContext,
+  date: string,
+  today: string,
+): Promise<{ prev: string | null; next: string | null; monthCount: number }> {
+  const [prev, next, count] = await Promise.all([
     ctx.db
       .prepare("SELECT MAX(date) AS date FROM training_sets WHERE user_id = ? AND date < ? AND reps IS NOT NULL")
       .bind(ctx.user.id, date)
@@ -192,8 +196,12 @@ async function neighborDates(ctx: FeatureRequestContext, date: string, today: st
       .prepare("SELECT MIN(date) AS date FROM training_sets WHERE user_id = ? AND date > ? AND date <= ? AND reps IS NOT NULL")
       .bind(ctx.user.id, date, today)
       .first<{ date: string | null }>(),
+    ctx.db
+      .prepare("SELECT COUNT(DISTINCT date) AS n FROM training_sets WHERE user_id = ? AND date >= ? AND date <= ? AND reps IS NOT NULL")
+      .bind(ctx.user.id, `${date.slice(0, 7)}-01`, date)
+      .first<{ n: number }>(),
   ]);
-  return { prev: prev?.date ?? null, next: next?.date ?? null };
+  return { prev: prev?.date ?? null, next: next?.date ?? null, monthCount: count?.n ?? 0 };
 }
 
 export async function buildDay(ctx: FeatureRequestContext, cat: Catalog, date: string, today: string): Promise<DayState> {
@@ -209,11 +217,12 @@ export async function buildDay(ctx: FeatureRequestContext, cat: Catalog, date: s
   }
   for (const sets of byExercise.values()) sets.sort((a, b) => a.seq - b.seq);
   const done = rows.filter((r) => r.reps !== null);
-  const energy = dayEnergy(done.map(energySet));
+  const energy = dayEnergy(done.map((r) => energySet(cat, r)));
   return {
     date,
     prevDate: neighbors.prev,
     nextDate: neighbors.next,
+    monthCount: neighbors.monthCount,
     bests: await priorBests(ctx, cat, date, order),
     exercises: order.map((exerciseId) => ({ exerciseId, sets: byExercise.get(exerciseId)! })),
     totals: {
@@ -495,13 +504,19 @@ export async function setGroupedMajors(ctx: FeatureRequestContext, majors: reado
 export const DAY_SOURCE = "training_day";
 export const dayKind = (userId: number) => `training:${userId}`;
 
-function energySet(r: SetRow) {
-  return { exerciseId: r.exercise_id, at: r.done_at ? Date.parse(r.done_at) : null, restSeconds: r.rest_seconds };
+function energySet(cat: Catalog, r: SetRow): EnergySet {
+  const part = cat.find(r.exercise_id)?.part;
+  return {
+    exerciseId: r.exercise_id,
+    major: part ? (parsePartKey(part)?.major ?? null) : null,
+    at: r.done_at ? Date.parse(r.done_at) : null,
+    restSeconds: r.rest_seconds,
+  };
 }
 
-function daySummary(userId: number, date: string, rows: readonly SetRow[]) {
+function daySummary(cat: Catalog, userId: number, date: string, rows: readonly SetRow[]) {
   const done = rows.filter((r) => r.reps !== null);
-  const energy = dayEnergy(done.map(energySet));
+  const energy = dayEnergy(done.map((r) => energySet(cat, r)));
   return {
     id: `${userId}:${date}`,
     kind: dayKind(userId),
@@ -513,11 +528,11 @@ function daySummary(userId: number, date: string, rows: readonly SetRow[]) {
 }
 
 /** その日の時間とメッツを書き直す(セットを足す・直す・消すたびに呼ぶ) */
-export async function writeDaySummary(ctx: FeatureRequestContext, date: string): Promise<void> {
-  await writeDaySummaries(ctx, [date]);
+export async function writeDaySummary(ctx: FeatureRequestContext, cat: Catalog, date: string): Promise<void> {
+  await writeDaySummaries(ctx, cat, [date]);
 }
 
-export async function writeDaySummaries(ctx: FeatureRequestContext, dates: readonly string[]): Promise<void> {
+export async function writeDaySummaries(ctx: FeatureRequestContext, cat: Catalog, dates: readonly string[]): Promise<void> {
   if (dates.length === 0) return;
   const unique = [...new Set(dates)].sort();
   const rows = await ctx.db
@@ -528,7 +543,56 @@ export async function writeDaySummaries(ctx: FeatureRequestContext, dates: reado
   for (const r of rows.results) byDate.get(r.date)?.push(r);
   await ctx.data.upsert(
     DAY_SOURCE,
-    [...byDate].map(([date, sets]) => daySummary(ctx.user.id, date, sets)),
+    [...byDate].map(([date, sets]) => daySummary(cat, ctx.user.id, date, sets)),
+  );
+}
+
+/**
+ * 時間とメッツの数え方の版。数え方を変えたら上げる。
+ * 本人の記録の版がこれより古ければ、ホームを開いたときに、すべての日の時間とメッツを書き直す(サカミルの消費カロリーに効く)。
+ * - 2026-12-17: ビッグ3以外のメッツを上の部位ごとに、過去の記録の休憩を 90秒 → 120秒(ユーザー決定)
+ */
+export const ENERGY_VERSION = "2026-12-17";
+
+export async function refreshDaySummariesIfOld(ctx: FeatureRequestContext): Promise<boolean> {
+  const row = await ctx.db
+    .prepare("SELECT value FROM training_prefs WHERE user_id = ? AND kind = 'meta' AND key = 'energy'")
+    .bind(ctx.user.id)
+    .first<{ value: string }>();
+  if (row?.value === ENERGY_VERSION) return false;
+  await rewriteAllDaySummaries(ctx, await loadCatalog(ctx));
+  await ctx.db
+    .prepare(
+      "INSERT INTO training_prefs (user_id, kind, key, value, updated_at) VALUES (?, 'meta', 'energy', ?, ?) ON CONFLICT (user_id, kind, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(ctx.user.id, ENERGY_VERSION, nowIso())
+    .run();
+  return true;
+}
+
+/** 記録のあるすべての日の時間とメッツを書き直す */
+async function rewriteAllDaySummaries(ctx: FeatureRequestContext, cat: Catalog): Promise<void> {
+  const dates = await ctx.db
+    .prepare("SELECT DISTINCT date FROM training_sets WHERE user_id = ? AND reps IS NOT NULL")
+    .bind(ctx.user.id)
+    .all<{ date: string }>();
+  await writeDaySummaries(
+    ctx,
+    cat,
+    dates.results.map((r) => r.date),
+  );
+}
+
+/** その種目をやった日の時間とメッツを書き直す(種目の部位を変えると、メッツが変わるため) */
+export async function rewriteDaySummariesOf(ctx: FeatureRequestContext, cat: Catalog, exerciseId: string): Promise<void> {
+  const dates = await ctx.db
+    .prepare("SELECT DISTINCT date FROM training_sets WHERE user_id = ? AND exercise_id = ? AND reps IS NOT NULL")
+    .bind(ctx.user.id, exerciseId)
+    .all<{ date: string }>();
+  await writeDaySummaries(
+    ctx,
+    cat,
+    dates.results.map((r) => r.date),
   );
 }
 
@@ -541,14 +605,14 @@ const IMPORT_ROWS_PER_STATEMENT = 8;
 /**
  * 取り込んだ記録を消す(取り込み直しの最初に呼ぶ)。手で入れた記録は消さない。消した日を返す。
  */
-export async function clearImported(ctx: FeatureRequestContext): Promise<string[]> {
+export async function clearImported(ctx: FeatureRequestContext, cat: Catalog): Promise<string[]> {
   const dates = await ctx.db
     .prepare("SELECT DISTINCT date FROM training_sets WHERE user_id = ? AND source = 'import'")
     .bind(ctx.user.id)
     .all<{ date: string }>();
   await ctx.db.prepare("DELETE FROM training_sets WHERE user_id = ? AND source = 'import'").bind(ctx.user.id).run();
   const list = dates.results.map((r) => r.date);
-  await writeDaySummaries(ctx, list);
+  await writeDaySummaries(ctx, cat, list);
   return list;
 }
 
@@ -609,6 +673,6 @@ export async function importDays(ctx: FeatureRequestContext, cat: Catalog, days:
     );
   }
   if (statements.length > 0) await ctx.db.batch(statements);
-  await writeDaySummaries(ctx, imported);
+  await writeDaySummaries(ctx, cat, imported);
   return { days: imported.length, sets: values.length, skipped };
 }

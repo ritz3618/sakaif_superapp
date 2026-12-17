@@ -7,7 +7,7 @@
  * - 月の見出しを押すと、部位ごとのカレンダー(HistoryView)
  * 乗り物の換算は、さぶろーの換算に置き換える予定(段階6)なので、まだ出さない。
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "../../../core/web/feature-api";
 import { DEFAULT_CATALOG } from "../shared/catalog";
 import type { HomeState } from "../shared/types";
@@ -130,6 +130,8 @@ export function HomeView({ apiFetch, featureId }: { apiFetch(path: string, init?
   const [state, setState] = useState<HomeState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const catalog = useCatalog(apiFetch).catalog ?? DEFAULT_CATALOG;
+  // ホームの画面のどこから払っても、下のその日のトレーニングがめくれる(2026-12-17 ユーザー依頼)
+  const screen = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let alive = true;
@@ -144,7 +146,7 @@ export function HomeView({ apiFetch, featureId }: { apiFetch(path: string, init?
 
   if (!state) return error ? <p className="message message--error">{error}</p> : <p className="message">読み込み中…</p>;
   return (
-    <div className="training-screen">
+    <div ref={screen} className="training-screen training-screen--home">
       <div className="training-hero">
         <Calendar state={state} featureId={featureId} onMonth={setMonth} />
         <Loads state={state} />
@@ -155,7 +157,7 @@ export function HomeView({ apiFetch, featureId }: { apiFetch(path: string, init?
       <Link href={`/${featureId}/day/${state.today}/select/`} className="training-start">
         ＋ 今日のトレーニング追加
       </Link>
-      <DayPager apiFetch={apiFetch} featureId={featureId} today={state.today} catalog={catalog} />
+      <DayPager apiFetch={apiFetch} featureId={featureId} today={state.today} catalog={catalog} swipeRoot={screen} />
     </div>
   );
 }

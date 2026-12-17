@@ -8,6 +8,7 @@
  *   PUT /parts/:exerciseId(種目の部位を変える)、PUT /grouped(下の部位で区切って出す上の部位)
  *   POST /import(今のアプリの過去の記録の取り込み。reset: true で、前に取り込んだ分を消してから)
  * セットを足す・直す・消すと、その日の時間とメッツを共通データに書く(サカミルが消費カロリーに使う)。
+ * 種目の部位を変えると、その種目をやった日を書き直す。数え方の版(ENERGY_VERSION)が変わったら、ホームを開いたときにすべての日を書き直す。
  */
 import { cancelFeatureTimer, defineFeatureServer, featureContext, jstDate, scheduleFeatureTimer } from "../../core/server/feature-api";
 import { messages } from "./messages";
@@ -33,6 +34,8 @@ import {
   loadCatalogData,
   setGroupedMajors,
   setPartOverride,
+  refreshDaySummariesIfOld,
+  rewriteDaySummariesOf,
   updateCustomExercise,
   updateSet,
   writeDaySummary,
@@ -138,7 +141,10 @@ export default defineFeatureServer({
       const today = jstDate(new Date());
       const month = c.req.query("month") ?? today.slice(0, 7);
       if (!MONTH.test(month)) return c.json({ error: "月の形が違います" }, 400);
-      return c.json(await buildHome(featureContext(c), today, month));
+      const ctx = featureContext(c);
+      // 時間とメッツの数え方を変えたあと、最初に開いたときに、すべての日を数え直す(サカミルの消費カロリーに効く)
+      await refreshDaySummariesIfOld(ctx);
+      return c.json(await buildHome(ctx, today, month));
     });
 
     app.get("/history", async (c) => {
@@ -179,7 +185,7 @@ export default defineFeatureServer({
       const input = readInput(b);
       if (!DATE.test(date) || !exercise || !input) return c.json({ error: "入力が違います" }, 400);
       await addSet(ctx, date, exercise, { weight: input.weight ?? null, reps: input.reps ?? null, restSeconds: input.restSeconds ?? null });
-      await writeDaySummary(ctx, date);
+      await writeDaySummary(ctx, cat, date);
       return c.json(await buildExercise(ctx, cat, date, exercise));
     });
 
@@ -192,7 +198,7 @@ export default defineFeatureServer({
       if (!row || !exercise) return c.json({ error: "そのセットはありません" }, 404);
       if (!input) return c.json({ error: "入力が違います" }, 400);
       await updateSet(ctx, exercise, row, input);
-      await writeDaySummary(ctx, row.date);
+      await writeDaySummary(ctx, cat, row.date);
       return c.json(await buildExercise(ctx, cat, row.date, exercise));
     });
 
@@ -203,7 +209,7 @@ export default defineFeatureServer({
       const exercise = row ? cat.find(row.exercise_id) : undefined;
       if (!row || !exercise) return c.json({ error: "そのセットはありません" }, 404);
       await deleteSet(ctx, row.id);
-      await writeDaySummary(ctx, row.date);
+      await writeDaySummary(ctx, cat, row.date);
       return c.json(await buildExercise(ctx, cat, row.date, exercise));
     });
 
@@ -290,6 +296,8 @@ export default defineFeatureServer({
         patch.bodyFactor = bodyweight ? (factor ?? current.bodyFactor ?? 1) : null;
       }
       await updateCustomExercise(ctx, rowId, patch);
+      // 部位が変わると、その種目をやった日のメッツが変わる
+      if (patch.part && patch.part !== current.part) await rewriteDaySummariesOf(ctx, await loadCatalog(ctx), exerciseId);
       return c.json({ id: exerciseId, catalog: await loadCatalogData(ctx) });
     });
 
@@ -312,7 +320,10 @@ export default defineFeatureServer({
       const part = b.part === null ? null : readPart(b.part);
       if (part === null && b.part !== null) return c.json({ error: "部位が違います" }, 400);
       await setPartOverride(ctx, exercise.id, part === exercise.part ? null : part);
-      return c.json({ catalog: await loadCatalogData(ctx) });
+      const cat = await loadCatalog(ctx);
+      // 部位が変わると、その種目をやった日のメッツが変わる
+      await rewriteDaySummariesOf(ctx, cat, exercise.id);
+      return c.json({ catalog: cat.data });
     });
 
     app.put("/grouped", async (c) => {
@@ -337,7 +348,7 @@ export default defineFeatureServer({
       const b = await body(c);
       const days = readImportDays(b.days, (id) => cat.find(id) !== undefined);
       if (!days) return c.json({ error: "取り込むファイルの中身が違います" }, 400);
-      const cleared = b.reset === true ? await clearImported(ctx) : [];
+      const cleared = b.reset === true ? await clearImported(ctx, cat) : [];
       const result = await importDays(ctx, cat, days);
       return c.json({ ...result, cleared: cleared.length });
     });

@@ -176,17 +176,26 @@ export function trainingDateFor(today: string, now: number, previous: { at: numb
 export const BIG3 = new Set(["bench_press", "barbell_squat", "deadlift"]);
 
 /**
- * 種目のメッツ(ユーザー決定 2026-12-16)。ビッグ3は 5.0、ほかは一律 3.5。
- * 3.5 は 2024年版の身体活動のメッツ表の「いろいろな種目を 8〜15 回」、5.0 は「スクワット・デッドリフトなど」の値。
- * 表の値は、セットの間の休憩を含めた平均なので、休憩を含めたトレーニング時間に掛ける。
+ * ビッグ3以外の、上の部位ごとのメッツ(ユーザー決定 2026-12-17)。
+ * 胸・背中・脚は、大きな筋肉を複数の関節で動かす種目が多いので 4.0。肩・腕・腹筋は 3.5。
+ * メッツ表(2024年版の身体活動のメッツ表)に部位ごとの値は無い。3.5 は「いろいろな種目を 8〜15 回」の値で、4.0 はそれをもとにした推定。
  */
-export function exerciseMets(exerciseId: string): number {
-  return BIG3.has(exerciseId) ? 5.0 : 3.5;
+export const MAJOR_METS: Readonly<Record<MajorPartId, number>> = { chest: 4.0, back: 4.0, legs: 4.0, shoulders: 3.5, arms: 3.5, abs: 3.5 };
+/** 上の部位の分からない種目(消した自分の種目など)のメッツ */
+export const DEFAULT_METS = 3.5;
+
+/**
+ * 種目のメッツ。ビッグ3は 5.0(ユーザー決定 2026-12-16。メッツ表の「スクワット・デッドリフトなど」)、ほかは上の部位ごと(MAJOR_METS)。
+ * 部位は、本人が変えた部位で数える。表の値は、セットの間の休憩を含めた平均なので、休憩を含めたトレーニング時間に掛ける。
+ */
+export function exerciseMets(exerciseId: string, major: MajorPartId | null): number {
+  if (BIG3.has(exerciseId)) return 5.0;
+  return major ? MAJOR_METS[major] : DEFAULT_METS;
 }
 
-/** 時間の残っていない過去の記録の休憩(秒)。ビッグ3は4分、ほかは90秒(ユーザー決定 2026-12-16) */
+/** 時間の残っていない過去の記録の休憩(秒)。ビッグ3は4分(ユーザー決定 2026-12-16)、ほかは120秒(ユーザー決定 2026-12-17。前は90秒) */
 export function pastRestSeconds(exerciseId: string): number {
-  return BIG3.has(exerciseId) ? 240 : 90;
+  return BIG3.has(exerciseId) ? 240 : 120;
 }
 
 /** 1セットの動いている時間(秒)とみなす値(Claude の判断 2026-12-16。8〜12回 × 3〜4秒) */
@@ -194,6 +203,8 @@ export const WORK_SECONDS = 40;
 
 export interface EnergySet {
   exerciseId: string;
+  /** その種目の上の部位(メッツに使う)。分からなければ null */
+  major: MajorPartId | null;
   /** 回数を入れた時刻(ミリ秒)。取り込んだ過去の記録は null */
   at: number | null;
   /** そのときに選んでいたタイマーの秒数 */
@@ -223,7 +234,7 @@ export function dayEnergy(sets: readonly EnergySet[]): DayEnergy {
   for (const s of sets) {
     const w = WORK_SECONDS + (s.restSeconds ?? pastRestSeconds(s.exerciseId));
     weight += w;
-    total += w * exerciseMets(s.exerciseId);
+    total += w * exerciseMets(s.exerciseId, s.major);
   }
   return { minutes, mets: Math.round((total / weight) * 100) / 100 };
 }
