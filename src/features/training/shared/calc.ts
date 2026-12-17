@@ -88,9 +88,84 @@ export function setOneRm(exercise: { method: RecordMethod; bodyFactor?: number }
   return estimate1RM(lifted, set.reps);
 }
 
-/** 推定1RM から、n 回できる重さ(RM の早見表) */
+/** 推定1RM から、n 回できる重さ(RM の早見表)。estimate1RM の逆(1回は 1RM そのもの) */
 export function weightForReps(oneRm: number, reps: number): number {
-  return oneRm / (1 + reps / 40);
+  return reps <= 1 ? oneRm : oneRm / (1 + reps / 40);
+}
+
+// ---- 今日の勝ち条件(段階3。メモの決定「前回 70.5kg×12 → 13回で更新」) ----
+
+type WinSet = { weight: number | null; reps: number | null; bodyKg: number | null };
+type WinExercise = { method: RecordMethod; bodyFactor?: number };
+
+/**
+ * 勝ち条件で出す重さの刻み(これの倍数に切り上げる。Claude の判断 2026-12-17)。
+ * 0.5kg 刻みだと、マシンで選べない重さ(60.5kg など)を出してしまうため、よくある器具の刻みにした:
+ * バーベル・マシンは 2.5kg、ダンベル(両手の合計)は 2kg(片手 1kg)、片側の種目は 1kg。
+ */
+export function weightStep(method: RecordMethod): number {
+  return method === "weight" ? 2.5 : method === "dumbbell" ? 2 : 1;
+}
+
+export interface WinTarget {
+  /** 前回のいちばんのセット(推定1RM が最大。出せないときは重さ、回数の順で最大) */
+  top: { weight: number | null; reps: number; oneRm: number | null };
+  /** 前回の重さで、前回を超える回数(前回 + 1) */
+  beatLastReps: number;
+  /** この日より前の自己ベスト(推定1RM)。無ければ null */
+  best: number | null;
+  /** 前回の重さで、自己ベストを超えるのに要る回数。12回を超えるときは null(重さを上げる) */
+  beatBestReps: number | null;
+  /** 前回の回数で、自己ベストを超えるのに要る重さ(入れる重さ。weightStep の刻み)。自重・時間の種目は null */
+  beatBestWeight: number | null;
+}
+
+/**
+ * 前回の記録と、この日より前の自己ベストから、今日の勝ち条件を出す(Claude の判断 2026-12-17):
+ * - 前回超え: 前回のいちばんのセットと同じ重さで、1回多く
+ * - 自己ベスト更新: 前回の重さで何回やれば推定1RM が自己ベストを超えるか。12回を超えるなら、前回の回数で要る重さ
+ */
+export function winTarget(exercise: WinExercise, lastSets: readonly WinSet[], best: number | null): WinTarget | null {
+  const done = lastSets.filter((s): s is WinSet & { reps: number } => s.reps !== null && s.reps > 0);
+  if (done.length === 0) return null;
+  const scored = done.map((s) => ({ s, rm: setOneRm(exercise, s) }));
+  const withRm = scored.filter((x) => x.rm !== null);
+  const pick = withRm.length > 0
+    ? withRm.reduce((a, b) => (b.rm! > a.rm! ? b : a))
+    : scored.reduce((a, b) => ((b.s.weight ?? 0) > (a.s.weight ?? 0) || ((b.s.weight ?? 0) === (a.s.weight ?? 0) && b.s.reps > a.s.reps) ? b : a));
+  const top = { weight: pick.s.weight, reps: pick.s.reps, oneRm: pick.rm };
+  let beatBestReps: number | null = null;
+  let beatBestWeight: number | null = null;
+  const lifted = liftedWeight({ method: exercise.method, weight: pick.s.weight, reps: pick.s.reps, bodyKg: pick.s.bodyKg, bodyFactor: exercise.bodyFactor });
+  if (best !== null && lifted !== null && lifted > 0) {
+    for (let r = 1; r <= RM_MAX_REPS; r++) {
+      if (estimate1RM(lifted, r) > best + 1e-9) {
+        beatBestReps = r;
+        break;
+      }
+    }
+    const plain = exercise.method === "weight" || exercise.method === "dumbbell" || exercise.method === "unilateral";
+    if (plain && top.reps <= RM_MAX_REPS) {
+      const step = weightStep(exercise.method);
+      let w = Math.ceil((weightForReps(best, top.reps) - 1e-9) / step) * step;
+      if (estimate1RM(w, top.reps) <= best + 1e-9) w += step;
+      beatBestWeight = Math.round(w * 100) / 100;
+    }
+  }
+  return { top, beatLastReps: top.reps + 1, best, beatBestReps, beatBestWeight };
+}
+
+/** 今日のセットで、勝ち条件を満たしたか */
+export function winProgress(exercise: WinExercise, todaySets: readonly WinSet[], target: WinTarget): { last: boolean; best: boolean } {
+  const done = todaySets.filter((s): s is WinSet & { reps: number } => s.reps !== null && s.reps > 0);
+  const rms = done.map((s) => setOneRm(exercise, s)).filter((v): v is number => v !== null);
+  const topRm = rms.length > 0 ? Math.max(...rms) : null;
+  // 同じか重い重さで回数が多い(13回のように 1RM を出さない回数でも数える)か、推定1RM が前回を超えたら
+  const last =
+    done.some((s) => (s.weight ?? 0) >= (target.top.weight ?? 0) && s.reps > target.top.reps) ||
+    (target.top.oneRm !== null && topRm !== null && topRm > target.top.oneRm + 1e-9);
+  const best = target.best !== null && topRm !== null && topRm > target.best + 1e-9;
+  return { last, best };
 }
 
 // ---- 部位ごとのセット数 ----

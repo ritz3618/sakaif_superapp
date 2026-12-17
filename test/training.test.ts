@@ -152,20 +152,29 @@ describe("筋トレ記録", () => {
     expect(history.days[0]!.exerciseIds).toEqual(["lat_pulldown"]);
   });
 
-  it("ホームの集計(7日間・28日間・これまで・週ごと・カレンダー)と、種目の選択の経過", async () => {
+  it("ホームの集計(7日間・表示している月・これまで・週ごと・カレンダー)と、種目の選択の経過", async () => {
     const { api } = await setup();
     const today = jstDate(new Date());
+    const added: { date: string; load: number }[] = [];
     const add = (daysAgo: number, weight: number) => {
-      const d = new Date(Date.now() - daysAgo * 86_400_000);
-      return api("/sets", "POST", { date: jstDate(d), exerciseId: "barbell_squat", weight, reps: 10 });
+      const date = jstDate(new Date(Date.now() - daysAgo * 86_400_000));
+      added.push({ date, load: weight * 10 });
+      return api("/sets", "POST", { date, exerciseId: "barbell_squat", weight, reps: 10 });
     };
+    const monthLoad = (month: string) => added.filter((a) => a.date.startsWith(month)).reduce((s, a) => s + a.load, 0);
     await add(0, 100);
     await add(10, 50);
     await add(40, 10);
     const home = await api<HomeState>("/home");
     expect(home.today).toBe(today);
     expect(home.load7).toBe(1000);
-    expect(home.load28).toBe(1500);
+    expect(home.loadMonth).toBe(monthLoad(today.slice(0, 7)));
+    // 月をめくると、その月の負荷量になる
+    const old = added[2]!.date.slice(0, 7);
+    const oldHome = await api<HomeState>(`/home?month=${old}`);
+    expect(oldHome.month).toBe(old);
+    expect(oldHome.loadMonth).toBe(monthLoad(old));
+    expect(oldHome.trainedDates).toContain(added[2]!.date);
     expect(home.loadTotal).toBe(1600);
     expect(home.totalDays).toBe(3);
     expect(home.weeks).toHaveLength(6);
@@ -257,6 +266,35 @@ describe("筋トレ記録", () => {
     await expect(api("/grouped", "PUT", { grouped: ["neck"] })).rejects.toThrow("400");
     const again = await api<CatalogData>("/catalog");
     expect(again.grouped).toEqual(["chest", "shoulders"]);
+  });
+
+  it("標準で出す種目: 部位ごとに選べて、10まで。ほかの部位の種目は入れられず、初期に戻せる", async () => {
+    const { api } = await setup();
+    let r = await api<{ catalog: CatalogData }>("/shown/chest", "PUT", { ids: ["dumbbell_press", "bench_press", "dumbbell_press"] });
+    expect(r.catalog.shown?.chest).toEqual(["dumbbell_press", "bench_press"]);
+    await expect(api("/shown/chest", "PUT", { ids: ["barbell_squat"] })).rejects.toThrow("400");
+    await expect(api("/shown/neck", "PUT", { ids: [] })).rejects.toThrow("400");
+    await expect(api("/shown/chest", "PUT", { ids: Array.from({ length: 11 }, () => "bench_press") })).rejects.toThrow("400");
+    expect((await api<CatalogData>("/catalog")).shown).toEqual({ chest: ["dumbbell_press", "bench_press"] });
+    r = await api<{ catalog: CatalogData }>("/shown/chest", "PUT", { ids: null });
+    expect(r.catalog.shown).toEqual({});
+  });
+
+  it("種目の画面: この日より前の自己ベスト(勝ち条件用)と、休憩の秒数のボタン(設定)", async () => {
+    const { api, db, userId } = await setup();
+    await api("/sets", "POST", { date: "2026-12-01", exerciseId: "bench_press", weight: 80, reps: 8 });
+    let s = await api<ExerciseState>("/sets", "POST", { date: "2026-12-05", exerciseId: "bench_press", weight: 90, reps: 5 });
+    // 12/5 の分(90 × 1.125 = 101.25)は入れない。12/1 の 80 × 1.2 = 96
+    expect(s.prevBest).toBeCloseTo(96);
+    expect(s.max.oneRm!.oneRm).toBeCloseTo(101.25);
+    expect(s.timerButtons).toEqual([60, 90, 120, 240]);
+    await db
+      .prepare("INSERT INTO core_settings (namespace, key, user_id, value, updated_at, updated_by) VALUES ('training', 'timer2', ?, '75', '2026-12-17T00:00:00Z', ?)")
+      .bind(userId, userId)
+      .run();
+    s = await api<ExerciseState>("/exercise/2026-12-01/bench_press");
+    expect(s.prevBest).toBeNull();
+    expect(s.timerButtons).toEqual([60, 75, 120, 240]);
   });
 
   it("過去の記録の取り込み: 入れ直し・手で入れた日は取り込まない・自重は体重から・時間は休憩の目安から", async () => {

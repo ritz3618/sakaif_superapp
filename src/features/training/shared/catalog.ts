@@ -12,6 +12,7 @@ import {
   EXERCISES,
   MAJOR_PARTS,
   parsePartKey,
+  SHOWN_MAX_PER_PART,
   SUB_PARTS,
   type Exercise,
   type MajorPartId,
@@ -34,9 +35,11 @@ export interface CatalogData {
   overrides: Record<string, string>;
   /** 種目の選択を、下の部位で区切って出す上の部位 */
   grouped: MajorPartId[];
+  /** 本人が選んだ、標準で出す種目(上の部位ごと、並び順のまま)。無い部位は初期値(前の形のデータには無い) */
+  shown?: Partial<Record<MajorPartId, string[]>>;
 }
 
-export const EMPTY_CATALOG_DATA: CatalogData = { custom: [], overrides: {}, grouped: [] };
+export const EMPTY_CATALOG_DATA: CatalogData = { custom: [], overrides: {}, grouped: [], shown: {} };
 
 export interface Catalog {
   data: CatalogData;
@@ -51,8 +54,10 @@ export interface Catalog {
   isGrouped(major: MajorPartId): boolean;
   /** 上の部位の種目すべて(下の部位の順) */
   exercisesOf(major: MajorPartId): Exercise[];
-  /** 上の部位の、標準で出す種目(初期値の順のあとに、本人が足した種目) */
+  /** 上の部位の、標準で出す種目(本人が選んでいればその順。選んでいなければ初期値の順のあとに、本人が足した種目) */
   shownOf(major: MajorPartId): Exercise[];
+  /** 標準で出す種目を、本人が選んでいるか */
+  isShownCustom(major: MajorPartId): boolean;
 }
 
 export function customExercise(c: CustomExerciseData): Exercise {
@@ -98,6 +103,9 @@ export function buildCatalog(data: CatalogData): Catalog {
   };
   const shownOf = (major: MajorPartId) => {
     const visible = exercisesOf(major);
+    const chosen = data.shown?.[major];
+    // 部位を変えて、ほかの上の部位に移った種目は出さない
+    if (chosen) return chosen.map((id) => visible.find((e) => e.id === id)).filter((e): e is Exercise => !!e);
     const fromDefault = DEFAULT_SHOWN.map((id) => visible.find((e) => e.id === id)).filter((e): e is Exercise => !!e);
     return [...fromDefault, ...visible.filter((e) => e.custom)];
   };
@@ -111,7 +119,19 @@ export function buildCatalog(data: CatalogData): Catalog {
     isGrouped: (major) => grouped.has(major),
     exercisesOf,
     shownOf,
+    isShownCustom: (major) => data.shown?.[major] !== undefined,
   };
+}
+
+/**
+ * 標準で出す種目の、1つを出す・出さないを切り替えた一覧(2026-12-17。メモの決定「部位ごとに最大10まで」)。
+ * 足すときは最後に置く。10を超えるときは null。
+ */
+export function toggleShown(catalog: Catalog, major: MajorPartId, exerciseId: string): string[] | null {
+  const ids = catalog.shownOf(major).map((e) => e.id);
+  if (ids.includes(exerciseId)) return ids.filter((id) => id !== exerciseId);
+  if (ids.length >= SHOWN_MAX_PER_PART) return null;
+  return [...ids, exerciseId];
 }
 
 /** 決まっている種目と同じ形の部位だけの一覧(本人の変更なし)。サーバーが本人の分を読む前などに使う */

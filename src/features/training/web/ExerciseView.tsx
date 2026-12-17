@@ -7,10 +7,14 @@
  * 「休憩」を押すと、回数を保存して、設定の知らせ方で休憩を始める(音と通知 / 時計のタイマー)。
  * 押した操作の中で音やショートカットを始める必要があるので、回数の入力だけでは始めない(Claude の判断)。
  * 2026-12-16: 種目の部位を、名前の下の部位を押して変えられるようにした(ユーザー決定。初期値は、いちばん効く下の部位)。
+ * 2026-12-17(段階3・段階1の残り。見せ方は Claude の判断):
+ * - 前回の記録の下に「今日の勝ち条件」(前回超え・自己ベスト更新)。満たしたら ✓
+ * - 🏆 に RM の早見表(自己ベストの1RM から、何回なら何kg か)
+ * - 休憩の秒数のボタンは設定で変えられる
  */
 import { useEffect, useRef, useState } from "react";
-import { estimate1RM, liftedWeight } from "../shared/calc";
-import { DEFAULT_TIMER_BUTTONS, partLabel, RECORD_METHODS, type Exercise } from "../shared/exercises";
+import { estimate1RM, liftedWeight, weightForReps, winProgress, winTarget } from "../shared/calc";
+import { partLabel, RECORD_METHODS, type Exercise } from "../shared/exercises";
 import type { ExerciseState, MaxRecord, TrainingSet } from "../shared/types";
 import { clock, dateLabel, kg } from "./format";
 import { sendCatalogChange, useCatalog } from "./catalog";
@@ -36,7 +40,19 @@ function useNow(active: boolean): number {
   return now;
 }
 
-function RestBar({ exercise, seconds, onSeconds, apiFetch }: { exercise: Exercise; seconds: number; onSeconds(s: number): void; apiFetch: ApiFetch }) {
+function RestBar({
+  exercise,
+  buttons,
+  seconds,
+  onSeconds,
+  apiFetch,
+}: {
+  exercise: Exercise;
+  buttons: readonly number[];
+  seconds: number;
+  onSeconds(s: number): void;
+  apiFetch: ApiFetch;
+}) {
   const [rest, setRest] = useState<RestState | null>(null);
   useEffect(() => subscribeRest(setRest), []);
   const now = useNow(rest !== null);
@@ -53,8 +69,8 @@ function RestBar({ exercise, seconds, onSeconds, apiFetch }: { exercise: Exercis
   return (
     <div className="training-restbar">
       <div className="training-restbar__buttons" role="group" aria-label="休憩の秒数">
-        {DEFAULT_TIMER_BUTTONS.map((s) => (
-          <button key={s} type="button" className={s === seconds ? "training-restbar__sec training-restbar__sec--on" : "training-restbar__sec button--secondary"} onClick={() => onSeconds(s)}>
+        {buttons.map((s, i) => (
+          <button key={`${i}-${s}`} type="button" className={s === seconds ? "training-restbar__sec training-restbar__sec--on" : "training-restbar__sec button--secondary"} onClick={() => onSeconds(s)}>
             {s}
           </button>
         ))}
@@ -189,8 +205,87 @@ function MaxPanel({ state, exercise }: { state: ExerciseState; exercise: Exercis
       {line("最大の重さ", max.weight)}
       {line("最大の回数", max.reps)}
       {line("最大の1RM", max.oneRm)}
+      {max.oneRm && max.oneRm.oneRm > 0 && <RmTable oneRm={max.oneRm.oneRm} exercise={exercise} bodyKg={state.bodyKg} />}
       {bodyweight && <p className="note">自重の種目は、体重 × 係数({exercise.bodyFactor}) + 加重 で数えます。体重はサカミルの体重です。</p>}
     </div>
+  );
+}
+
+const RM_TABLE_REPS = [1, 3, 5, 8, 10, 12];
+
+/** RM の早見表(段階3)。自己ベストの1RM から、n 回できそうな重さ。自重の種目は、今の体重での加重で出す */
+function RmTable({ oneRm, exercise, bodyKg }: { oneRm: number; exercise: Exercise; bodyKg: number | null }) {
+  const bodyweight = exercise.method.startsWith("bodyweight");
+  const body = bodyweight && bodyKg !== null ? bodyKg * (exercise.bodyFactor ?? 1) : null;
+  if (bodyweight && body === null) return null;
+  const cell = (reps: number) => {
+    const total = weightForReps(oneRm, reps);
+    if (body === null) return `${kg(Math.round(total * 2) / 2)}kg`;
+    const added = total - body;
+    return added <= 0 ? "自重" : `+${kg(Math.round(added * 2) / 2)}kg`;
+  };
+  return (
+    <table className="training-rmtable">
+      <caption>RM の早見表(1RM {kg(Math.round(oneRm * 10) / 10)}kg から)</caption>
+      <tbody>
+        <tr>
+          {RM_TABLE_REPS.map((r) => (
+            <th key={r} scope="col">
+              {r}回
+            </th>
+          ))}
+        </tr>
+        <tr>
+          {RM_TABLE_REPS.map((r) => (
+            <td key={r}>{cell(r)}</td>
+          ))}
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+/** 今日の勝ち条件(段階3。メモの決定「前回 70.5kg×12 → 13回で更新」) */
+function WinPanel({ state, exercise }: { state: ExerciseState; exercise: Exercise }) {
+  if (!state.last) return null;
+  const target = winTarget(exercise, state.last.sets, state.prevBest);
+  if (!target) return null;
+  const done = winProgress(exercise, state.sets, target);
+  const time = exercise.method === "time";
+  const bodyweight = exercise.method.startsWith("bodyweight");
+  const weightText = (w: number | null) => (bodyweight ? (w ? `自重+${kg(w)}kg` : "自重") : `${kg(w ?? 0)}kg`);
+  const unit = time ? "秒" : "回";
+  const lastLine = time ? `${target.beatLastReps}秒` : `${weightText(target.top.weight)} × ${target.beatLastReps}回`;
+  // 前回のいちばんが自己ベストだったときは、前回超え = 自己ベスト更新になる(同じ条件を2回出さない)
+  const sameAsLast = target.beatBestReps !== null && target.beatBestReps === target.beatLastReps;
+  const bestParts: string[] = [];
+  if (target.best !== null && !time) {
+    if (sameAsLast) bestParts.push("前回超えで更新");
+    else if (target.beatBestReps !== null) bestParts.push(`${weightText(target.top.weight)} × ${target.beatBestReps}回`);
+    if (target.beatBestWeight !== null && target.beatBestWeight !== target.top.weight) bestParts.push(`${kg(target.beatBestWeight)}kg × ${target.top.reps}回`);
+  }
+  return (
+    <section className="training-win" aria-label="今日の勝ち条件">
+      <h3>今日の勝ち条件</h3>
+      <p className={done.last ? "training-win__row training-win__row--done" : "training-win__row"}>
+        <span className="training-win__label">前回超え</span>
+        <strong>{lastLine}</strong>
+        <span className="training-win__mark">{done.last ? "✓" : ""}</span>
+      </p>
+      {bestParts.length > 0 && (
+        <p className={done.best ? "training-win__row training-win__row--done" : "training-win__row"}>
+          <span className="training-win__label">自己ベスト</span>
+          <strong>{bestParts.join(" か ")}</strong>
+          <span className="training-win__mark">{done.best ? "🏆" : ""}</span>
+        </p>
+      )}
+      {target.best !== null && !time && bestParts.length === 0 && (
+        <p className="training-win__note">自己ベスト(1RM {kg(Math.round(target.best * 10) / 10)}kg)には、重さを上げると届きます。</p>
+      )}
+      <p className="training-win__note">
+        前回のいちばん: {time ? `${target.top.reps}${unit}` : `${weightText(target.top.weight)} × ${target.top.reps}${unit}`}
+      </p>
+    </section>
   );
 }
 
@@ -292,7 +387,7 @@ export function ExerciseView({ apiFetch, date, exerciseId }: { apiFetch: ApiFetc
       </div>
       {editPart && <PartEditor apiFetch={apiFetch} exercise={exercise} onDone={() => setEditPart(false)} />}
       {showMax && <MaxPanel state={state} exercise={exercise} />}
-      <RestBar exercise={exercise} seconds={seconds} onSeconds={setSeconds} apiFetch={apiFetch} />
+      <RestBar exercise={exercise} buttons={state.timerButtons} seconds={seconds} onSeconds={setSeconds} apiFetch={apiFetch} />
       {state.last && (
         <section className="training-last">
           <h3>前回 {dateLabel(state.last.date, true)}</h3>
@@ -310,6 +405,7 @@ export function ExerciseView({ apiFetch, date, exerciseId }: { apiFetch: ApiFetc
           )}
         </section>
       )}
+      <WinPanel state={state} exercise={exercise} />
       {error && <p className="message message--error">{error}</p>}
       <ul className="training-sets">
         {state.sets.map((s) => (

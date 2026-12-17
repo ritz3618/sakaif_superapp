@@ -4,6 +4,7 @@
  * - 左右にスワイプすると、記録のある前(後)の日へめくる。記録の無い日は飛ばす(Claude の判断。1日ずつだと空の日が続くため)。
  *   今日には、記録が無くても戻れる。矢印のボタンでも同じ。
  * - 2026-12-17: ホームの画面のどこから払ってもめくれるようにし、めくる動きを付けた(ユーザー依頼。サカミルと同じ動き)。
+ *   同じ日のうちに、上の色の帯(カレンダーと負荷量)を払ったときは月をめくるように変えた(ユーザー依頼)。
  * - 種目を押すと、その日のその種目の画面。「この日を開く」で、その日の画面。
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
@@ -13,6 +14,7 @@ import type { Catalog } from "../shared/catalog";
 import { partLabel } from "../shared/exercises";
 import type { DayState, TrainingSet } from "../shared/types";
 import { dateLabel, kg, tons } from "./format";
+import { flipIn, flipOut, reducedMotion, snapBack, usePageSwipe, type FlipDir } from "./pageSwipe";
 import { ShareButton } from "./ShareButton";
 
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
@@ -93,33 +95,9 @@ function Cards({ day, catalog, featureId }: { day: DayState; catalog: Catalog; f
   );
 }
 
-/** めくる距離: 幅のこの割合を超えるか、速く払ったら次の日へ。足りなければ戻る(サカミルの日をめくる動きと同じ値) */
-const FLIP_RATIO = 0.3;
-const FLIP_MIN_PX = 40;
-const FLIP_VELOCITY = 0.4;
-/** 縦か横かを決めるまでの移動(px)。横が縦の 1.5 倍を超えたら横の操作とみなす */
-const AXIS_LOCK_PX = 8;
-/** 画面の端から始めたスワイプは、OS の操作(戻るなど)に任せる */
-const SWIPE_EDGE_PX = 24;
-const OUT_MS = 170;
-/** めくった先の日が無いときの、指への追従の弱さ */
-const RESIST = 0.25;
-
-function reducedMotion(): boolean {
-  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
-/** めくっている途中の見た目(横に動かし、少し奥に傾ける。サカミルと同じ) */
-function pageTransform(dx: number, width: number): string {
-  const turn = Math.max(-1, Math.min(1, dx / width));
-  return `perspective(1200px) translateX(${dx}px) rotateY(${(turn * 14).toFixed(2)}deg)`;
-}
-
 /**
- * swipeRoot(ホームの画面全体)のどこから払っても、めくれる(2026-12-17 ユーザー依頼)。
- * 動き方はサカミルの日をめくる動き(meal/web/DayView.tsx の usePageFlip)に合わせた:
- * 指について横に動いて少し傾き、離すと払った向きへ抜けて、次の日が反対側から入ってくる。
- * 左へ払うと新しい日、右へ払うと前の日。入力欄や data-noswipe の上から始めたときは動かない。
+ * swipeRoot(ホームの画面全体)のどこから払っても、めくれる(2026-12-17 ユーザー依頼)。動きは pageSwipe.ts。
+ * 左へ払うと新しい日、右へ払うと前の日。入力欄や data-noswipe・上の色の帯の上から始めたときは動かない。
  */
 export function DayPager({
   apiFetch,
@@ -139,7 +117,7 @@ export function DayPager({
   const [error, setError] = useState<string | null>(null);
   const page = useRef<HTMLElement>(null);
   /** めくった向き(1: 新しい日へ、-1: 前の日へ)。次の日が出たら、反対側から入れる */
-  const enter = useRef<1 | -1 | 0>(0);
+  const enter = useRef<FlipDir | 0>(0);
   const busy = useRef(false);
   const day = days.get(date) ?? null;
 
@@ -182,13 +160,7 @@ export function DayPager({
   const nav = useRef({ prev, next });
   nav.current = { prev, next };
 
-  const snapBack = (el: HTMLElement) => {
-    el.style.transition = "transform 200ms ease-out, opacity 200ms ease-out";
-    el.style.transform = "";
-    el.style.opacity = "";
-  };
-
-  const go = useCallback((dir: 1 | -1) => {
+  const go = useCallback((dir: FlipDir) => {
     const to = dir > 0 ? nav.current.next : nav.current.prev;
     const el = page.current;
     if (busy.current) return;
@@ -202,22 +174,10 @@ export function DayPager({
     }
     busy.current = true;
     enter.current = dir;
-    el.style.transition = `transform ${OUT_MS}ms ease-in, opacity ${OUT_MS}ms ease-in`;
-    el.style.transform = pageTransform(-dir * el.offsetWidth * 0.6, el.offsetWidth);
-    el.style.opacity = "0";
-    window.setTimeout(() => {
-      setDate(to);
-      // 読み込みに時間がかかるときは、薄くして戻して待つ(届いたら入ってくる)
-      window.setTimeout(() => {
-        if (!busy.current || !el.isConnected) return;
-        el.style.transition = "opacity 150ms";
-        el.style.transform = "";
-        el.style.opacity = "0.35";
-      }, 400);
-    }, OUT_MS);
+    flipOut(el, dir, () => setDate(to), () => busy.current);
   }, []);
 
-  // 次の日が出たら、めくった向きの反対側から入れる(CSS の @keyframes は機能の外にも効く名前になるので、JS で動かす)
+  // 次の日が出たら、めくった向きの反対側から入れる
   const shown = day?.date ?? null;
   useEffect(() => {
     const el = page.current;
@@ -225,89 +185,20 @@ export function DayPager({
     if (!shown || !el || dir === 0) return;
     enter.current = 0;
     busy.current = false;
-    el.style.transition = "none";
-    el.style.transform = "";
-    el.style.opacity = "";
-    if (reducedMotion() || typeof el.animate !== "function") return;
-    el.animate(
-      [
-        { transform: pageTransform(dir * el.offsetWidth * 0.45, el.offsetWidth), opacity: 0 },
-        { transform: "none", opacity: 1 },
-      ],
-      { duration: 260, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)" },
-    );
+    flipIn(el, dir);
   }, [shown]);
 
-  // 画面全体のスワイプ
-  useEffect(() => {
-    const root = swipeRoot.current;
-    if (!root) return;
-    let drag: { x: number; y: number; at: number; axis: "x" | "y" | null } | null = null;
-    const onStart = (e: globalThis.TouchEvent) => {
-      const t = e.touches[0];
-      const target = e.target as HTMLElement | null;
-      if (
-        busy.current ||
-        !t ||
-        e.touches.length > 1 ||
-        t.clientX < SWIPE_EDGE_PX ||
-        t.clientX > window.innerWidth - SWIPE_EDGE_PX ||
-        target?.closest("input, select, textarea, [data-noswipe], .training-share")
-      ) {
-        drag = null;
-        return;
-      }
-      drag = { x: t.clientX, y: t.clientY, at: Date.now(), axis: null };
-    };
-    const onMove = (e: globalThis.TouchEvent) => {
-      const t = e.touches[0];
-      const el = page.current;
-      if (!drag || !t || !el) return;
-      const dx = t.clientX - drag.x;
-      const dy = t.clientY - drag.y;
-      if (drag.axis === null) {
-        if (Math.abs(dx) < AXIS_LOCK_PX && Math.abs(dy) < AXIS_LOCK_PX) return;
-        drag.axis = Math.abs(dx) > Math.abs(dy) * 1.5 ? "x" : "y";
-      }
-      if (drag.axis !== "x" || reducedMotion()) return;
-      // めくった先が無い向きは、少しだけ動かす
-      const target = dx < 0 ? nav.current.next : nav.current.prev;
-      const shift = target ? dx : dx * RESIST;
-      el.style.transition = "none";
-      el.style.transform = pageTransform(shift, el.offsetWidth);
-      el.style.opacity = String(1 - Math.min(0.5, Math.abs(shift) / el.offsetWidth));
-    };
-    const onEnd = (e: globalThis.TouchEvent) => {
-      const d = drag;
-      drag = null;
-      const t = e.changedTouches[0];
-      const el = page.current;
-      if (!d || !t || !el) return;
-      // touchmove が来ない環境でも動くように、離した位置から測り直す
-      const dx = t.clientX - d.x;
-      const dy = t.clientY - d.y;
-      const axis = d.axis ?? (Math.abs(dx) > Math.abs(dy) * 1.5 ? "x" : "y");
-      if (axis !== "x") return;
-      const speed = Math.abs(dx) / Math.max(1, Date.now() - d.at);
-      const width = el.offsetWidth || window.innerWidth;
-      if (Math.abs(dx) >= width * FLIP_RATIO || (Math.abs(dx) >= FLIP_MIN_PX && speed >= FLIP_VELOCITY)) go(dx < 0 ? 1 : -1);
-      else snapBack(el);
-    };
-    const onCancel = () => {
-      drag = null;
-      if (page.current) snapBack(page.current);
-    };
-    root.addEventListener("touchstart", onStart, { passive: true });
-    root.addEventListener("touchmove", onMove, { passive: true });
-    root.addEventListener("touchend", onEnd);
-    root.addEventListener("touchcancel", onCancel);
-    return () => {
-      root.removeEventListener("touchstart", onStart);
-      root.removeEventListener("touchmove", onMove);
-      root.removeEventListener("touchend", onEnd);
-      root.removeEventListener("touchcancel", onCancel);
-    };
-  }, [swipeRoot, go]);
+  // 画面全体のスワイプ。上の色の帯(カレンダーと負荷量)は月をめくるので、そこから始めたときは動かない(2026-12-17 ユーザー依頼)
+  usePageSwipe({
+    root: swipeRoot,
+    page,
+    can: (dir) => Boolean(dir > 0 ? nav.current.next : nav.current.prev),
+    go,
+    busy: () => busy.current,
+    ignore: ".training-share, .training-hero",
+    // ホームの画面と同時に出るので、出たときには swipeRoot が付いている
+    ready: true,
+  });
 
   const hasRecords = day ? day.exercises.length > 0 : false;
   return (
