@@ -1,4 +1,5 @@
 /** 筋トレ記録の、画面とサーバーでやりとりする形(2026-12-16) */
+import type { Phase, PhaseTone, ScatterPoint, StrengthDrop } from "./analysis";
 
 export type RestAlert = "audio" | "shortcut";
 
@@ -19,6 +20,8 @@ export interface TrainingSet {
   doneAt: string | null;
   /** タグ(グリップや足幅など。その日のその種目のセットは同じ)。空はタグなし */
   tag: string | null;
+  /** 限界まであと何回できたか(0・1・2、3 は「3回以上」)。空は記録なし(2026-12-17) */
+  rir: number | null;
 }
 
 export interface WeekLoad {
@@ -46,6 +49,55 @@ export interface HomeState {
   weeks: WeekLoad[];
   monthDays: number;
   totalDays: number;
+  /** さぶろーの体重(kg。設定。負荷量の換算に使う) */
+  saburoKg: number;
+  /** これまでに体を持ち上げた高さ(m。富士山換算)。体重が分からなければ空 */
+  totalMeters: number | null;
+  /** 今の期と大会までの日数 */
+  phase: PhaseInfo;
+}
+
+/** 今の期(本人の期分けか、体重からの推定)と、大会までの日数(2026-12-17) */
+export interface PhaseInfo {
+  tone: PhaseTone | null;
+  /** 体重から推定した(本人の期分けではない) */
+  inferred: boolean;
+  /** 本人の期分けの、今の期の始まりと何週目か */
+  start: string | null;
+  week: number | null;
+  contest: string | null;
+  daysToContest: number | null;
+}
+
+/** 分析の画面(段階6・7。2026-12-17) */
+export interface AnalysisState {
+  today: string;
+  phases: Phase[];
+  phase: PhaseInfo;
+  metrics: {
+    saburoKg: number;
+    monthLoad: number;
+    totalLoad: number;
+    bodyKg: number | null;
+    monthMeters: number | null;
+    totalMeters: number | null;
+    /** 今月、自己ベスト(推定1RM)を更新した回数 */
+    monthPrs: number;
+    /** 7日間のセット数が目安の下限に届いた部位の数と、目標のある部位の数 */
+    targetsMet: number;
+    targets: number;
+  };
+  points: ScatterPoint[];
+  /** 今が減量中なら、その始まり */
+  cut: { start: string; inferred: boolean } | null;
+  drops: StrengthDrop[];
+}
+
+export interface PhotoInfo {
+  id: number;
+  date: string;
+  width: number;
+  height: number;
 }
 
 export interface DayExercise {

@@ -11,6 +11,21 @@
  * 種目の部位を変えると、その種目をやった日を書き直す。数え方の版(ENERGY_VERSION)が変わったら、ホームを開いたときにすべての日を書き直す。
  */
 import { runDueReminder } from "./server/due";
+import {
+  addPhoto,
+  base64ToBytes,
+  buildAnalysis,
+  deletePhoto,
+  homeExtras,
+  jpegSize,
+  listPhotos,
+  photoBytes,
+  PHOTO_MAX_BYTES,
+  PHOTO_MAX_SIDE,
+  setContest,
+  setPhase,
+} from "./server/physique";
+import { isPhaseKind } from "./shared/analysis";
 import { cancelFeatureTimer, defineFeatureServer, featureContext, jstDate, scheduleFeatureTimer } from "../../core/server/feature-api";
 import { messages } from "./messages";
 import { CUSTOM_NAME_MAX, findBuiltinExercise, isMajorPart, isRecordMethod, parsePartKey, SHOWN_MAX_PER_PART, type MajorPartId } from "./shared/exercises";
@@ -79,6 +94,11 @@ function readInput(b: Record<string, unknown>): Partial<SetInputBody> | null {
     const v = numberOrNull(b[key], max);
     if (v === undefined) return null;
     out[key] = v;
+  }
+  // RIR は 0〜3 の整数(3 は「3回以上」)か空
+  if ("rir" in b) {
+    if (b.rir !== null && !(Number.isInteger(b.rir) && (b.rir as number) >= 0 && (b.rir as number) <= 3)) return null;
+    out.rir = b.rir as number | null;
   }
   return out;
 }
@@ -155,7 +175,62 @@ export default defineFeatureServer({
       const ctx = featureContext(c);
       // 時間とメッツの数え方を変えたあと、最初に開いたときに、すべての日を数え直す(サカミルの消費カロリーに効く)
       await refreshDaySummariesIfOld(ctx);
-      return c.json(await buildHome(ctx, today, month));
+      const [home, extras] = await Promise.all([buildHome(ctx, today, month), homeExtras(ctx, today)]);
+      return c.json({ ...home, ...extras });
+    });
+
+    // ---- 分析と指標・フィジーク向け(段階6・7。server/physique.ts) ----
+
+    app.get("/analysis", async (c) => c.json(await buildAnalysis(featureContext(c), jstDate(new Date()))));
+
+    // 期分け: 始まる日と種類(増量期・減量期・調整期)。kind が空なら、その日の期分けを消す
+    app.put("/phases", async (c) => {
+      const ctx = featureContext(c);
+      const b = await body(c);
+      const start = String(b.start ?? "");
+      const kind = b.kind === null ? null : isPhaseKind(b.kind) ? b.kind : undefined;
+      if (!DATE.test(start) || kind === undefined) return c.json({ error: "入力が違います" }, 400);
+      await setPhase(ctx, start, kind);
+      return c.json(await buildAnalysis(ctx, jstDate(new Date())));
+    });
+
+    // 大会の日(空なら消す)
+    app.put("/contest", async (c) => {
+      const ctx = featureContext(c);
+      const b = await body(c);
+      const date = b.date === null || b.date === "" ? null : String(b.date ?? "");
+      if (date !== null && !DATE.test(date)) return c.json({ error: "日付の形が違います" }, 400);
+      await setContest(ctx, date);
+      return c.json(await buildAnalysis(ctx, jstDate(new Date())));
+    });
+
+    // 定点写真(本人だけ)。画面側で長い辺を 1200px の JPEG にしてから、base64 で送る
+    app.get("/photos", async (c) => c.json(await listPhotos(featureContext(c))));
+
+    app.post("/photos", async (c) => {
+      const ctx = featureContext(c);
+      const b = await body(c);
+      const date = String(b.date ?? "");
+      const bytes = typeof b.data === "string" ? base64ToBytes(b.data) : null;
+      if (!DATE.test(date) || !bytes) return c.json({ error: "写真がありません" }, 400);
+      if (bytes.length > PHOTO_MAX_BYTES) return c.json({ error: "写真が大きすぎます" }, 400);
+      const size = jpegSize(bytes);
+      if (!size) return c.json({ error: "JPEG の写真にしてください" }, 400);
+      if (size.width > PHOTO_MAX_SIDE || size.height > PHOTO_MAX_SIDE) return c.json({ error: "写真が大きすぎます" }, 400);
+      await addPhoto(ctx, date, bytes, size);
+      return c.json(await listPhotos(ctx));
+    });
+
+    app.get("/photos/:id", async (c) => {
+      const bytes = await photoBytes(featureContext(c), Number(c.req.param("id")));
+      if (!bytes) return c.json({ error: "写真がありません" }, 404);
+      return new Response(bytes, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=31536000, immutable" } });
+    });
+
+    app.delete("/photos/:id", async (c) => {
+      const ctx = featureContext(c);
+      await deletePhoto(ctx, Number(c.req.param("id")));
+      return c.json(await listPhotos(ctx));
     });
 
     app.get("/history", async (c) => {

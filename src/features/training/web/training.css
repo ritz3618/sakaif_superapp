@@ -1514,3 +1514,317 @@
   padding: 2px 4px;
   white-space: nowrap;
 }
+
+/* RIR(限界まであと何回。2026-12-17) */
+.training-rir {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: -2px;
+}
+
+.training-rir__label {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.training-rir__button {
+  min-width: 40px;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--font-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.training-rir__button--on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+/* 分析・定点写真(段階6・7。2026-12-17) */
+.training-panel {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.training-panel h3 {
+  margin: 0 0 6px;
+  font-size: var(--font-md);
+}
+
+.training-panel .ui-stat .note {
+  margin: 0;
+  font-size: var(--font-xs);
+}
+
+.training-home__links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: -6px;
+}
+
+.training-home__linkrow {
+  display: flex;
+  gap: 12px;
+}
+
+.training-home__links .training-home__history {
+  margin-top: 0;
+}
+
+.training-home__phase {
+  font-size: var(--font-sm);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.training-loadcard__sub {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--font-xs);
+  font-weight: 700;
+  opacity: 0.8;
+}
+
+.training-phase__now {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--font-lg);
+}
+
+.training-phase__count {
+  font-size: var(--font-sm);
+}
+
+.training-phase__count b {
+  font-size: var(--font-xl);
+}
+
+.training-phase__list {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.training-phase__list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.training-phase__list li span:nth-child(2) {
+  flex: 1;
+}
+
+.training-phase__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.training-phase__contest {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-sm);
+}
+
+/* 期の色(散布図の点と凡例)。減量は青、増量は橙、調整は紫、維持は灰色、分からないは枠だけ */
+.training-tone {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.training-tone--cut {
+  background: var(--trend-less);
+  fill: var(--trend-less);
+}
+
+.training-tone--bulk {
+  background: var(--trend-more);
+  fill: var(--trend-more);
+}
+
+.training-tone--peak {
+  background: #7048e8;
+  fill: #7048e8;
+}
+
+.training-tone--maintain {
+  background: var(--muted);
+  fill: var(--muted);
+}
+
+.training-tone--none {
+  background: transparent;
+  fill: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--muted);
+  stroke: var(--muted);
+  stroke-width: 2px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .training-tone--peak {
+    background: #b197fc;
+    fill: #b197fc;
+  }
+}
+
+.training-scatter__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.training-scatter__controls select {
+  flex: 1 1 140px;
+  min-width: 0;
+  font-size: var(--font-sm);
+}
+
+.training-scatter__value {
+  min-height: 1.4em;
+  margin: 8px 0 0;
+  font-size: var(--font-sm);
+  font-weight: 700;
+}
+
+.training-scatter__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: manipulation;
+}
+
+.training-scatter__zero {
+  stroke: var(--muted);
+  stroke-width: 1px;
+}
+
+.training-scatter__trend {
+  stroke: var(--text);
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 3;
+  opacity: 0.6;
+}
+
+.training-scatter__dot {
+  stroke: var(--surface);
+  stroke-width: 1.5px;
+  cursor: pointer;
+}
+
+.training-scatter__dot--inferred {
+  opacity: 0.55;
+}
+
+.training-scatter__dot--on {
+  stroke: var(--text);
+  stroke-width: 2px;
+  opacity: 1;
+}
+
+.training-scatter__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.training-scatter__legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.training-scatter__legend .note {
+  margin: 0;
+}
+
+.training-drops {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.training-drops li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+
+.training-drops b {
+  color: var(--alert);
+}
+
+.training-photos__pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.training-photos__pair figure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.training-photos__pair img,
+.training-photos__grid img {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.training-photos__pair select {
+  min-width: 0;
+  font-size: var(--font-sm);
+}
+
+.training-photos__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.training-photos__grid li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-xs);
+}
