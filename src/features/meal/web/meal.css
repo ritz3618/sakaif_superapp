@@ -36,8 +36,25 @@
   margin: 6px 0;
 }
 
-/* ---- 人のタブ ---- */
+/* ---- 人のタブ ----
+ * 下にスクロールしても、だれの記録を見ているか分かるように、共通ヘッダーのすぐ下に付けておく(2026-12-17 ユーザー指定)。
+ * 高さは --meal-tabs-h(食事区分の帯を、その下に付けるのに使う)。
+ */
+.meal-screen--day {
+  --meal-tabs-h: 0px;
+}
+
+.meal-screen--day.meal-screen--tabs {
+  --meal-tabs-h: 41px;
+}
+
 .meal-tabs {
+  position: sticky;
+  top: var(--header-h);
+  z-index: 4;
+  box-sizing: border-box;
+  height: var(--meal-tabs-h, 41px);
+  background: var(--bg);
   display: flex;
   gap: 2px;
   overflow-x: auto;
@@ -384,6 +401,16 @@
 /* ---- 食事区分ごとの帯と記録 ---- */
 .meal-slot {
   margin: 12px -16px 0;
+}
+
+/*
+ * 1日の画面では、区分の帯をスクロールしても上(人のタブの下)に残す。次の区分の帯が来たら入れ替わる
+ * (いま見ている記録がどの区分か分かるように。2026-12-17 ユーザー指定)。帯は色が付いていて透けない。
+ */
+.meal-screen--day .meal-slot__band {
+  position: sticky;
+  top: calc(var(--header-h) + var(--meal-tabs-h));
+  z-index: 3;
 }
 
 .meal-slot__band {
@@ -1035,7 +1062,7 @@
 
 /* 1日の画面に戻ったとき、食事区分の欄が上のヘッダーに隠れないように */
 .meal-slot {
-  scroll-margin-top: calc(var(--header-h) + env(safe-area-inset-top) + 8px);
+  scroll-margin-top: calc(var(--header-h) + var(--meal-tabs-h, 0px) + env(safe-area-inset-top) + 8px);
 }
 
 /* ---- 追加の画面: 検索・履歴の切り替え ---- */

@@ -441,7 +441,7 @@ export function DayView({
   // 消費カロリーの目安は1回だけ読み、栄養サマリーの収支と、下の筋トレ・維持カロリーで使う
   const energy = useEnergy(apiFetch, state.personId, state.date);
   return (
-    <div className="meal-screen meal-screen--day" {...flip.handlers}>
+    <div className={state.people.length > 1 ? "meal-screen meal-screen--day meal-screen--tabs" : "meal-screen meal-screen--day"} {...flip.handlers}>
       <PersonTabs state={state} onSelect={onSelectPerson} />
       <div ref={flip.page} className="meal-page">
         <DateBar state={state} onDate={flip.go} />
