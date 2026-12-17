@@ -12,6 +12,8 @@
  * - 🏆 に RM の早見表(自己ベストの1RM から、何回なら何kg か)
  * - 休憩の秒数のボタンは設定で変えられる
  * - 一番下に推定1RM の推移のグラフ(段階4)
+ * 2026-12-17(PR #90): 名前の下にタグ(グリップや足幅など)。その日のその種目に1つ。
+ *   選ぶと、前回・勝ち条件・自己ベスト・推移が同じタグの記録だけになる(提案をユーザーが「進めて」で採用)
  */
 import { useEffect, useRef, useState } from "react";
 import { estimate1RM, liftedWeight, weightForReps, winProgress, winTarget } from "../shared/calc";
@@ -324,6 +326,60 @@ function PartEditor({ apiFetch, exercise, onDone }: { apiFetch: ApiFetch; exerci
   );
 }
 
+/** タグを選ぶ行。使ったタグのボタンと「なし」「＋ 新しいタグ」 */
+function TagRow({ state, onTag }: { state: ExerciseState; onTag(tag: string | null): void }) {
+  const [adding, setAdding] = useState(false);
+  const [text, setText] = useState("");
+  const tags = state.tag && !state.tags.includes(state.tag) ? [state.tag, ...state.tags] : state.tags;
+  const submit = () => {
+    const t = text.trim();
+    if (t) onTag(t);
+    setAdding(false);
+    setText("");
+  };
+  return (
+    <div className="training-tags" role="group" aria-label="タグ">
+      <span className="training-tags__label">タグ</span>
+      {(tags.length > 0 || state.tag) && (
+        <button type="button" className={state.tag === null ? "training-tag training-tag--on" : "training-tag"} aria-pressed={state.tag === null} onClick={() => onTag(null)}>
+          なし
+        </button>
+      )}
+      {tags.map((t) => (
+        <button key={t} type="button" className={state.tag === t ? "training-tag training-tag--on" : "training-tag"} aria-pressed={state.tag === t} onClick={() => onTag(t)}>
+          {t}
+        </button>
+      ))}
+      {adding ? (
+        <form
+          className="training-tags__new"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <input
+            autoFocus
+            value={text}
+            maxLength={20}
+            placeholder="例: パラレル"
+            aria-label="新しいタグ"
+            onChange={(e) => setText(e.target.value)}
+            onBlur={() => !text.trim() && setAdding(false)}
+          />
+          <button type="submit" className="button--small">
+            決定
+          </button>
+        </form>
+      ) : (
+        <button type="button" className="training-tag training-tag--add" onClick={() => setAdding(true)}>
+          ＋ {tags.length > 0 ? "新しいタグ" : "タグを付ける"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: ApiFetch; date: string; today: string; exerciseId: string }) {
   const { catalog, error: catalogError } = useCatalog(apiFetch);
   const exercise = catalog?.find(exerciseId);
@@ -362,7 +418,11 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
     void send(`/sets/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
   const addSet = () => {
     const lastSet = state.sets.at(-1);
-    void send("/sets", { method: "POST", body: JSON.stringify({ date, exerciseId, weight: lastSet?.weight ?? null, reps: null }) });
+    void send("/sets", { method: "POST", body: JSON.stringify({ date, exerciseId, weight: lastSet?.weight ?? null, reps: null, tag: state.tag }) });
+  };
+  const setTag = (tag: string | null) => {
+    if (tag === state.tag) return;
+    void send("/tag", { method: "PUT", body: JSON.stringify({ date, exerciseId, tag }) });
   };
   const rest = (set: TrainingSet, reps: number) => {
     // 押した操作の中で、先に休憩を始める(音・ショートカットは操作の外では始められない)
@@ -388,12 +448,16 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
           🏆
         </button>
       </div>
+      <TagRow state={state} onTag={setTag} />
       {editPart && <PartEditor apiFetch={apiFetch} exercise={exercise} onDone={() => setEditPart(false)} />}
       {showMax && <MaxPanel state={state} exercise={exercise} />}
       <RestBar exercise={exercise} buttons={state.timerButtons} seconds={seconds} onSeconds={setSeconds} apiFetch={apiFetch} />
       {state.last && (
         <section className="training-last">
-          <h3>前回 {dateLabel(state.last.date, true)}</h3>
+          <h3>
+            前回 {dateLabel(state.last.date, true)}
+            {state.tag && <span className="training-tag training-tag--mini">{state.tag}</span>}
+          </h3>
           <ol>
             {state.last.sets.map((s) => (
               <li key={s.id}>
@@ -402,7 +466,7 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
             ))}
           </ol>
           {state.sets.length === 0 && (
-            <button type="button" className="button--small" onClick={() => void send("/copy", { method: "POST", body: JSON.stringify({ date, exerciseId }) })}>
+            <button type="button" className="button--small" onClick={() => void send("/copy", { method: "POST", body: JSON.stringify({ date, exerciseId, tag: state.tag }) })}>
               前回をコピー
             </button>
           )}

@@ -1437,3 +1437,80 @@
 .training-trend__table td {
   text-align: right;
 }
+
+/* タグ(2026-12-17。グリップや足幅など。その日のその種目に1つ) */
+.training-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+
+.training-tags__label {
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.training-tag {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--font-sm);
+  line-height: 1.2;
+}
+
+.training-tag--on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.training-tag--add {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.training-tag.training-tag--mini {
+  display: inline-block;
+  min-height: 0;
+  margin-left: 6px;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 400;
+  vertical-align: middle;
+}
+
+.training-tags__new {
+  display: flex;
+  gap: 6px;
+}
+
+.training-tags__new input {
+  width: 9em;
+  min-height: 32px;
+}
+
+/* 週のセット数のグラフ(段階4。2026-12-17) */
+.training-weekly {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.training-weekly h3 {
+  margin: 0 0 4px;
+  font-size: var(--font-md);
+}
+
+.training-weekly .training-trend__table th,
+.training-weekly .training-trend__table td {
+  padding: 2px 4px;
+  white-space: nowrap;
+}

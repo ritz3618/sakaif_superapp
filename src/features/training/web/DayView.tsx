@@ -100,6 +100,7 @@ export function DayView({
                   <Link href={`/${featureId}/day/${date}/ex/${exerciseId}/`} className="training-daylist__item">
                     <span className="training-daylist__name">
                       {e?.name ?? exerciseId}
+                      {sets[0]?.tag && <span className="training-tag training-tag--mini">{sets[0].tag}</span>}
                       {e && <small>{partLabel(e.part)}</small>}
                     </span>
                     <span className="training-daylist__sets">{sets.map((s) => setText(s, e?.method === "time")).join("、")}</span>

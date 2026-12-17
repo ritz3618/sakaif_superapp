@@ -15,7 +15,7 @@ import {
   SHOWN_MAX_PER_PART,
   SUB_PARTS,
 } from "../src/features/training/shared/exercises";
-import { ALL_MAJORS, buildCatalog, DEFAULT_CATALOG, EMPTY_CATALOG_DATA, groupBySubPart, partCharges, toggleShown } from "../src/features/training/shared/catalog";
+import { ALL_MAJORS, buildCatalog, DEFAULT_CATALOG, EMPTY_CATALOG_DATA, chargeLabel, groupBySubPart, partCharges, toggleShown, weeklySeries } from "../src/features/training/shared/catalog";
 import {
   dayEnergy,
   estimate1RM,
@@ -258,6 +258,18 @@ describe("推定1RM", () => {
     const other = DEFAULT_CATALOG.exercisesOf("chest")[10]!.id;
     expect(toggleShown(full, "chest", other)).toBeNull();
     expect(toggleShown(full, "chest", ten[0]!)).toHaveLength(9);
+  });
+
+  it("週のセット数のグラフ: すべて・目標のある部位ごと・目標の無い部位", () => {
+    const weeks: { sets: Record<string, number> }[] = [{ sets: { bench_press: 4, cable_lateral_raise: 3, dumbbell_lateral_raise: 2, face_pull: 1 } }, { sets: {} }];
+    expect(weeklySeries(DEFAULT_CATALOG, weeks, "all")).toEqual([{ key: "all", label: "すべての部位", weeklySets: null, values: [10, 0] }]);
+    const shoulders = weeklySeries(DEFAULT_CATALOG, weeks, "shoulders");
+    expect(shoulders.map((s) => [s.label, s.weeklySets, s.values])).toEqual([
+      ["肩(横)", [12, 16], [5, 0]],
+      ["肩(後ろ)", [8, 12], [1, 0]],
+    ]);
+    expect(weeklySeries(DEFAULT_CATALOG, weeks, "chest")).toMatchObject([{ label: "胸", weeklySets: [10, 14], values: [4, 0] }]);
+    expect(chargeLabel({ major: "back", subLabel: "広背筋" })).toBe("背中(広背筋)");
   });
 
   it("部位の充電メーター: 目標のある部位ごとに、7日間のセット数と最後からの日数・そろそろ", () => {

@@ -14,7 +14,10 @@ export default defineFeature({
   kind: "internal",
   color: "#7CB518",
   order: 40,
-  notifications: [{ type: "rest_end", label: "休憩の終わり" }],
+  notifications: [
+    { type: "rest_end", label: "休憩の終わり" },
+    { type: "part_due", label: "そろそろの部位(1日1回)" },
+  ],
   // サカミルが消費カロリーに使う(2026-12-16 ユーザー決定。共通メモ「筋トレ記録とサカミルの受け渡し」)
   dataSources: [
     {
@@ -91,6 +94,16 @@ export default defineFeature({
       min: 10,
       max: 600,
       step: 5,
+    },
+    {
+      key: "dueTime",
+      group: "そろそろの部位の通知(自分)",
+      label: "通知の時刻",
+      description:
+        "この時刻を過ぎたら1日1回、前回から間隔の目安(肩の横・広背筋・肩の後ろは3日、胸・二頭・三頭・腹筋は4日、脚は7日)を過ぎた部位をまとめて知らせます。その日にもう記録があれば送りません。通知のオン/オフは通知の設定で変えられます。",
+      scope: "user",
+      type: "time",
+      default: "18:00",
     },
   ],
 });

@@ -17,6 +17,8 @@ export interface TrainingSet {
   load: number | null;
   restSeconds: number | null;
   doneAt: string | null;
+  /** タグ(グリップや足幅など。その日のその種目のセットは同じ)。空はタグなし */
+  tag: string | null;
 }
 
 export interface WeekLoad {
@@ -27,6 +29,11 @@ export interface WeekLoad {
 
 export interface HomeState {
   today: string;
+  /**
+   * 「トレーニング追加」で記録する日。ふつうは今日。
+   * 0時を過ぎても、前の日の最後のセットから30分以内なら、前の日(日付をまたいだトレーニング。2026-12-17)
+   */
+  activeDate: string;
   /** 表示している月(YYYY-MM) */
   month: string;
   /** その月の、記録のある日 */
@@ -94,6 +101,10 @@ export interface ExerciseState {
   date: string;
   exerciseId: string;
   sets: TrainingSet[];
+  /** その日のタグ(セットが無ければ、画面で選んだタグ)。あれば、前回・自己ベスト・推移は同じタグの記録だけ */
+  tag: string | null;
+  /** この種目で使ったタグ(新しく使った順) */
+  tags: string[];
   /** 前回(この日より前で、いちばん新しい日)の記録 */
   last: { date: string; sets: TrainingSet[] } | null;
   max: { weight: MaxRecord | null; reps: MaxRecord | null; oneRm: MaxRecord | null };
@@ -129,4 +140,8 @@ export interface HistoryState {
   month: string;
   /** その月の、記録のある日と、その日の種目(部位は画面で、本人の種目の一覧から出す) */
   days: { date: string; exerciseIds: string[] }[];
+  /** 週のセット数のグラフ(段階4): 表示している月の終わり(今月なら今日)までの12週。週は日曜から。古い順。種目ごとのセット数 */
+  weeks: { start: string; sets: Record<string, number> }[];
+  /** グラフの最後の日(この日を含む週が途中なら、薄く描く) */
+  weeksEnd: string;
 }

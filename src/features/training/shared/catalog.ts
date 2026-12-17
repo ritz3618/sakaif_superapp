@@ -11,6 +11,7 @@ import {
   DEFAULT_SHOWN,
   EXERCISES,
   MAJOR_PARTS,
+  majorLabel,
   parsePartKey,
   SHOWN_MAX_PER_PART,
   PART_TARGETS,
@@ -169,6 +170,11 @@ export interface PartCharge {
   due: boolean;
 }
 
+/** 部位の名前(「胸」「肩(横)」) */
+export function chargeLabel(c: Pick<PartCharge, "major" | "subLabel">): string {
+  return c.subLabel ? `${majorLabel(c.major)}(${c.subLabel})` : majorLabel(c.major);
+}
+
 const dayNumber = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
 
 /**
@@ -176,6 +182,45 @@ const dayNumber = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000
  * 週は「その日までの7日間」で数える(曜日で切ると週の初めに毎回 0 になるため。Claude の判断 2026-12-17)。
  * 種目は、本人が変えた部位で数える。
  */
+/** 目標のある部位に入る種目か(本人が変えた部位で見る) */
+function inTarget(t: (typeof PART_TARGETS)[number], e: Exercise): boolean {
+  const p = parsePartKey(e.part);
+  if (!p) return false;
+  return "major" in t.scope ? p.major === t.scope.major : p.id === t.scope.sub;
+}
+
+export interface WeeklySeries {
+  key: string;
+  label: string;
+  /** 週のセット数の目安(無ければ空。「すべて」のとき) */
+  weeklySets: readonly [number, number] | null;
+  values: number[];
+}
+
+/**
+ * 週のセット数のグラフ(段階4)の系列。「すべて」は全部のセット数、上の部位は、その部位の目標(PART_TARGETS)ごと。
+ * 目標の無い上の部位は、その部位の全部のセット数。
+ */
+export function weeklySeries(catalog: Catalog, weeks: readonly { sets: Readonly<Record<string, number>> }[], tab: MajorPartId | "all"): WeeklySeries[] {
+  const sum = (pick: (e: Exercise) => boolean) =>
+    weeks.map((w) => Object.entries(w.sets).reduce((acc, [id, n]) => {
+      const e = catalog.find(id);
+      return e && pick(e) ? acc + n : acc;
+    }, 0));
+  if (tab === "all") return [{ key: "all", label: "すべての部位", weeklySets: null, values: weeks.map((w) => Object.values(w.sets).reduce((a, n) => a + n, 0)) }];
+  const targets = PART_TARGETS.filter((t) => ("major" in t.scope ? t.scope.major === tab : SUB_PARTS.find((p) => p.id === (t.scope as { sub: string }).sub)?.major === tab));
+  if (targets.length === 0) return [{ key: tab, label: majorLabel(tab), weeklySets: null, values: sum((e) => parsePartKey(e.part)?.major === tab) }];
+  return targets.map((t) => {
+    const sub = "sub" in t.scope ? SUB_PARTS.find((p) => p.id === (t.scope as { sub: string }).sub) : undefined;
+    return {
+      key: "major" in t.scope ? t.scope.major : t.scope.sub,
+      label: chargeLabel({ major: tab, subLabel: sub?.label ?? null }),
+      weeklySets: t.weeklySets,
+      values: sum((e) => inTarget(t, e)),
+    };
+  });
+}
+
 export function partCharges(
   catalog: Catalog,
   date: string,
@@ -183,12 +228,7 @@ export function partCharges(
   lastDates: Readonly<Record<string, string>>,
 ): PartCharge[] {
   return PART_TARGETS.map((t) => {
-    const inScope = (e: Exercise) => {
-      const p = parsePartKey(e.part);
-      if (!p) return false;
-      return "major" in t.scope ? p.major === t.scope.major : p.id === t.scope.sub;
-    };
-    const list = catalog.exercises.filter(inScope);
+    const list = catalog.exercises.filter((e) => inTarget(t, e));
     const sets7 = list.reduce((sum, e) => sum + (weekSets[e.id] ?? 0), 0);
     const last = list
       .map((e) => lastDates[e.id])

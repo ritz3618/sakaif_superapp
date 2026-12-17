@@ -9,14 +9,14 @@ import { sharedData } from "../src/core/server/data";
 import { coreMigrations } from "../src/core/server/db/core-migrations";
 import { applyMigrations } from "../src/core/server/db/migrate";
 import type { Env } from "../src/core/server/env";
-import { jstDate } from "../src/core/shared/time";
+import { addDays, jstDate } from "../src/core/shared/time";
 import { features } from "../src/features/registry";
 import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 import { weekStart } from "../src/features/training/server/service";
 import type { CatalogData } from "../src/features/training/shared/catalog";
 import type { DayState, ExerciseState, HistoryState, HomeState, ImportResult, SelectState } from "../src/features/training/shared/types";
-import { addLabel, calendarCells } from "../src/features/training/web/format";
+import { addLabel, calendarCells, continueLabel } from "../src/features/training/web/format";
 import { createFakeD1 } from "./helpers/fake-d1";
 
 let setupCount = 0;
@@ -318,6 +318,79 @@ describe("筋トレ記録", () => {
     sel = await api<SelectState>("/select/2026-12-02");
     expect(sel.lastDates).toEqual({ bench_press: "2026-12-01", lat_pulldown: "2026-11-20" });
     expect(sel.weekSets).toEqual({ bench_press: 1 });
+  });
+
+  it("タグ: その日のその種目に1つ。セットは引き継ぎ、前回・自己ベスト・推移は同じタグどうしで比べる", async () => {
+    const { api } = await setup();
+    // 12/1 はパラレル、12/3 はワイド、12/5 はタグなし
+    let s = await api<ExerciseState>("/tag", "PUT", { date: "2026-12-01", exerciseId: "lat_pulldown", tag: " パラレル " });
+    expect(s.tag).toBe("パラレル");
+    expect(s.sets).toHaveLength(0);
+    s = await api<ExerciseState>("/sets", "POST", { date: "2026-12-01", exerciseId: "lat_pulldown", weight: 10, reps: 8, tag: "パラレル" });
+    s = await api<ExerciseState>("/sets", "POST", { date: "2026-12-01", exerciseId: "lat_pulldown", weight: 10, reps: 7 });
+    expect(s.sets.map((x) => x.tag)).toEqual(["パラレル", "パラレル"]);
+    await api("/sets", "POST", { date: "2026-12-03", exerciseId: "lat_pulldown", weight: 20, reps: 5, tag: "ワイド" });
+    await api("/sets", "POST", { date: "2026-12-05", exerciseId: "lat_pulldown", weight: 5, reps: 10 });
+
+    // 12/8: タグなしなら全部と比べる
+    s = await api<ExerciseState>("/exercise/2026-12-08/lat_pulldown");
+    expect(s.tag).toBeNull();
+    expect(s.tags).toEqual(["ワイド", "パラレル"]);
+    expect(s.last!.date).toBe("2026-12-05");
+    // パラレルを選ぶと、パラレルの記録だけ
+    s = await api<ExerciseState>("/exercise/2026-12-08/lat_pulldown?tag=" + encodeURIComponent("パラレル"));
+    expect(s.tag).toBe("パラレル");
+    expect(s.last!.date).toBe("2026-12-01");
+    expect(s.max.weight!.entered).toBe(10);
+    expect(s.trend.map((p) => p.date)).toEqual(["2026-12-01"]);
+    // 前回をコピーすると、タグも引き継ぐ
+    s = await api<ExerciseState>("/copy", "POST", { date: "2026-12-08", exerciseId: "lat_pulldown", tag: "パラレル" });
+    expect(s.sets.map((x) => [x.weight, x.reps, x.tag])).toEqual([
+      [10, null, "パラレル"],
+      [10, null, "パラレル"],
+    ]);
+    // その日のタグを変えると、全部のセットが変わる。消すとタグなし
+    s = await api<ExerciseState>("/tag", "PUT", { date: "2026-12-08", exerciseId: "lat_pulldown", tag: "ワイド" });
+    expect(s.sets.map((x) => x.tag)).toEqual(["ワイド", "ワイド"]);
+    expect(s.last!.date).toBe("2026-12-03");
+    s = await api<ExerciseState>("/tag", "PUT", { date: "2026-12-08", exerciseId: "lat_pulldown", tag: null });
+    expect(s.sets.map((x) => x.tag)).toEqual([null, null]);
+    expect(s.last!.date).toBe("2026-12-05");
+    // 長すぎるタグは受け付けない
+    await expect(api("/tag", "PUT", { date: "2026-12-08", exerciseId: "lat_pulldown", tag: "あ".repeat(21) })).rejects.toThrow("400");
+  });
+
+  it("部位ごとのカレンダー: 月の終わり(今月なら今日)までの12週の、種目ごとのセット数", async () => {
+    const { api } = await setup();
+    await api("/sets", "POST", { date: "2026-11-29", exerciseId: "bench_press", weight: 60, reps: 10 });
+    await api("/sets", "POST", { date: "2026-11-30", exerciseId: "bench_press", weight: 60, reps: 10 });
+    await api("/sets", "POST", { date: "2026-11-30", exerciseId: "bench_press", weight: 60, reps: null });
+    await api("/sets", "POST", { date: "2026-09-01", exerciseId: "bench_press", weight: 60, reps: 10 });
+    const h = await api<HistoryState>("/history?month=2026-11");
+    expect(h.weeksEnd).toBe("2026-11-30");
+    expect(h.weeks).toHaveLength(12);
+    // 11/30(月)の週は 11/29(日)から。予定(回数なし)は数えない。12週前より前は入らない
+    expect(h.weeks.at(-1)).toEqual({ start: "2026-11-29", sets: { bench_press: 2 } });
+    expect(h.weeks[0]!.start).toBe("2026-09-13");
+    expect(h.weeks.slice(0, -1).every((w) => Object.keys(w.sets).length === 0)).toBe(true);
+  });
+
+  it("日付をまたいだトレーニング: 前の日の最後のセットから30分以内なら、ホームのボタンは前の日に足す", async () => {
+    const { api, db, userId } = await setup();
+    const today = jstDate(new Date());
+    const yesterday = addDays(today, -1);
+    let home = await api<HomeState>("/home");
+    expect(home.activeDate).toBe(today);
+    await api("/sets", "POST", { date: yesterday, exerciseId: "bench_press", weight: 60, reps: 10 });
+    const setDoneAt = (minutesAgo: number) =>
+      db.prepare("UPDATE training_sets SET done_at = ? WHERE user_id = ?").bind(new Date(Date.now() - minutesAgo * 60_000).toISOString(), userId).run();
+    await setDoneAt(5);
+    home = await api<HomeState>("/home");
+    expect(home.activeDate).toBe(yesterday);
+    await setDoneAt(40);
+    home = await api<HomeState>("/home");
+    expect(home.activeDate).toBe(today);
+    expect(continueLabel("2026-12-16")).toBe("＋ 12月16日(水)のトレーニングを続ける");
   });
 
   it("過去の記録の取り込み: 入れ直し・手で入れた日は取り込まない・自重は体重から・時間は休憩の目安から", async () => {

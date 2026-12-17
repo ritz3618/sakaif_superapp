@@ -4,6 +4,7 @@
  * - 月は矢印か、左右のスワイプで変える。日を押すと、その日の画面。
  * - 下に、その月にその部位をやった日と種目の一覧。
  * 種目の部位は、本人の種目の一覧(部位の変更を入れたもの)から出す。
+ * 2026-12-17(段階4): カレンダーの下に、選んだ部位の週のセット数のグラフ(WeeklySets.tsx)。
  */
 import { useEffect, useRef, useState, type TouchEvent } from "react";
 import { Link } from "../../../core/web/feature-api";
@@ -12,6 +13,7 @@ import { majorLabel, parsePartKey, type MajorPartId } from "../shared/exercises"
 import type { HistoryState } from "../shared/types";
 import { useCatalog } from "./catalog";
 import { calendarCells, dateLabel } from "./format";
+import { WeeklySets } from "./WeeklySets";
 
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -128,6 +130,7 @@ export function HistoryView({ apiFetch, featureId, initialMonth }: { apiFetch: A
           })}
         </div>
       </section>
+      <WeeklySets state={state} catalog={catalog} tab={tab} />
       <section className="training-history__list" aria-label="記録のある日">
         <h3>
           {m}月の{tabLabel}: <strong>{days.length}</strong>日
