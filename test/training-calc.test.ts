@@ -15,7 +15,7 @@ import {
   SHOWN_MAX_PER_PART,
   SUB_PARTS,
 } from "../src/features/training/shared/exercises";
-import { ALL_MAJORS, buildCatalog, DEFAULT_CATALOG, EMPTY_CATALOG_DATA, chargeLabel, groupBySubPart, partCharges, toggleShown, weeklySeries } from "../src/features/training/shared/catalog";
+import { ALL_MAJORS, buildCatalog, DEFAULT_CATALOG, EMPTY_CATALOG_DATA, chargeLabel, daysAgoLabel, groupBySubPart, partCharges, partRecency, toggleShown, weeklySeries } from "../src/features/training/shared/catalog";
 import {
   dayEnergy,
   estimate1RM,
@@ -290,6 +290,18 @@ describe("推定1RM", () => {
     const moved = partCharges(buildCatalog({ ...EMPTY_CATALOG_DATA, overrides: { bench_press: "shoulder_side" } }), "2026-12-17", { bench_press: 3 }, { bench_press: "2026-12-17" });
     expect(moved.find((c) => c.key === "shoulder_side")).toMatchObject({ sets7: 3, daysSince: 0 });
     expect(moved.find((c) => c.key === "chest")).toMatchObject({ sets7: 0 });
+  });
+
+  it("下の部位ごとの何日前: 肩なら前・横・後ろそれぞれ。その日より後は数えない", () => {
+    const r = partRecency(DEFAULT_CATALOG, "shoulders", "2026-12-17", {
+      cable_lateral_raise: "2026-12-16",
+      rear_delt_fly_machine: "2026-12-14",
+      machine_shoulder_press: "2026-12-30",
+    });
+    const byLabel = Object.fromEntries(r.map((x) => [x.label, x.daysSince]));
+    expect(byLabel).toMatchObject({ 横: 1, 後ろ: 3, 前: null });
+    expect(r.map((x) => x.label).indexOf("前")).toBeLessThan(r.map((x) => x.label).indexOf("横"));
+    expect([daysAgoLabel(null), daysAgoLabel(0), daysAgoLabel(1), daysAgoLabel(5)]).toEqual(["なし", "今日", "昨日", "5日前"]);
   });
 
   it("推定1RM の推移: 日ごとの最大(12回以下のセットから)、古い順", () => {

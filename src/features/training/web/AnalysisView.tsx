@@ -1,14 +1,13 @@
 /**
  * 分析の画面(段階6・7。2026-12-17 PR #91。見せ方は Claude の判断)。/training/analysis/
  * - 期分けと大会: 今の期(何週目か)と大会までの日数。期分けの追加・削除と、大会の日
- * - 指標: 今月の負荷量(さぶろー何頭分)、体を持ち上げた高さ(富士山換算)、今月の自己ベストの更新、週の目標の達成
+ * - 指標: 今月とこれまでの負荷量(さぶろー何頭分。富士山換算は PR #92 でやめた)、今月の自己ベストの更新、週の目標の達成
  * - 減量中の筋力低下: 減量前の4週より、直近2週の推定1RM が5%以上落ちた種目
  * - どんなトレーニングで伸びるか: 4週ごとのやり方(横)と、次の4週の推定1RM の伸び(縦)の散布図。色は期(減量・増量など)
  */
 import { useEffect, useState } from "react";
 import { Link } from "../../../core/web/feature-api";
 import {
-  fujiLabel,
   PHASE_KINDS,
   PHASE_LABELS,
   saburoLabel,
@@ -102,14 +101,9 @@ function Metrics({ state }: { state: AnalysisState }) {
           <span className="note">{saburoLabel(m.monthLoad, m.saburoKg)}</span>
         </div>
         <div className="ui-stat">
-          <span className="ui-stat__label">{month}月の高さ</span>
-          <span className="ui-stat__value">{m.monthMeters !== null ? `${Math.round(m.monthMeters).toLocaleString("ja-JP")}m` : "−"}</span>
-          <span className="note">{m.monthMeters !== null ? fujiLabel(m.monthMeters) : "体重が分かりません"}</span>
-        </div>
-        <div className="ui-stat">
-          <span className="ui-stat__label">これまでの高さ</span>
-          <span className="ui-stat__value">{m.totalMeters !== null ? `${Math.round(m.totalMeters).toLocaleString("ja-JP")}m` : "−"}</span>
-          <span className="note">{m.totalMeters !== null ? fujiLabel(m.totalMeters) : "体重が分かりません"}</span>
+          <span className="ui-stat__label">これまでの負荷量</span>
+          <span className="ui-stat__value">{tons(m.totalLoad)}</span>
+          <span className="note">{saburoLabel(m.totalLoad, m.saburoKg)}</span>
         </div>
         <div className="ui-stat">
           <span className="ui-stat__label">{month}月の自己ベスト更新</span>
@@ -125,7 +119,7 @@ function Metrics({ state }: { state: AnalysisState }) {
         </div>
       </div>
       <p className="note">
-        高さは、負荷量 × 種目ごとの動く距離 ÷ 体重(サカミルの最新 {m.bodyKg ?? "−"}kg)。合目は高さを10等分した目安です。さぶろーは {m.saburoKg}kg(設定で変えられます)。
+        さぶろーは {m.saburoKg}kg で数えています(設定で変えられます)。
       </p>
     </section>
   );

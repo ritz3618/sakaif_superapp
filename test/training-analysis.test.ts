@@ -3,12 +3,9 @@
  */
 import { describe, expect, it } from "vitest";
 import {
-  bodyMeters,
   cutStartOn,
   daysUntil,
-  fujiLabel,
   inferTone,
-  liftDistanceM,
   phaseOn,
   saburoLabel,
   scatterPoints,
@@ -25,25 +22,12 @@ const set = (date: string, exerciseId: string, weight: number, reps: number, rir
 const weights = (from: string, days: number, kg: number, perDay: number) =>
   Array.from({ length: days }, (_, i) => ({ date: new Date(Date.parse(`${from}T00:00:00Z`) + i * 86_400_000).toISOString().slice(0, 10), kg: kg + perDay * i }));
 
-describe("さぶろーと富士山", () => {
+describe("さぶろー", () => {
   it("さぶろー何頭分", () => {
     expect(saburoLabel(7310, 10)).toBe("さぶろー 731頭分");
     expect(saburoLabel(45, 10)).toBe("さぶろー 4.5頭分");
   });
 
-  it("動く距離と、体を何m持ち上げたか・富士山", () => {
-    expect(liftDistanceM(find("barbell_squat")!)).toBe(0.6);
-    expect(liftDistanceM(find("lat_pulldown")!)).toBe(0.5);
-    expect(liftDistanceM(find("plank")!)).toBe(0);
-    expect(liftDistanceM({ id: "u_1", part: "c:legs:ケーブル", method: "weight" })).toBe(0.5);
-    // 6000kg × 0.6m ÷ 72kg = 50m
-    expect(bodyMeters([{ load: 6000, distanceM: 0.6 }], 72)).toBeCloseTo(50);
-    expect(bodyMeters([{ load: 6000, distanceM: 0.6 }], null)).toBeNull();
-    expect(fujiLabel(320)).toBe("富士山の1合目まであと58m");
-    expect(fujiLabel(1600)).toBe("富士山の4合目");
-    expect(fujiLabel(3776 * 2 + 2700)).toBe("富士山 2回と7合目");
-    expect(fujiLabel(3776)).toBe("富士山 1回");
-  });
 });
 
 describe("期分け", () => {

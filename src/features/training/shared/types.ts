@@ -51,8 +51,6 @@ export interface HomeState {
   totalDays: number;
   /** さぶろーの体重(kg。設定。負荷量の換算に使う) */
   saburoKg: number;
-  /** これまでに体を持ち上げた高さ(m。富士山換算)。体重が分からなければ空 */
-  totalMeters: number | null;
   /** 今の期と大会までの日数 */
   phase: PhaseInfo;
 }
@@ -78,9 +76,6 @@ export interface AnalysisState {
     saburoKg: number;
     monthLoad: number;
     totalLoad: number;
-    bodyKg: number | null;
-    monthMeters: number | null;
-    totalMeters: number | null;
     /** 今月、自己ベスト(推定1RM)を更新した回数 */
     monthPrs: number;
     /** 7日間のセット数が目安の下限に届いた部位の数と、目標のある部位の数 */

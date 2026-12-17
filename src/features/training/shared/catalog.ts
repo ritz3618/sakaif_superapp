@@ -250,3 +250,35 @@ export function partCharges(
     };
   });
 }
+
+export interface PartRecency {
+  /** 下の部位のキー */
+  id: string;
+  /** 下の部位の名前(部位全体の種目は「全体」) */
+  label: string;
+  /** 最後にやった日からの日数(記録が無ければ null) */
+  daysSince: number | null;
+}
+
+/**
+ * 上の部位の、下の部位ごとの「最後にやってから何日か」(2026-12-17 ユーザー決定「肩なら横と後ろそれぞれで」)。
+ * 種目のある下の部位だけ、部位の並び順で出す。種目は本人が変えた部位で数える。
+ */
+export function partRecency(catalog: Catalog, major: MajorPartId, date: string, lastDates: Readonly<Record<string, string>>): PartRecency[] {
+  return groupBySubPart(catalog, major, catalog.exercisesOf(major)).map(({ part, exercises }) => {
+    const last = exercises
+      .map((e) => lastDates[e.id])
+      .filter((d): d is string => !!d && d <= date)
+      .sort()
+      .at(-1);
+    return { id: part.id, label: part.label || "全体", daysSince: last ? Math.round(dayNumber(date) - dayNumber(last)) : null };
+  });
+}
+
+/** 「今日」「昨日」「3日前」「なし」 */
+export function daysAgoLabel(daysSince: number | null): string {
+  if (daysSince === null) return "なし";
+  if (daysSince === 0) return "今日";
+  if (daysSince === 1) return "昨日";
+  return `${daysSince}日前`;
+}

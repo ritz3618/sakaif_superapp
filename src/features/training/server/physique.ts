@@ -1,7 +1,7 @@
 /**
  * 分析と指標・フィジーク向けのサーバー側(段階6・7。2026-12-17 PR #91)。
  * - 期分け(training_prefs の kind 'phase'。key は始まる日、value は bulk / cut / peak)と、大会の日(kind 'meta'、key 'contest')
- * - 分析の画面: 指標(さぶろー・富士山・今月の自己ベストの更新・週の目標の達成)、4週ごとの散布図、減量中の筋力低下
+ * - 分析の画面: 指標(さぶろー・今月の自己ベストの更新・週の目標の達成)、4週ごとの散布図、減量中の筋力低下
  * - 定点写真(training_photos。本人だけ)
  * 体重はサカミルが共通データに書き出したもの(meal_weight)を読む。
  */
@@ -10,7 +10,6 @@ import {
   cutStartOn,
   daysBetween,
   daysUntil,
-  liftDistanceM,
   phaseOn,
   scatterPoints,
   strengthDrops,
@@ -97,22 +96,15 @@ export function phaseInfo(pd: PhaseData, weights: readonly { date: string; kg: n
   };
 }
 
-/** ホームに足すもの: さぶろーの体重、これまでの富士山換算、今の期と大会までの日数 */
-export async function homeExtras(ctx: FeatureRequestContext, today: string): Promise<{ saburoKg: number; totalMeters: number | null; phase: PhaseInfo }> {
-  const [data, loads, pd, saburo, weights] = await Promise.all([
-    loadCatalogDataOf(ctx.db, ctx.user.id),
-    ctx.db
-      .prepare("SELECT exercise_id, SUM(load) AS load FROM training_sets WHERE user_id = ? AND reps IS NOT NULL GROUP BY exercise_id")
-      .bind(ctx.user.id)
-      .all<{ exercise_id: string; load: number | null }>(),
+/** ホームに足すもの: さぶろーの体重、今の期と大会までの日数 */
+export async function homeExtras(ctx: FeatureRequestContext, today: string): Promise<{ saburoKg: number; phase: PhaseInfo }> {
+  const [pd, saburo, weights] = await Promise.all([
     loadPhaseData(ctx.db, ctx.user.id),
     ctx.settings.get("saburoKg"),
     weightsOf(ctx.data, ctx.user.id, addDays(today, -60), today),
   ]);
-  const bodyKg = weights.at(-1)?.kg ?? null;
   return {
     saburoKg: typeof saburo === "number" && saburo > 0 ? saburo : DEFAULT_SABURO_KG,
-    totalMeters: bodyKg ? liftWork(buildCatalog(data), loads.results) / bodyKg : null,
     phase: phaseInfo(pd, weights, today),
   };
 }
@@ -138,14 +130,6 @@ export async function analysisRows(db: D1Database, userId: number, from = "0000-
 }
 
 const toAnalysisSet = (r: AnalysisRow): AnalysisSet => ({ date: r.date, exerciseId: r.exercise_id, weight: r.weight, reps: r.reps, bodyKg: r.body_kg, rir: r.rir });
-
-/** 体を持ち上げた高さの元(負荷量 × 動く距離 の合計。kg·m) */
-export function liftWork(cat: Catalog, rows: readonly { exercise_id: string; load: number | null }[]): number {
-  return rows.reduce((sum, r) => {
-    const e = cat.find(r.exercise_id);
-    return e ? sum + (r.load ?? 0) * liftDistanceM(e) : sum;
-  }, 0);
-}
 
 /** その月に自己ベスト(推定1RM)を更新した回数(種目と日の組の数。初めてやった種目は数えない) */
 export function monthPrs(cat: Catalog, rows: readonly AnalysisRow[], month: string): number {
@@ -184,7 +168,6 @@ export async function buildAnalysis(ctx: FeatureRequestContext, today: string): 
   const sets = rows.map(toAnalysisSet);
   const month = today.slice(0, 7);
   const monthRows = rows.filter((r) => r.date.startsWith(month));
-  const bodyKg = weights.at(-1)?.kg ?? null;
   const charges = partCharges(cat, today, activity.weekSets, activity.lastDates);
   const cut = cutStartOn(pd.phases, weights, today);
   return {
@@ -195,9 +178,6 @@ export async function buildAnalysis(ctx: FeatureRequestContext, today: string): 
       saburoKg: typeof saburo === "number" && saburo > 0 ? saburo : DEFAULT_SABURO_KG,
       monthLoad: monthRows.reduce((s, r) => s + (r.load ?? 0), 0),
       totalLoad: rows.reduce((s, r) => s + (r.load ?? 0), 0),
-      bodyKg,
-      monthMeters: bodyKg ? liftWork(cat, monthRows) / bodyKg : null,
-      totalMeters: bodyKg ? liftWork(cat, rows) / bodyKg : null,
       monthPrs: monthPrs(cat, rows, month),
       targetsMet: charges.filter((c) => c.sets7 >= c.weeklySets[0]).length,
       targets: charges.length,
