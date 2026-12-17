@@ -850,6 +850,11 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  transform-origin: 50% 30%;
+}
+
+/* ホームは、縦のスクロールはそのまま、横の操作はその日のトレーニングをめくるのに使う(2026-12-17) */
+.training-screen--home {
   touch-action: pan-y;
 }
 
@@ -895,33 +900,6 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-.training-pager__body--prev,
-.training-pager__body--next {
-  transition:
-    opacity 0.22s ease-out,
-    transform 0.22s ease-out;
-}
-
-/* めくったとき、来た向きから滑り込ませる(新しい日は key で作り直すので、出だしの形を決めるだけ) */
-@starting-style {
-  .training-pager__body--prev {
-    opacity: 0;
-    transform: translateX(-24px);
-  }
-
-  .training-pager__body--next {
-    opacity: 0;
-    transform: translateX(24px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .training-pager__body--prev,
-  .training-pager__body--next {
-    transition: none;
-  }
 }
 
 .training-pager__empty {

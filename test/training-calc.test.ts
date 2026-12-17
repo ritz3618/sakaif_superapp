@@ -210,32 +210,39 @@ describe("部位ごとのセット数", () => {
 });
 
 describe("メッツと時間(サカミルの消費カロリー用)", () => {
-  it("ビッグ3は 5.0、ほかは 3.5", () => {
-    expect(exerciseMets("bench_press")).toBe(5);
-    expect(exerciseMets("barbell_squat")).toBe(5);
-    expect(exerciseMets("deadlift")).toBe(5);
-    expect(exerciseMets("lat_pulldown")).toBe(3.5);
-    expect(exerciseMets("u_3")).toBe(3.5);
+  it("ビッグ3は 5.0、ほかは上の部位ごと(胸・背中・脚 4.0、肩・腕・腹筋 3.5)", () => {
+    expect(exerciseMets("bench_press", "chest")).toBe(5);
+    expect(exerciseMets("barbell_squat", "legs")).toBe(5);
+    // 部位を変えても、ビッグ3は 5.0
+    expect(exerciseMets("deadlift", "legs")).toBe(5);
+    expect(exerciseMets("lat_pulldown", "back")).toBe(4);
+    expect(exerciseMets("pec_fly_machine", "chest")).toBe(4);
+    expect(exerciseMets("leg_extension", "legs")).toBe(4);
+    expect(exerciseMets("cable_lateral_raise", "shoulders")).toBe(3.5);
+    expect(exerciseMets("dumbbell_curl", "arms")).toBe(3.5);
+    expect(exerciseMets("crunch", "abs")).toBe(3.5);
+    expect(exerciseMets("u_3", null)).toBe(3.5);
   });
 
-  it("時刻の無い過去の記録は、1セット = 40秒 + 休憩(ビッグ3は4分、ほかは90秒)。種目の間の休憩は足さない", () => {
+  it("時刻の無い過去の記録は、1セット = 40秒 + 休憩(ビッグ3は4分、ほかは120秒)。種目の間の休憩は足さない", () => {
     const sets = [
-      ...Array.from({ length: 3 }, () => ({ exerciseId: "bench_press", at: null, restSeconds: null })),
-      ...Array.from({ length: 4 }, () => ({ exerciseId: "lat_pulldown", at: null, restSeconds: null })),
+      ...Array.from({ length: 3 }, () => ({ exerciseId: "bench_press", major: "chest" as const, at: null, restSeconds: null })),
+      ...Array.from({ length: 4 }, () => ({ exerciseId: "lat_pulldown", major: "back" as const, at: null, restSeconds: null })),
+      ...Array.from({ length: 2 }, () => ({ exerciseId: "dumbbell_curl", major: "arms" as const, at: null, restSeconds: null })),
     ];
     const e = dayEnergy(sets);
-    expect(e.minutes).toBeCloseTo((3 * 280 + 4 * 130) / 60);
+    expect(e.minutes).toBeCloseTo((3 * 280 + 4 * 160 + 2 * 160) / 60);
     // 時間で重みをつけた平均
-    expect(e.mets).toBeCloseTo((3 * 280 * 5 + 4 * 130 * 3.5) / (3 * 280 + 4 * 130), 2);
+    expect(e.mets).toBeCloseTo((3 * 280 * 5 + 4 * 160 * 4 + 2 * 160 * 3.5) / (3 * 280 + 6 * 160), 2);
   });
 
   it("時刻のあるセットは時刻から。セットが無ければ 0分・メッツなし", () => {
     const e = dayEnergy([
-      { exerciseId: "lat_pulldown", at: T0, restSeconds: 90 },
-      { exerciseId: "lat_pulldown", at: T0 + 3 * MIN, restSeconds: 90 },
+      { exerciseId: "lat_pulldown", major: "back", at: T0, restSeconds: 90 },
+      { exerciseId: "lat_pulldown", major: "back", at: T0 + 3 * MIN, restSeconds: 90 },
     ]);
     expect(e.minutes).toBeCloseTo(4.5);
-    expect(e.mets).toBe(3.5);
+    expect(e.mets).toBe(4);
     expect(dayEnergy([])).toEqual({ minutes: 0, mets: null });
   });
 });
