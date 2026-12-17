@@ -303,10 +303,20 @@ describe("推定1RM", () => {
       ["triceps", 4, 8, 12],
       ["abs", 4, 6, 10],
     ]);
-    // 肩をまとめると、肩の種目すべてで1つ。胸を分けると上部・中部・下部
+    // 肩は全体だけ、胸は上部・中部(PR #94: 部位ごとに出すかを選ぶ)
+    const off = { on: false, intervalDays: 3, weeklySets: [12, 16] as const };
     const cat = buildCatalog({
       ...EMPTY_CATALOG_DATA,
-      targets: { split: { shoulders: false, chest: true }, values: { shoulders: { on: true, intervalDays: 2, weeklySets: [20, 30] }, chest_lower: { on: false, intervalDays: 4, weeklySets: [4, 8] } } },
+      targets: {
+        values: {
+          shoulders: { on: true, intervalDays: 2, weeklySets: [20, 30] },
+          shoulder_side: off,
+          shoulder_rear: off,
+          chest: { on: false, intervalDays: 4, weeklySets: [10, 14] },
+          chest_upper: { on: true, intervalDays: 4, weeklySets: [6, 10] },
+          chest_middle: { on: true, intervalDays: 4, weeklySets: [6, 10] },
+        },
+      },
     });
     expect(cat.targets.filter((t) => t.major === "shoulders").map((t) => t.key)).toEqual(["shoulders"]);
     expect(cat.targets.filter((t) => t.major === "chest").map((t) => t.key)).toEqual(["chest_upper", "chest_middle"]);
@@ -314,6 +324,29 @@ describe("推定1RM", () => {
     expect(charges.find((c) => c.key === "shoulders")).toMatchObject({ sets7: 10, daysSince: 1, intervalDays: 2, weeklySets: [20, 30], due: false, lastDate: "2026-12-16" });
     expect(weeklySeries(cat, [{ sets: { machine_shoulder_press: 3 } }], "shoulders")).toMatchObject([{ label: "肩", weeklySets: [20, 30], values: [3] }]);
     expect(resolveTargets({ ...DEFAULT_TARGETS, values: { ...DEFAULT_TARGETS.values, abs: { on: false, intervalDays: 4, weeklySets: [6, 10] } } }).some((t) => t.key === "abs")).toBe(false);
+  });
+
+  it("部位の目標: PR #93 の形(分け方)で保存したものは、出すかどうかに読み替える", () => {
+    const cat = buildCatalog({ ...EMPTY_CATALOG_DATA, targets: { split: { shoulders: false, chest: true } } });
+    expect(cat.targets.map((t) => t.key)).toEqual([
+      "chest_upper",
+      "chest_middle",
+      "chest_lower",
+      "back_lats",
+      "legs",
+      "shoulders",
+      "biceps",
+      "triceps",
+      "abs",
+    ]);
+    // 全体と下の部位を両方出すと、全体は下の部位の種目も数える
+    const both = buildCatalog({ ...EMPTY_CATALOG_DATA, targets: { values: { arms: { on: true, intervalDays: 4, weeklySets: [8, 12] } } } });
+    const c = partCharges(both, "2026-12-17", { dumbbell_curl: 3, lying_triceps_extension: 2 }, { dumbbell_curl: "2026-12-16", lying_triceps_extension: "2026-12-15" });
+    expect(c.filter((x) => x.major === "arms").map((x) => [x.key, x.sets7])).toEqual([
+      ["arms", 5],
+      ["biceps", 3],
+      ["triceps", 2],
+    ]);
   });
 
   it("部位の目標の保存の形を確かめる", () => {

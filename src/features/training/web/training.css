@@ -222,19 +222,19 @@
   font-size: 16px;
 }
 
-/* ---- 負荷量の3枚 ---- */
+/* ---- 負荷量の2枚(PR #94 で3枚から減らし、小さくした) ---- */
 
 .training-loadcards {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
 .training-loadcard {
   border: 1.5px solid var(--training-hero-line);
   border-radius: var(--radius-md);
-  padding: 7px 9px;
+  padding: 5px 8px;
 }
 
 .training-loadcard h3 {
@@ -246,7 +246,7 @@
 
 .training-loadcard strong {
   display: block;
-  font-size: 22px;
+  font-size: 18px;
   font-weight: 800;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
@@ -254,11 +254,11 @@
 
 .training-weeks {
   list-style: none;
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .training-weeks li {
@@ -274,7 +274,7 @@
 }
 
 .training-weeks__bar {
-  height: 9px;
+  height: 7px;
 }
 
 .training-weeks__bar span {

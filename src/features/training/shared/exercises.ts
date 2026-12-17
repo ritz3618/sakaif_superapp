@@ -103,13 +103,18 @@ export interface TargetValue {
   weeklySets: readonly [number, number];
 }
 
-/** 部位の目標の設定(人ごと)。上の部位ごとに、全体で1つか、下の部位ごとかを選ぶ */
+/**
+ * 部位の目標の設定(人ごと)。上の部位ごとに「全体」と決まっている下の部位のそれぞれを、出すか選ぶ(PR #94。ユーザー依頼)。
+ * 全体は、その上の部位のすべての種目を数える。下の部位は、その下の部位の種目だけ。両方出してもよい。
+ */
 export interface TargetPrefs {
-  split: Readonly<Record<MajorPartId, boolean>>;
   values: Readonly<Record<TargetKey, TargetValue>>;
 }
 
-/** 本人が変えたところだけ(保存する形) */
+/**
+ * 本人が変えたところだけ(保存する形)。
+ * split は PR #93 の形(上の部位ごとに、全体で1つか下の部位ごとか)。読むときに、出すかどうか(on)に置き換える。
+ */
 export interface TargetOverrides {
   split?: Partial<Record<MajorPartId, boolean>>;
   values?: Record<TargetKey, TargetValue>;
@@ -124,37 +129,41 @@ const tv = (on: boolean, intervalDays: number, lo: number, hi: number): TargetVa
  * 部位の目標の初期値(2026-12-17 PR #93 で設定から変えられるようにした。ユーザー決定「初期値は今の値」)。
  * 出している目標は、メモの表(ユーザー採用 2026-12-15)と PR #93 までの値のまま:
  * 胸 4日 10〜14、背中(広背筋)3日 12〜16、脚 7日 6〜10、肩(横)3日 12〜16、肩(後ろ)3日 8〜12、二頭・三頭 4日 8〜12、腹筋 4日 6〜10。
- * 出していない部位(分け方を変えたときに出る値)は Claude の判断の一般的な目安。
+ * 出していない部位の値は Claude の判断の一般的な目安。
  */
 export const DEFAULT_TARGETS: TargetPrefs = {
-  split: { chest: false, back: true, legs: false, shoulders: true, arms: true, abs: false },
   values: {
     chest: tv(true, 4, 10, 14),
-    chest_upper: tv(true, 4, 6, 10),
-    chest_middle: tv(true, 4, 6, 10),
-    chest_lower: tv(true, 4, 4, 8),
-    back: tv(true, 3, 12, 16),
+    chest_upper: tv(false, 4, 6, 10),
+    chest_middle: tv(false, 4, 6, 10),
+    chest_lower: tv(false, 4, 4, 8),
+    back: tv(false, 3, 12, 16),
     back_lats: tv(true, 3, 12, 16),
     back_traps: tv(false, 4, 4, 8),
     back_lower: tv(false, 7, 3, 6),
     legs: tv(true, 7, 6, 10),
-    legs_quads: tv(true, 7, 6, 10),
-    legs_hamstrings: tv(true, 7, 4, 8),
-    legs_glutes: tv(true, 7, 4, 8),
+    legs_quads: tv(false, 7, 6, 10),
+    legs_hamstrings: tv(false, 7, 4, 8),
+    legs_glutes: tv(false, 7, 4, 8),
     legs_calves: tv(false, 7, 4, 8),
-    shoulders: tv(true, 3, 16, 24),
+    shoulders: tv(false, 3, 16, 24),
     shoulder_front: tv(false, 4, 0, 6),
     shoulder_side: tv(true, 3, 12, 16),
     shoulder_rear: tv(true, 3, 8, 12),
-    arms: tv(true, 4, 8, 12),
+    arms: tv(false, 4, 8, 12),
     biceps: tv(true, 4, 8, 12),
     triceps: tv(true, 4, 8, 12),
     forearm: tv(false, 4, 4, 8),
     abs: tv(true, 4, 6, 10),
-    abs_rectus: tv(true, 4, 6, 10),
+    abs_rectus: tv(false, 4, 6, 10),
     abs_obliques: tv(false, 4, 4, 8),
   },
 };
+
+/** 上の部位の、目標を付けられるキー(全体、決まっている下の部位の順) */
+export function targetKeysOf(major: MajorPartId): TargetKey[] {
+  return [major, ...SUB_PARTS.filter((p) => p.major === major && p.label !== "").map((p) => p.id)];
+}
 
 const isInt = (v: unknown, [lo, hi]: readonly [number, number]): v is number => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
 
@@ -196,12 +205,27 @@ export function parseTargetOverrides(v: unknown): TargetOverrides | null {
   return out;
 }
 
-/** 初期値に、本人が変えたところを重ねる */
+/** PR #93 の分け方と、出すかの初期値(split を読み替えるときだけ使う) */
+const LEGACY_SPLIT: Readonly<Record<MajorPartId, boolean>> = { chest: false, back: true, legs: false, shoulders: true, arms: true, abs: false };
+const LEGACY_OFF = new Set(["back_traps", "back_lower", "legs_calves", "shoulder_front", "forearm", "abs_obliques"]);
+
+/**
+ * 初期値に、本人が変えたところを重ねる。
+ * PR #93 の形(split)で保存したものは、分けた部位は全体を出さず、分けていない部位は下の部位を出さない、に置き換える。
+ */
 export function mergeTargets(o: TargetOverrides | undefined): TargetPrefs {
-  return {
-    split: { ...DEFAULT_TARGETS.split, ...(o?.split ?? {}) },
-    values: { ...DEFAULT_TARGETS.values, ...(o?.values ?? {}) },
-  };
+  const values: Record<TargetKey, TargetValue> = { ...DEFAULT_TARGETS.values, ...(o?.values ?? {}) };
+  if (o?.split) {
+    for (const m of MAJOR_PARTS) {
+      const split = o.split[m.id] ?? LEGACY_SPLIT[m.id];
+      for (const key of targetKeysOf(m.id)) {
+        // 分けた部位は下の部位だけ、分けていない部位は全体だけ。出すかは、保存した値か PR #93 の初期値
+        const shown = split !== (key === m.id) && (o.values?.[key]?.on ?? !LEGACY_OFF.has(key));
+        values[key] = { ...values[key]!, on: shown };
+      }
+    }
+  }
+  return { values };
 }
 
 /**

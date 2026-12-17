@@ -16,6 +16,7 @@ import {
   SHOWN_MAX_PER_PART,
   mergeTargets,
   SUB_PARTS,
+  targetKeysOf,
   type Exercise,
   type MajorPartId,
   type RecordMethod,
@@ -81,17 +82,17 @@ export interface ResolvedTarget {
 }
 
 /**
- * 出す目標の一覧。上の部位ごとに、分けていなければ全体の1つ、分けていれば決まっている下の部位ごと(「出す」にしたものだけ)。
- * 分けたとき、部位全体の種目(ID が上の部位と同じ部位)と本人が足した下の部位の種目は、どの目標にも数えない(Claude の判断)。
+ * 出す目標の一覧。上の部位ごとに、全体・決まっている下の部位の順で、「出す」にしたもの(PR #94)。
+ * 全体はその上の部位のすべての種目、下の部位はその下の部位の種目だけを数える。
  */
 export function resolveTargets(prefs: TargetPrefs): ResolvedTarget[] {
-  return MAJOR_PARTS.flatMap(({ id: major }) => {
-    const keys = prefs.split[major] ? SUB_PARTS.filter((p) => p.major === major && p.label !== "") : [null];
-    return keys.flatMap((sub) => {
-      const v = prefs.values[sub?.id ?? major];
-      return v?.on ? [{ key: sub?.id ?? major, major, sub, intervalDays: v.intervalDays, weeklySets: v.weeklySets }] : [];
-    });
-  });
+  return MAJOR_PARTS.flatMap(({ id: major }) =>
+    targetKeysOf(major).flatMap((key) => {
+      const v = prefs.values[key];
+      const sub = key === major ? null : SUB_PARTS.find((p) => p.id === key)!;
+      return v?.on ? [{ key, major, sub, intervalDays: v.intervalDays, weeklySets: v.weeklySets }] : [];
+    }),
+  );
 }
 
 export function customExercise(c: CustomExerciseData): Exercise {

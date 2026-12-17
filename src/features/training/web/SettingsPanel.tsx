@@ -2,7 +2,8 @@
  * 筋トレ記録の設定画面に足す欄(2026-12-16)。
  * - 下の部位で区切る: 上の部位ごとに、種目の選択を下の部位で区切って出すかを選ぶ(ユーザー決定。PR #84 の「部位の表示」から変えた)。
  * - 自分で足した種目: 直す・消す(記録がある種目は消せない)。
- * - 部位の目標(2026-12-17 PR #93。ユーザー決定): 上の部位ごとに、全体で1つか下の部位ごとか、出すか、間隔の目安と7日間のセット数。初期値は PR #92 までの値。
+ * - 部位の目標(2026-12-17 PR #93。ユーザー決定): 部位ごとに、出すか、間隔の目安と7日間のセット数。初期値は PR #92 までの値。
+ *   PR #94(ユーザー依頼): 「下の部位ごと」の切り替えをやめ、上の部位ごとに「全体」と下の部位をいつもすべて並べて、それぞれ選ぶ。
  * - 過去の記録の取り込み: 今のアプリ(筋トレMEMO)の記録を、Claude が作ったファイルから読み込む。
  */
 import { useState } from "react";
@@ -17,6 +18,7 @@ import {
   SUB_PARTS,
   TARGET_INTERVAL_RANGE,
   TARGET_SETS_RANGE,
+  targetKeysOf,
   type Exercise,
   type MajorPartId,
   type TargetOverrides,
@@ -73,10 +75,9 @@ interface DraftRow {
   lo: string;
   hi: string;
 }
-type Draft = { split: Record<MajorPartId, boolean>; rows: Record<string, DraftRow> };
+type Draft = { rows: Record<string, DraftRow> };
 
 const toDraft = (p: TargetPrefs): Draft => ({
-  split: { ...p.split },
   rows: Object.fromEntries(
     Object.entries(p.values).map(([k, v]) => [k, { on: v.on, interval: String(v.intervalDays), lo: String(v.weeklySets[0]), hi: String(v.weeklySets[1]) }]),
   ),
@@ -87,15 +88,13 @@ const sameValue = (a: TargetValue, b: TargetValue) =>
 
 /** 入力から、初期値と違うところだけを作る。数字が違えば、その部位の名前を返す */
 function draftToOverrides(d: Draft): TargetOverrides | { bad: string } {
-  const split: Partial<Record<MajorPartId, boolean>> = {};
-  for (const m of MAJOR_PARTS) if (d.split[m.id] !== DEFAULT_TARGETS.split[m.id]) split[m.id] = d.split[m.id];
   const values: Record<string, TargetValue> = {};
   for (const [k, r] of Object.entries(d.rows)) {
     const v = parseTargetValue({ on: r.on, intervalDays: Number(r.interval), weeklySets: [Number(r.lo), Number(r.hi)] });
     if (!v) return { bad: targetName(k) };
     if (!sameValue(v, DEFAULT_TARGETS.values[k]!)) values[k] = v;
   }
-  return { split, values };
+  return { values };
 }
 
 function targetName(key: string): string {
@@ -150,8 +149,7 @@ function TargetSettings({ apiFetch, catalog }: { apiFetch: ApiFetch; catalog: Ca
     <section className="panel">
       <h3 className="settings-group">部位の目標(自分)</h3>
       <p className="note">
-        種目の選択とホームの「棒」と「そろそろ」に使います。間隔の目安は、前回からこの日数が過ぎると「そろそろ」。セット数は、その日までの7日間の目標の幅です。
-        「下の部位ごと」にすると、部位全体の種目(例: 背中全体)はどの目標にも数えません。
+        種目の選択とホームの「棒」と「そろそろ」に使います。間隔の目安は、前回からこの日数が過ぎると「そろそろ」。セット数は、その日までの7日間の目標の幅です。チェックした部位に目標を付けます。「全体」はその部位のすべての種目を、「横」「後ろ」のような下の部位は、その下の部位の種目だけを数えます。両方付けてもかまいません。
       </p>
       <div className="training-targets__row training-targets__legend" aria-hidden="true">
         <span>部位</span>
@@ -159,20 +157,11 @@ function TargetSettings({ apiFetch, catalog }: { apiFetch: ApiFetch; catalog: Ca
         <span>7日間のセット数</span>
       </div>
       {MAJOR_PARTS.map((m) => {
-        const keys = draft.split[m.id] ? SUB_PARTS.filter((p) => p.major === m.id && p.label !== "").map((p) => p.id) : [m.id];
+        const keys = targetKeysOf(m.id);
         return (
           <div key={m.id} className="training-targets__major">
             <div className="training-targets__head">
               <strong>{m.label}</strong>
-              <label className="training-settings__check">
-                <input
-                  type="checkbox"
-                  checked={draft.split[m.id]}
-                  disabled={busy}
-                  onChange={(e) => setDraft((d) => ({ ...d, split: { ...d.split, [m.id]: e.target.checked } }))}
-                />
-                下の部位ごと
-              </label>
             </div>
             <ul className="training-targets__rows">
               {keys.map((key) => {
