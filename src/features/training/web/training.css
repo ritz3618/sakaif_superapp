@@ -77,7 +77,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   gap: 10px;
-  padding: 12px 10px 12px 8px;
+  padding: 10px 10px 10px 8px;
   border-radius: var(--radius-lg);
   background: var(--training-hero-bg);
   color: var(--training-hero-text);
@@ -104,7 +104,7 @@
 .training-cal__head h2,
 .training-cal__title {
   margin: 0;
-  font-size: 26px;
+  font-size: 22px;
   font-weight: 800;
   line-height: 1.1;
   letter-spacing: 0.02em;
@@ -143,8 +143,8 @@
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px 2px;
-  margin-top: 8px;
-  padding-top: 6px;
+  margin-top: 6px;
+  padding-top: 4px;
   border-top: 1px solid var(--training-hero-line);
   text-align: center;
 }
@@ -194,35 +194,7 @@
   font-weight: 800;
 }
 
-.training-cal__days {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-  margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px dotted var(--training-hero-line);
-}
-
-.training-cal__days div {
-  display: flex;
-  align-items: baseline;
-  gap: 3px;
-  font-size: 11px;
-}
-
-.training-cal__days strong {
-  font-size: 24px;
-  font-weight: 800;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-
-.training-cal__total strong {
-  font-size: 16px;
-}
-
-/* ---- 負荷量の2枚(PR #94 で3枚から減らし、小さくした) ---- */
+/* ---- 右側: 負荷量(今週の枠と月の合計)と日数(PR #95) ---- */
 
 .training-loadcards {
   display: flex;
@@ -246,7 +218,7 @@
 
 .training-loadcard strong {
   display: block;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 800;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
@@ -288,6 +260,47 @@
 
 .training-weeks li:first-child .training-weeks__bar span {
   opacity: 1;
+}
+
+.training-loadcard__month {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px;
+  margin: 5px 0 0;
+  padding-top: 4px;
+  border-top: 1px dotted var(--training-hero-line);
+  font-size: 11px;
+}
+
+.training-loadcard__month b {
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.training-days {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: auto;
+  padding: 0 4px;
+}
+
+.training-days p {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 3px;
+  margin: 0;
+  font-size: 11px;
+}
+
+.training-days strong {
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---- ホームの今日の種目 ---- */

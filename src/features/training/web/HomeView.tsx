@@ -1,7 +1,8 @@
 /**
  * 筋トレ記録のホーム。
  * 並びは今のアプリ(筋トレMEMO)のホームと同じにする(ユーザー指定 2026-12-16。色は真似なくてよい)。
- * - 上の帯: 左に月のカレンダー(前後の月の日も薄く出す)と、その月とこれまでの日数。右に負荷量の3枚(7日間と週ごとの棒・その月・これまで)
+ * - 上の帯: 左に月のカレンダー(前後の月の日も薄く出す)。右に負荷量(今週・週ごとの棒・その月の合計)と、その月とこれまでの日数
+ *   (はじめは右に負荷量の3枚、日数はカレンダーの下だった。PR #94・#95 で今の形に)
  * - 上の帯を左右に払うと、月をめくる(2026-12-17 ユーザー依頼)。「負荷量 / 28日間」は、表示している月の負荷量に変えた(同じ日のユーザー依頼)
  * - 「今日のトレーニング追加」のボタン。下のその日を前の日にめくっているときは「12月16日(水)のトレーニングを登録」にして、その日に入れる
  *   (2026-12-17 ユーザー依頼)
@@ -14,6 +15,8 @@
  *   そのぶん、カレンダーは月の最後の日を含む週まで(翌月の2週目は出さない)、週ごとの負荷量は4週前まで(5週前をやめた)。
  *   今の期には何日目かも添える(「増量期 19週目(127日目)」)
  * 2026-12-18(PR #94。ユーザー依頼): 上の帯をコンパクトに。負荷量は「今週」と「その月」の2枚にし、「これまで」と「7日間」をやめた
+ * 2026-12-18(PR #95。ユーザー依頼): 月の負荷量は今週の枠の一番下に小さく(さぶろー換算なし)。月とこれまでの日数は右側へ移し、
+ *   「12月は 13日間」の書き方に。左はカレンダーだけにして、帯の高さを詰めた
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "../../../core/web/feature-api";
@@ -91,29 +94,18 @@ function Calendar({ state, featureId, onMonth }: { state: HomeState; featureId: 
           );
         })}
       </div>
-      <div className="training-cal__days">
-        <div>
-          <span>{m}月</span>
-          <strong>{state.monthDays}</strong>
-          <span>日</span>
-        </div>
-        <div className="training-cal__total">
-          <span>これまで</span>
-          <strong>{state.totalDays}</strong>
-          <span>日</span>
-        </div>
-      </div>
     </section>
   );
 }
 
 /**
- * 負荷量の2枚(PR #94。ユーザー依頼「今週と今月に。これまではいらない。今ほど大きくなくてよい」)。
- * 今週は日曜からの合計で、下に今週から4週前までの棒。もう1枚は表示している月。
+ * 右側(PR #95。ユーザー依頼): 負荷量は「今週」の1枚にし、週ごとの棒の下に表示している月の合計を小さく添える
+ * (月はさぶろー換算なし)。その下に、カレンダーの下にあった日数を移し、「12月は 13日間」のように日数と分かる書き方にする。
  */
 function Loads({ state }: { state: HomeState }) {
   const max = Math.max(1, ...state.weeks.map((w) => w.load));
   const week = state.weeks[0]?.load ?? 0;
+  const m = Number(state.month.slice(5));
   return (
     <div className="training-loadcards">
       <section className="training-loadcard">
@@ -130,12 +122,23 @@ function Loads({ state }: { state: HomeState }) {
             </li>
           ))}
         </ul>
+        <p className="training-loadcard__month">
+          <span>{m}月の合計</span>
+          <b>{tons(state.loadMonth)}</b>
+        </p>
       </section>
-      <section className="training-loadcard">
-        <h3>負荷量 / {Number(state.month.slice(5))}月</h3>
-        <strong>{tons(state.loadMonth)}</strong>
-        <small className="training-loadcard__sub">{saburoLabel(state.loadMonth, state.saburoKg)}</small>
-      </section>
+      <div className="training-days">
+        <p>
+          <span>{m}月は</span>
+          <strong>{state.monthDays}</strong>
+          <span>日間</span>
+        </p>
+        <p>
+          <span>これまで</span>
+          <strong>{state.totalDays}</strong>
+          <span>日間</span>
+        </p>
+      </div>
     </div>
   );
 }
