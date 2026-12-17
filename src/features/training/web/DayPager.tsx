@@ -105,14 +105,18 @@ export function DayPager({
   today,
   catalog,
   swipeRoot,
+  onDate,
 }: {
   apiFetch: ApiFetch;
   featureId: string;
   today: string;
   catalog: Catalog;
   swipeRoot: RefObject<HTMLElement | null>;
+  /** 出している日が変わったとき(ホームの「トレーニング追加」をその日にする) */
+  onDate?(date: string): void;
 }) {
   const [date, setDate] = useState(today);
+  useEffect(() => onDate?.(date), [date, onDate]);
   const [days, setDays] = useState<Map<string, DayState>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const page = useRef<HTMLElement>(null);

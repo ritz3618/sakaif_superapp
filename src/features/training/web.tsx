@@ -46,6 +46,6 @@ export default function TrainingScreen({ apiFetch, feature, subPath }: FeatureSc
   if (!date) return <HomeView apiFetch={apiFetch} featureId={feature.id} />;
   if (isAdd) return <AddExerciseView apiFetch={apiFetch} featureId={feature.id} date={date} />;
   if (isSelect) return <SelectView apiFetch={apiFetch} featureId={feature.id} date={date} />;
-  if (exerciseId) return <ExerciseView key={`${date}/${exerciseId}`} apiFetch={apiFetch} date={date} exerciseId={exerciseId} />;
+  if (exerciseId) return <ExerciseView key={`${date}/${exerciseId}`} apiFetch={apiFetch} date={date} today={jstDate(new Date())} exerciseId={exerciseId} />;
   return <DayView apiFetch={apiFetch} featureId={feature.id} date={date} today={jstDate(new Date())} />;
 }

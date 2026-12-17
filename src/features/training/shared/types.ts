@@ -74,6 +74,10 @@ export interface SelectState {
   date: string;
   /** 種目ごとの、最後に回数を入れた時刻 */
   lastDoneAt: Record<string, string>;
+  /** 種目ごとの、この日までで最後にやった日(部位の充電メーター) */
+  lastDates: Record<string, string>;
+  /** 種目ごとの、この日までの7日間のセット数(部位の充電メーター。0 の種目は入れない) */
+  weekSets: Record<string, number>;
 }
 
 export interface MaxRecord {
@@ -95,6 +99,8 @@ export interface ExerciseState {
   max: { weight: MaxRecord | null; reps: MaxRecord | null; oneRm: MaxRecord | null };
   /** この日より前の推定1RM のいちばん大きい値(今日の勝ち条件に使う) */
   prevBest: number | null;
+  /** 推定1RM の推移(この日までの日ごとの最大。古い順) */
+  trend: { date: string; oneRm: number }[];
   /** この日の負荷量の計算に使う体重(分からなければ空) */
   bodyKg: number | null;
   restAlert: RestAlert;

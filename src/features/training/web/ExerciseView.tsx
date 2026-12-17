@@ -11,6 +11,7 @@
  * - 前回の記録の下に「今日の勝ち条件」(前回超え・自己ベスト更新)。満たしたら ✓
  * - 🏆 に RM の早見表(自己ベストの1RM から、何回なら何kg か)
  * - 休憩の秒数のボタンは設定で変えられる
+ * - 一番下に推定1RM の推移のグラフ(段階4)
  */
 import { useEffect, useRef, useState } from "react";
 import { estimate1RM, liftedWeight, weightForReps, winProgress, winTarget } from "../shared/calc";
@@ -20,6 +21,7 @@ import { clock, dateLabel, kg } from "./format";
 import { sendCatalogChange, useCatalog } from "./catalog";
 import { PartSelect } from "./PartSelect";
 import { startRest, stopRest, subscribeRest, type RestState } from "./rest-alert";
+import { TrendChart } from "./TrendChart";
 
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -246,7 +248,7 @@ function RmTable({ oneRm, exercise, bodyKg }: { oneRm: number; exercise: Exercis
 }
 
 /** 今日の勝ち条件(段階3。メモの決定「前回 70.5kg×12 → 13回で更新」) */
-function WinPanel({ state, exercise }: { state: ExerciseState; exercise: Exercise }) {
+function WinPanel({ state, exercise, today }: { state: ExerciseState; exercise: Exercise; today: string }) {
   if (!state.last) return null;
   const target = winTarget(exercise, state.last.sets, state.prevBest);
   if (!target) return null;
@@ -265,8 +267,9 @@ function WinPanel({ state, exercise }: { state: ExerciseState; exercise: Exercis
     if (target.beatBestWeight !== null && target.beatBestWeight !== target.top.weight) bestParts.push(`${kg(target.beatBestWeight)}kg × ${target.top.reps}回`);
   }
   return (
-    <section className="training-win" aria-label="今日の勝ち条件">
-      <h3>今日の勝ち条件</h3>
+    <section className="training-win" aria-label="勝ち条件">
+      {/* 前の日を開いたときは、その日の勝ち条件(その日より前の記録と比べる。2026-12-17) */}
+      <h3>{state.date === today ? "今日" : `${Number(state.date.slice(5, 7))}月${Number(state.date.slice(8))}日`}の勝ち条件</h3>
       <p className={done.last ? "training-win__row training-win__row--done" : "training-win__row"}>
         <span className="training-win__label">前回超え</span>
         <strong>{lastLine}</strong>
@@ -321,7 +324,7 @@ function PartEditor({ apiFetch, exercise, onDone }: { apiFetch: ApiFetch; exerci
   );
 }
 
-export function ExerciseView({ apiFetch, date, exerciseId }: { apiFetch: ApiFetch; date: string; exerciseId: string }) {
+export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: ApiFetch; date: string; today: string; exerciseId: string }) {
   const { catalog, error: catalogError } = useCatalog(apiFetch);
   const exercise = catalog?.find(exerciseId);
   const [state, setState] = useState<ExerciseState | null>(null);
@@ -405,7 +408,7 @@ export function ExerciseView({ apiFetch, date, exerciseId }: { apiFetch: ApiFetc
           )}
         </section>
       )}
-      <WinPanel state={state} exercise={exercise} />
+      <WinPanel state={state} exercise={exercise} today={today} />
       {error && <p className="message message--error">{error}</p>}
       <ul className="training-sets">
         {state.sets.map((s) => (
@@ -424,6 +427,7 @@ export function ExerciseView({ apiFetch, date, exerciseId }: { apiFetch: ApiFetc
       <button type="button" className="training-addset" onClick={addSet}>
         ＋ セットを追加
       </button>
+      <TrendChart points={state.trend} date={date} />
     </div>
   );
 }

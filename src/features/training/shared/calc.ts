@@ -93,6 +93,19 @@ export function weightForReps(oneRm: number, reps: number): number {
   return reps <= 1 ? oneRm : oneRm / (1 + reps / 40);
 }
 
+/** 推定1RM の推移(段階4): 日ごとの、そのセットの推定1RM のいちばん大きい値(12回以下のセットから。古い順) */
+export function oneRmTrend(
+  exercise: { method: RecordMethod; bodyFactor?: number },
+  sets: readonly { date: string; weight: number | null; reps: number | null; bodyKg: number | null }[],
+): { date: string; oneRm: number }[] {
+  const best = new Map<string, number>();
+  for (const s of sets) {
+    const rm = setOneRm(exercise, s);
+    if (rm !== null && rm > (best.get(s.date) ?? 0)) best.set(s.date, rm);
+  }
+  return [...best].sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, oneRm]) => ({ date, oneRm }));
+}
+
 // ---- 今日の勝ち条件(段階3。メモの決定「前回 70.5kg×12 → 13回で更新」) ----
 
 type WinSet = { weight: number | null; reps: number | null; bodyKg: number | null };
