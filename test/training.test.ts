@@ -411,17 +411,26 @@ describe("筋トレ記録", () => {
     expect(continueLabel("2026-12-16")).toBe("＋ 12月16日(水)のトレーニングを続ける");
   });
 
-  it("RIR: 回数を入れたセットに 0〜3。回数を消すと消える。誤った値は受け付けない", async () => {
+  it("RIR: メインのセットは回数を入れると 0(PR #98)。0〜3 に変えられ、回数を消すと消える。誤った値は受け付けない", async () => {
     const { api } = await setup();
     let s = await api<ExerciseState>("/sets", "POST", { date: "2026-12-10", exerciseId: "bench_press", weight: 60, reps: 10 });
     const id = s.sets[0]!.id;
-    expect(s.sets[0]!.rir).toBeNull();
+    expect(s.sets[0]!.rir).toBe(0);
+    // 予定のセット(回数なし)は空で、回数を入れたら 0
+    s = await api<ExerciseState>("/sets", "POST", { date: "2026-12-10", exerciseId: "bench_press", weight: 60, reps: null });
+    expect(s.sets[1]!.rir).toBeNull();
+    s = await api<ExerciseState>(`/sets/${s.sets[1]!.id}`, "PATCH", { reps: 8 });
+    expect(s.sets[1]!.rir).toBe(0);
     s = await api<ExerciseState>(`/sets/${id}`, "PATCH", { rir: 2 });
     expect(s.sets[0]!.rir).toBe(2);
     await expect(api(`/sets/${id}`, "PATCH", { rir: 4 })).rejects.toThrow("400");
     await expect(api(`/sets/${id}`, "PATCH", { rir: 1.5 })).rejects.toThrow("400");
     s = await api<ExerciseState>(`/sets/${id}`, "PATCH", { reps: null });
     expect(s.sets[0]!.rir).toBeNull();
+    // 直した RIR は、重さを変えても残る
+    s = await api<ExerciseState>(`/sets/${s.sets[1]!.id}`, "PATCH", { rir: 2 });
+    s = await api<ExerciseState>(`/sets/${s.sets[1]!.id}`, "PATCH", { weight: 62.5 });
+    expect(s.sets[1]!.rir).toBe(2);
   });
 
   it("アップ・ドロップとメモ(PR #96): セット数に数えず、負荷量には入れる。RIR は付けない。コピーは種類を引き継ぐ", async () => {
@@ -465,15 +474,29 @@ describe("筋トレ記録", () => {
     await expect(api(`/sets/${drop.id}`, "PATCH", { memo: "あ".repeat(101) })).rejects.toThrow("400");
     await expect(api(`/sets/${drop.id}`, "PATCH", { memo: 3 })).rejects.toThrow("400");
 
-    // 前回のコピーは、アップとドロップの並びを引き継ぎ、メモは引き継がない
+    // 前回のコピーは、重さ・アップとドロップの並び・メモ(PR #98)を記録に残す。回数は空
     await api(`/sets/${drop.id}`, "PATCH", { memo: "限界まで" });
     const copied = await api<ExerciseState>("/copy", "POST", { date: today, exerciseId: "bench_press" });
-    expect(copied.sets.map((x) => [x.kind, x.weight, x.memo])).toEqual([
-      ["up", 40, null],
-      [null, 80, null],
-      [null, 80, null],
-      ["drop", 60, null],
+    expect(copied.sets.map((x) => [x.kind, x.weight, x.reps, x.memo])).toEqual([
+      ["up", 40, null, null],
+      [null, 80, null, null],
+      [null, 80, null, null],
+      ["drop", 60, null, "限界まで"],
     ]);
+  });
+
+  it("種目の共通のメモ(PR #98): 日をまたいで同じ。空で消える。長すぎると 400", async () => {
+    const { api } = await setup();
+    let s = await api<ExerciseState>("/exercise/2026-12-10/lat_pulldown");
+    expect(s.note).toBeNull();
+    s = await api<ExerciseState>("/note", "PUT", { date: "2026-12-10", exerciseId: "lat_pulldown", note: "  シート 4\r\nパッドは太もも  " });
+    expect(s.note).toBe("シート 4\nパッドは太もも");
+    expect((await api<ExerciseState>("/exercise/2026-12-17/lat_pulldown")).note).toBe("シート 4\nパッドは太もも");
+    expect((await api<ExerciseState>("/exercise/2026-12-17/bench_press")).note).toBeNull();
+    await expect(api("/note", "PUT", { date: "2026-12-10", exerciseId: "lat_pulldown", note: "あ".repeat(201) })).rejects.toThrow("400");
+    await expect(api("/note", "PUT", { date: "2026-12-10", exerciseId: "nothing", note: "x" })).rejects.toThrow("400");
+    s = await api<ExerciseState>("/note", "PUT", { date: "2026-12-10", exerciseId: "lat_pulldown", note: " " });
+    expect(s.note).toBeNull();
   });
 
   it("推奨セット数(PR #97): 記録が少なければ、いつものセット数。アップとドロップは数えない。知らない種目は 404", async () => {

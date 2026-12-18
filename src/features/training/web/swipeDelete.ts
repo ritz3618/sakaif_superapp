@@ -3,6 +3,8 @@
  * - 左へ払うと、行が指について動き、右に赤い「削除」が出る。少し払って離すと「削除」が出たまま止まり、押すと消す
  * - 行の幅の半分を超えて払って離すと、そのまま消す(超えたところで「削除」が広がって知らせる)
  * - 開いている行は、行のどこかを押すか、ほかの行を払うと閉じる
+ * - onRight があれば、反対(右)へも払える。行の幅の半分を超えて払って離すと onRight を呼び、元に戻る
+ *   (PR #98。あと何回のボタンを出す。ユーザー依頼)
  * 縦に動かしたときは何もしない(画面のスクロールに任せる。行に touch-action: pan-y)。
  */
 import { useEffect, useRef, type RefObject } from "react";
@@ -20,6 +22,8 @@ export interface SwipeDeleteOptions {
   onOpen(): void;
   onClose(): void;
   onDelete(): void;
+  /** 右へ最後まで払ったとき(無ければ右へは払えない) */
+  onRight?: () => void;
 }
 
 function moveTo(el: HTMLElement, x: number, animate: boolean): void {
@@ -29,7 +33,7 @@ function moveTo(el: HTMLElement, x: number, animate: boolean): void {
 
 /**
  * slide は指について動く行の中身。その親(行)に「削除」のボタンを置く。
- * 払っている間、親に data-swipe="full"(そのまま消す距離を超えた)を付ける(見た目は CSS)。
+ * 払っている間、親に data-swipe を付ける(見た目は CSS): "left"・"full"(そのまま消す距離を超えた)・"right"・"right-full"。
  */
 export function useSwipeDelete(slide: RefObject<HTMLElement | null>, options: SwipeDeleteOptions): void {
   const opts = useRef(options);
@@ -52,6 +56,11 @@ export function useSwipeDelete(slide: RefObject<HTMLElement | null>, options: Sw
 
     const setFull = (full: boolean) => {
       if (row) row.dataset.swipe = full ? "full" : "";
+    };
+    const mark = (x: number) => {
+      if (!row) return;
+      const over = Math.abs(x) > el.offsetWidth * FULL_RATIO;
+      row.dataset.swipe = x > 0 ? (over ? "right-full" : "right") : x < 0 ? (over ? "full" : "left") : "";
     };
     const finish = () => {
       start = null;
@@ -82,9 +91,9 @@ export function useSwipeDelete(slide: RefObject<HTMLElement | null>, options: Sw
         }
       }
       e.preventDefault();
-      dx = Math.min(0, start.base + mx);
+      dx = opts.current.onRight ? Math.min(el.offsetWidth, start.base + mx) : Math.min(0, start.base + mx);
       moveTo(el, dx, false);
-      setFull(-dx > el.offsetWidth * FULL_RATIO);
+      mark(dx);
     };
     const up = (e: PointerEvent) => {
       if (!start || e.pointerId !== start.id) return;
@@ -93,6 +102,15 @@ export function useSwipeDelete(slide: RefObject<HTMLElement | null>, options: Sw
       if (!swiped) return;
       swallowClick = true;
       const width = el.offsetWidth;
+      if (dx > 0) {
+        // 右へ払った: 最後まで払ったら onRight。どちらでも元に戻る(戻りきるまで右の色のまま)
+        if (row) row.dataset.swipe = "right";
+        if (dx > width * FULL_RATIO) opts.current.onRight?.();
+        moveTo(el, 0, true);
+        if (opts.current.open) opts.current.onClose();
+        window.setTimeout(() => setFull(false), MOVE_MS);
+        return;
+      }
       if (-dx > width * FULL_RATIO) {
         if (row) row.dataset.swipe = "full";
         moveTo(el, -width, true);

@@ -359,7 +359,7 @@ export async function buildExercise(
   exercise: Exercise,
   pendingTag: string | null = null,
 ): Promise<ExerciseState> {
-  const [dayRows, history, rest, body] = await Promise.all([
+  const [dayRows, history, rest, body, note] = await Promise.all([
     setsOfDay(ctx, cat, date),
     ctx.db
       .prepare(`SELECT ${COLUMNS} FROM training_sets WHERE user_id = ? AND exercise_id = ? AND reps IS NOT NULL ORDER BY date, seq`)
@@ -367,6 +367,7 @@ export async function buildExercise(
       .all<SetRow>(),
     restSettingsOf(ctx),
     isBodyweight(exercise) ? bodyWeightFor(ctx, date) : Promise.resolve(null),
+    exerciseNote(ctx, exercise.id),
   ]);
   const own = dayRows.filter((r) => r.exercise_id === exercise.id).sort((a, b) => a.seq - b.seq);
   // その日のタグ(セットが無ければ、画面で選んだだけのタグ)。タグがあれば、同じタグの記録どうしで比べる(2026-12-17)
@@ -392,7 +393,31 @@ export async function buildExercise(
     bodyKg: body?.kg ?? null,
     restAlert: rest.restAlert,
     timerButtons: rest.timerButtons,
+    note,
   };
+}
+
+/** 種目の共通のメモ(PR #98。training_prefs の kind 'note'、key は種目の ID) */
+async function exerciseNote(ctx: FeatureRequestContext, exerciseId: string): Promise<string | null> {
+  const row = await ctx.db
+    .prepare("SELECT value FROM training_prefs WHERE user_id = ? AND kind = 'note' AND key = ?")
+    .bind(ctx.user.id, exerciseId)
+    .first<{ value: string }>();
+  return row?.value || null;
+}
+
+/** 種目の共通のメモを保存する(空なら消す) */
+export async function setExerciseNote(ctx: FeatureRequestContext, exerciseId: string, note: string | null): Promise<void> {
+  if (note === null) {
+    await ctx.db.prepare("DELETE FROM training_prefs WHERE user_id = ? AND kind = 'note' AND key = ?").bind(ctx.user.id, exerciseId).run();
+    return;
+  }
+  await ctx.db
+    .prepare(
+      "INSERT INTO training_prefs (user_id, kind, key, value, updated_at) VALUES (?, 'note', ?, ?, ?) ON CONFLICT (user_id, kind, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(ctx.user.id, exerciseId, note, nowIso())
+    .run();
 }
 
 /** この種目で使ったタグ(新しく使った順) */
@@ -442,7 +467,7 @@ export interface SetInputBody {
   rir?: number | null;
   /** セットの種類(アップ・ドロップ。PR #96)。空はふつうのセット */
   kind?: SetKind | null;
-  /** セットのメモ(PR #96)。直すときだけ */
+  /** セットのメモ(PR #96)。前回のコピー(PR #98)と直すときだけ */
   memo?: string | null;
 }
 
@@ -452,7 +477,7 @@ export async function addSet(ctx: FeatureRequestContext, date: string, exercise:
   const now = nowIso();
   await ctx.db
     .prepare(
-      "INSERT INTO training_sets (user_id, date, exercise_id, seq, weight, reps, body_kg, body_date, load, rest_seconds, done_at, tag, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO training_sets (user_id, date, exercise_id, seq, weight, reps, body_kg, body_date, load, rest_seconds, done_at, tag, kind, memo, rir, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(
       ctx.user.id,
@@ -468,6 +493,9 @@ export async function addSet(ctx: FeatureRequestContext, date: string, exercise:
       input.reps !== null ? now : null,
       next.seq > 1 ? next.tag : tag,
       input.kind ?? null,
+      input.memo ?? null,
+      // メインのセットは基本限界までやるので、回数が入ったら RIR を 0 にする(PR #98。ユーザー決定)
+      input.reps !== null && !input.kind ? (input.rir ?? 0) : null,
       now,
       now,
     )
@@ -489,8 +517,10 @@ export async function updateSet(ctx: FeatureRequestContext, exercise: Exercise, 
   const doneAt = reps === null ? null : row.done_at ?? nowIso();
   const kind = patch.kind !== undefined ? patch.kind : kindOf(row.kind);
   const memo = patch.memo !== undefined ? patch.memo : row.memo;
-  // 回数を消したら RIR も消す(予定のセットに RIR は無い)。アップとドロップにも RIR は付けない(きついセットに数えないため。PR #96)
-  const rir = reps === null || kind !== null ? null : patch.rir !== undefined ? patch.rir : row.rir;
+  // 回数を消したら RIR も消す(予定のセットに RIR は無い)。アップとドロップには RIR が無い(PR #96・#98)。
+  // メインのセットは基本限界までやるので、回数が入ったとき(とアップ・ドロップから戻したとき)は RIR を 0 にする(PR #98。ユーザー決定)
+  const rir =
+    reps === null || kind !== null ? null : patch.rir !== undefined ? patch.rir : (row.rir ?? 0);
   await ctx.db
     .prepare("UPDATE training_sets SET weight = ?, reps = ?, load = ?, rest_seconds = ?, done_at = ?, rir = ?, kind = ?, memo = ?, updated_at = ? WHERE id = ? AND user_id = ?")
     .bind(weight, reps, computeLoad(exercise, weight, reps, row.body_kg), restSeconds, doneAt, rir, kind, memo, nowIso(), row.id, ctx.user.id)
@@ -502,7 +532,8 @@ export async function deleteSet(ctx: FeatureRequestContext, id: number): Promise
 }
 
 /**
- * 前回の記録をコピーする(メモの決定: 重さまで。回数は空のままにし、画面で前回の回数を薄く出す)。
+ * 前回の記録をコピーする(メモの決定: 重さまで。回数は空のままにし、画面で前回の回数と RM を薄く出す)。
+ * セットの数・アップとドロップ(PR #96)・メモ(PR #98。ユーザー決定)も、そのまま記録に残す。
  * その日にこの種目のセットがあれば、何もしない。
  */
 export async function copyLast(ctx: FeatureRequestContext, cat: Catalog, date: string, exercise: Exercise, pendingTag: string | null = null): Promise<void> {
@@ -510,8 +541,8 @@ export async function copyLast(ctx: FeatureRequestContext, cat: Catalog, date: s
   if (state.sets.length > 0 || !state.last) return;
   // タグを選んでいなければ前回のタグを、選んでいればそのタグを引き継ぐ
   const tag = state.tag ?? state.last.sets[0]?.tag ?? null;
-  // アップとドロップの並びも引き継ぐ(PR #96)。メモは引き継がない
-  for (const s of state.last.sets) await addSet(ctx, date, exercise, { weight: s.weight, reps: null, restSeconds: null, kind: s.kind }, tag);
+  // 重さまで入れる。回数は空のまま(画面で薄く出す)。アップとドロップの並び(PR #96)とメモ(PR #98)はそのまま記録に残す
+  for (const s of state.last.sets) await addSet(ctx, date, exercise, { weight: s.weight, reps: null, restSeconds: null, kind: s.kind, memo: s.memo }, tag);
 }
 
 // ---- 本人の種目の一覧(本人が足した種目・部位の変更・出さない部位) ----

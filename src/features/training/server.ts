@@ -5,7 +5,7 @@
  *   POST /sets、PATCH /sets/:id、DELETE /sets/:id、POST /copy(前回のコピー)。セットには種類(kind: up・drop)とメモ(memo)も送れる(PR #96)
  *   POST /rest(休憩の終わりの通知を予約)、DELETE /rest(取り消す)
  *   GET /catalog(本人の種目の一覧)、POST /exercises・PATCH /exercises/:id・DELETE /exercises/:id(本人が足す種目)、
- *   PUT /parts/:exerciseId(種目の部位を変える)、PUT /grouped(下の部位で区切って出す上の部位)、PUT /targets(部位の目標)
+ *   PUT /note(種目の共通のメモ。PR #98)、PUT /parts/:exerciseId(種目の部位を変える)、PUT /grouped(下の部位で区切って出す上の部位)、PUT /targets(部位の目標)
  *   POST /import(今のアプリの過去の記録の取り込み。reset: true で、前に取り込んだ分を消してから)
  * セットを足す・直す・消すと、その日の時間とメッツを共通データに書く(サカミルが消費カロリーに使う)。
  * 種目の部位を変えると、その種目をやった日を書き直す。数え方の版(ENERGY_VERSION)が変わったら、ホームを開いたときにすべての日を書き直す。
@@ -30,7 +30,7 @@ import { isPhaseKind } from "./shared/analysis";
 import { cancelFeatureTimer, defineFeatureServer, featureContext, jstDate, scheduleFeatureTimer } from "../../core/server/feature-api";
 import { messages } from "./messages";
 import { CUSTOM_NAME_MAX, findBuiltinExercise, isMajorPart, isRecordMethod, parsePartKey, parseTargetOverrides, SHOWN_MAX_PER_PART, type MajorPartId } from "./shared/exercises";
-import { SET_KINDS, SET_MEMO_MAX, type ImportDay, type SetKind } from "./shared/types";
+import { EXERCISE_NOTE_MAX, SET_KINDS, SET_MEMO_MAX, type ImportDay, type SetKind } from "./shared/types";
 import {
   addCustomExercise,
   addSet,
@@ -62,6 +62,7 @@ import {
   type SetInputBody,
   cleanTag,
   setDayTag,
+  setExerciseNote,
   TAG_MAX,
 } from "./server/service";
 
@@ -275,6 +276,20 @@ export default defineFeatureServer({
       const tag = cleanTag(c.req.query("tag") ?? null);
       if (!DATE.test(date) || !exercise || tag === undefined) return c.json({ error: "日付か種目が違います" }, 400);
       return c.json(await buildExercise(ctx, cat, date, exercise, tag));
+    });
+
+    // 種目の共通のメモ(PR #98)。空なら消す
+    app.put("/note", async (c) => {
+      const ctx = featureContext(c);
+      const cat = await loadCatalog(ctx);
+      const b = await body(c);
+      const exercise = cat.find(String(b.exerciseId ?? ""));
+      const date = String(b.date ?? "");
+      if (!exercise || !DATE.test(date) || (b.note !== null && typeof b.note !== "string")) return c.json({ error: "入力が違います" }, 400);
+      const note = typeof b.note === "string" ? b.note.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ").trim() : "";
+      if ([...note].length > EXERCISE_NOTE_MAX) return c.json({ error: `メモは${EXERCISE_NOTE_MAX}文字までです` }, 400);
+      await setExerciseNote(ctx, exercise.id, note === "" ? null : note);
+      return c.json(await buildExercise(ctx, cat, date, exercise, cleanTag(b.tag ?? null) ?? null));
     });
 
     // 種目の推奨セット数(PR #97)。記録の画面のいちばん下に出す

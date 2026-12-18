@@ -882,9 +882,10 @@
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: 1.4em minmax(0, 1fr) minmax(0, 0.9fr) 4.2em 3.6em;
+  /* 番号・重さ・回数・休憩。2行目はアップとドロップとメモ・RM(PR #98) */
+  grid-template-columns: 1.4em minmax(0, 1fr) minmax(0, 1fr) 3.6em;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   padding: 6px 8px;
   background: var(--surface);
   touch-action: pan-y;
@@ -920,38 +921,121 @@
   text-align: center;
 }
 
-.training-set__field {
+/* 入力欄: 左にコピー(⤵)、中に × (中身だけ消す)。今のアプリと同じ形(PR #98) */
+.training-field {
   display: flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
 }
 
-.training-set__field input {
+[data-feature="training"] .training-field__copy {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--training-accent-ink);
+  color: var(--surface);
+  font-size: 14px;
+  line-height: 1;
+}
+
+[data-feature="training"] .training-field__copy:disabled {
+  opacity: 0.25;
+}
+
+.training-field__input {
+  flex: 1;
   width: 100%;
   min-width: 0;
   min-height: 40px;
+  padding: 0 2px;
   font-size: 18px;
   text-align: right;
   border: none;
   border-bottom: 1px solid var(--border);
+  border-radius: 0;
   background: transparent;
   color: var(--text);
 }
 
-.training-set__field input::placeholder {
+.training-field__input--memo {
+  min-height: 30px;
+  font-size: 16px;
+  text-align: left;
+  border-bottom-style: dashed;
+}
+
+.training-field__input::placeholder {
   color: var(--muted);
   opacity: 0.6;
 }
 
-.training-set__field span {
+[data-feature="training"] .training-field__clear {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--border);
+  color: var(--surface);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.training-field__unit {
+  flex: none;
   font-size: var(--font-xs);
   color: var(--muted);
 }
 
 .training-set__rm {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
   font-size: var(--font-xs);
   color: var(--muted);
-  text-align: right;
+  white-space: nowrap;
+}
+
+/* 回数が空のときの、前回の回数での RM(薄く。PR #98) */
+.training-set__rm--hint {
+  opacity: 0.5;
+}
+
+/* 右へ払っているとき: 行の下を色に変え、左に「あと何回」(PR #98) */
+.training-set[data-swipe="right"],
+.training-set[data-swipe="right-full"] {
+  background: var(--training-accent);
+}
+
+.training-set__rirhint {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  display: none;
+  align-items: center;
+  padding-left: 14px;
+  color: var(--training-on-accent);
+  font-weight: 700;
+  font-size: var(--font-sm);
+}
+
+.training-set[data-swipe="right"] .training-set__rirhint,
+.training-set[data-swipe="right-full"] .training-set__rirhint {
+  display: flex;
+}
+
+.training-set[data-swipe="right"] .training-set__delete,
+.training-set[data-swipe="right-full"] .training-set__delete {
+  display: none;
 }
 
 [data-feature="training"] .training-set__rest {
@@ -980,7 +1064,7 @@
 }
 
 .training-set__extra {
-  grid-column: 2 / -1;
+  grid-column: 2 / 4;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -990,7 +1074,7 @@
 .training-kind {
   flex: none;
   min-height: 28px;
-  padding: 0 10px;
+  padding: 0 6px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface);
@@ -1007,23 +1091,6 @@
 
 .training-kind:disabled {
   opacity: 0.35;
-}
-
-.training-set__memo {
-  flex: 1;
-  min-width: 0;
-  min-height: 30px;
-  padding: 0 4px;
-  border: none;
-  border-bottom: 1px dashed var(--border);
-  background: transparent;
-  color: var(--text);
-  font-size: 16px;
-}
-
-.training-set__memo::placeholder {
-  color: var(--muted);
-  opacity: 0.6;
 }
 
 /* ---- 部位の2階層(2026-12-16) ---- */
@@ -2216,4 +2283,68 @@
 .training-recommend__best td {
   font-weight: 800;
   color: var(--training-accent-ink);
+}
+
+/* あと何回を閉じる・種目の共通のメモ(PR #98) */
+[data-feature="training"] .training-rir__close {
+  margin-left: auto;
+  min-height: 30px;
+  padding: 0 8px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: var(--font-xs);
+}
+
+[data-feature="training"] .training-note {
+  max-width: 100%;
+  min-height: 30px;
+  padding: 2px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--font-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-feature="training"] .training-note--has {
+  flex: 1 1 8em;
+  min-width: 0;
+  border-style: solid;
+  color: var(--text);
+  text-align: left;
+}
+
+.training-noteeditor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.training-noteeditor textarea {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  resize: vertical;
+}
+
+.training-noteeditor__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.training-noteeditor__actions span {
+  flex: 1;
+  font-size: var(--font-xs);
+  color: var(--muted);
 }
