@@ -695,10 +695,11 @@
   margin: 4px 0;
 }
 
+/* 下へスクロールしても、共通ヘッダーの下に残す(PR #97。top: 0 だとヘッダーの裏に隠れていた) */
 .training-restbar {
   position: sticky;
-  top: 0;
-  z-index: 2;
+  top: var(--header-h);
+  z-index: 5;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -869,17 +870,48 @@
   gap: 6px;
 }
 
+/* セットの行。中身(__slide)を左へ払うと、下の「削除」が出る(PR #97。× のボタンはやめた) */
 .training-set {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: #d93a32;
+}
+
+.training-set__slide {
+  position: relative;
+  z-index: 1;
   display: grid;
-  grid-template-columns: 1.4em minmax(0, 1fr) minmax(0, 0.9fr) 4.2em 3.6em 2.4em;
+  grid-template-columns: 1.4em minmax(0, 1fr) minmax(0, 0.9fr) 4.2em 3.6em;
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
-  border-radius: var(--radius-md);
   background: var(--surface);
+  touch-action: pan-y;
 }
 
-.training-set--done {
+[data-feature="training"] .training-set__delete {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 84px;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: #fff;
+  font-weight: 700;
+  transition: width 150ms ease-out;
+}
+
+/* そのまま消す距離を超えたら、「削除」を行いっぱいに広げて知らせる */
+.training-set[data-swipe="full"] .training-set__delete {
+  width: 100%;
+}
+
+.training-set--done .training-set__slide {
   box-shadow: inset 3px 0 0 var(--training-accent-ink);
 }
 
@@ -930,11 +962,6 @@
   color: var(--training-on-accent);
 }
 
-[data-feature="training"] .training-set__delete {
-  padding: 0;
-  border-color: var(--border);
-  color: var(--muted);
-}
 
 /* アップ・ドロップとメモ(PR #96)。ドロップは直前のセットに付くので、右に寄せて上の行に寄せる */
 .training-set--up .training-set__no,
@@ -943,8 +970,8 @@
   color: var(--muted);
 }
 
-.training-set--up {
-  background: var(--training-accent-soft);
+.training-set--up .training-set__slide {
+  background: linear-gradient(var(--training-accent-soft), var(--training-accent-soft)), var(--surface);
 }
 
 .training-set--drop {
@@ -2105,4 +2132,88 @@
 .training-charge--home .training-charge__name small {
   color: var(--muted);
   font-size: 0.75rem;
+}
+
+/* 推奨セット数(PR #97) */
+.training-recommend {
+  margin-top: 12px;
+  padding: 10px 14px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border-left: 4px solid var(--training-accent);
+}
+
+.training-recommend__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.training-recommend__head h3 {
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.training-recommend__head strong {
+  font-size: 26px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--training-accent-ink);
+}
+
+.training-recommend__head strong small {
+  margin-left: 2px;
+  font-size: var(--font-sm);
+  font-weight: 700;
+}
+
+.training-recommend__today {
+  margin-left: auto;
+  font-size: var(--font-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.training-recommend__why,
+.training-recommend__usual,
+.training-recommend__note {
+  margin: 6px 0 0;
+  font-size: var(--font-xs);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.training-recommend__why {
+  color: var(--text);
+}
+
+.training-recommend__table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: var(--font-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.training-recommend__table th {
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: var(--muted);
+  text-align: right;
+}
+
+.training-recommend__table th:first-child,
+.training-recommend__table td:first-child {
+  text-align: left;
+}
+
+.training-recommend__table td {
+  padding: 3px 0;
+  border-top: 1px solid var(--border);
+  text-align: right;
+}
+
+.training-recommend__best td {
+  font-weight: 800;
+  color: var(--training-accent-ink);
 }

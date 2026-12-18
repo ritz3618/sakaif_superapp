@@ -554,3 +554,68 @@ describe("分析のセット(PR #96)", () => {
     expect(sets).toHaveLength(1);
   });
 });
+
+describe("推奨セット数(PR #97)", () => {
+  // 架空のデータ: 4週ごとに1回のセット数を変え、次の4週の伸びが 4セットのときに大きくなるようにする
+  const find = (id: string) => findExercise(id);
+  const today = "2026-12-18";
+  const blockSets = (start: string, perSession: number, weight: number) => {
+    const out = [];
+    for (let d = 0; d < 28; d += 7) for (let i = 0; i < perSession; i++) out.push({ date: shift(start, d), exerciseId: "bench_press", weight, reps: 8, bodyKg: null, rir: null });
+    return out;
+  };
+  const shift = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+  // 先週の土曜で終わる4週から前へ、7つの4週。4セットの次の4週は +5kg、3セットの次は +1kg
+  const history = async (per: number[], incs?: number[]) => {
+    const { sundayOf, shiftDate } = await import("../src/features/training/shared/analysis");
+    const end = sundayOf(today);
+    const starts = Array.from({ length: 7 }, (_, i) => shiftDate(end, -28 * (7 - i)));
+    let w = 80;
+    const sets = starts.flatMap((s, i) => {
+      const out = blockSets(s, per[i]!, w);
+      w += incs ? incs[i]! : per[i] === 4 ? 5 : 1;
+      return out;
+    });
+    return { sets, starts };
+  };
+
+  it("時期の差をならした伸びが、いつものセット数より 1%の点以上大きいセット数を勧める。差が小さければ、いつものセット数", async () => {
+    const { recommendSets } = await import("../src/features/training/shared/analysis");
+    // いつも(直近8週)は 3セット。4セットの時期のほうが伸びた
+    const { sets } = await history([4, 3, 4, 3, 4, 3, 3]);
+    const rec = recommendSets(find, sets, today, [], []);
+    expect(rec).toMatchObject({ basis: "growth", sets: 4, usual: 3 });
+    expect(rec.buckets.map((b) => [b.sets, b.blocks])).toEqual([
+      [3, 3],
+      [4, 3],
+    ]);
+
+    // いつもが 4セットで、4セットがいちばん伸びた → いつものセット数(close)
+    const { sets: sets2, starts } = await history([3, 4, 3, 4, 3, 4, 4]);
+    expect(recommendSets(find, sets2, today, [], [])).toMatchObject({ basis: "close", sets: 4, usual: 4 });
+
+    // 減量期にかかる4週は外す(全部が減量期なら比べられず、いつものセット数)
+    const cut = recommendSets(find, sets2, today, [{ start: starts[0]!, kind: "cut" }], []);
+    expect(cut.basis).toBe("usual");
+    expect(cut.excludedCut).toBe(6);
+  });
+
+  it("始めた頃の少ないセット数がよく伸びて見えるだけなら、勧めない(時期の差をならす)", async () => {
+    const { recommendSets } = await import("../src/features/training/shared/analysis");
+    // 伸びは時期とともに小さくなる(+6, +5, +4, +3, +2, +1kg)。セット数は 2, 2, 2 → 4, 4, 4, 4
+    const { sets } = await history([2, 2, 2, 4, 4, 4, 4], [6, 5, 4, 3, 2, 1, 0]);
+    const naive = recommendSets(find, sets, today, [], []);
+    expect(naive.usual).toBe(4);
+    expect(naive.basis).toBe("close");
+    expect(naive.sets).toBe(4);
+  });
+
+  it("記録が足りなければ、いつものセット数(直近8週の1回あたりの中央値)。記録が無ければ null", async () => {
+    const { recommendSets } = await import("../src/features/training/shared/analysis");
+    const sets = [...blockSets("2026-11-22", 3, 60), ...blockSets("2026-11-22", 2, 60)];
+    const rec = recommendSets(find, sets, today, [], []);
+    expect(rec).toMatchObject({ basis: "usual", sets: 5 });
+    expect(recommendSets(find, [], today, [], [])).toMatchObject({ basis: null, sets: null });
+  });
+});

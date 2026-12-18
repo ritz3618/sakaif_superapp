@@ -476,6 +476,18 @@ describe("筋トレ記録", () => {
     ]);
   });
 
+  it("推奨セット数(PR #97): 記録が少なければ、いつものセット数。アップとドロップは数えない。知らない種目は 404", async () => {
+    const { api } = await setup();
+    const date = addDays(jstDate(new Date()), -2);
+    await api("/sets", "POST", { date, exerciseId: "bench_press", weight: 40, reps: 10, kind: "up" });
+    for (const reps of [8, 8, 7]) await api("/sets", "POST", { date, exerciseId: "bench_press", weight: 80, reps });
+    await api("/sets", "POST", { date, exerciseId: "bench_press", weight: 60, reps: 8, kind: "drop" });
+    const rec = await api<{ sets: number | null; basis: string | null; usual: number | null }>("/recommend/bench_press");
+    expect(rec).toMatchObject({ sets: 3, basis: "usual", usual: 3 });
+    expect(await api<{ sets: number | null }>("/recommend/barbell_squat")).toMatchObject({ sets: null });
+    await expect(api("/recommend/nothing")).rejects.toThrow("404");
+  });
+
   it("分析: 期分け・大会の日・指標(さぶろー・自己ベストの更新)、ホームの換算", async () => {
     const { api, putWeight } = await setup();
     const today = jstDate(new Date());

@@ -261,3 +261,120 @@ export function daysUntil(today: string, contest: string | null): number | null 
   const n = daysBetween(today, contest);
   return n >= 0 ? n : null;
 }
+
+// ---- 推奨セット数(PR #97。ユーザー依頼「種目ごとに、過去のトレーニングデータをもとに推奨セット数」) ----
+
+/** 1回あたりのセット数ごとの、次の4週の推定1RM の伸び */
+export interface SetsBucket {
+  /** 1回あたりのセット数(4週の平均を四捨五入) */
+  sets: number;
+  /** その4週の数 */
+  blocks: number;
+  /** 次の4週の推定1RM の伸び(%)の中央値。時期による差をならした値(下の recommendSets) */
+  growth: number;
+}
+
+export interface SetsRecommendation {
+  /** 推奨のセット数(1回あたり)。記録が無ければ null */
+  sets: number | null;
+  /**
+   * growth: いつもより伸びたセット数がある。close: 比べられたが、いつものセット数との差が小さい。
+   * usual: 比べられるだけの記録が無い。どちらも、いつものセット数を出す
+   */
+  basis: "growth" | "close" | "usual" | null;
+  /** いつものセット数(直近8週の1回あたりの中央値。無ければ全期間) */
+  usual: number | null;
+  buckets: SetsBucket[];
+  /** 比べた4週の数と、減量期なので外した4週の数 */
+  blocks: number;
+  excludedCut: number;
+}
+
+/** 推奨に使う、セット数ごとの4週の最小の数と、全体の最小の数(Claude の判断) */
+export const RECOMMEND_MIN_PER_BUCKET = 3;
+export const RECOMMEND_MIN_BLOCKS = 4;
+/** いつものセット数より、この差(%の点)以上伸びたときだけ、別のセット数を勧める(Claude の判断) */
+export const RECOMMEND_MARGIN_PCT = 1;
+/** いつものセット数を見る期間(日) */
+export const USUAL_DAYS = 56;
+
+/** 中央値(偶数個なら真ん中の2つの平均) */
+const medianOf = (xs: readonly number[]): number | null => {
+  if (xs.length === 0) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+};
+const median = (xs: readonly number[]): number | null => {
+  const v = medianOf(xs);
+  return v === null ? null : Math.round(v);
+};
+
+/**
+ * その種目の推奨セット数(1回あたり)。sets はその種目のセット(アップとドロップは入れない)。数字の決め方は Claude の判断。
+ * 1. 散布図と同じ4週の区切りで、4週ごとに「1回あたりのセット数(平均を四捨五入)」と「次の4週の推定1RM の伸び」を組にする。
+ *    減量期(本人の期分けか体重からの推定)にかかる組は、セット数と関係なく伸びが落ちるので外す。
+ * 2. 伸びは続けるほど小さくなり、セット数は続けるほど増えやすい(始めた頃の少ないセット数が、よく伸びたように見える)。
+ *    そこで、伸びを時期(何番目の4週か)の直線でならしてから、セット数ごとに中央値をとる
+ *    (種目の入れ替えや記録の誤りで、1回だけ大きく伸びた4週に引っぱられないように、平均ではなく中央値)。
+ * 3. 3組以上あるセット数のうち、いちばん伸びたものが、いつものセット数の組(無ければ、いちばん近いセット数の組)より
+ *    1%の点以上伸びていれば、それを勧める。
+ *    組が4つ未満か、比べられるセット数(3組以上)が2種類未満か、差が小さければ、いつものセット数にする。
+ */
+export function recommendSets(
+  find: Find,
+  sets: readonly AnalysisSet[],
+  today: string,
+  phases: readonly Phase[],
+  weights: readonly { date: string; kg: number }[],
+): SetsRecommendation {
+  const done = sets.filter((s) => s.reps !== null && s.reps > 0 && s.date <= today);
+  const perDay = new Map<string, number>();
+  for (const s of done) perDay.set(s.date, (perDay.get(s.date) ?? 0) + 1);
+  const recent = [...perDay].filter(([d]) => d > shiftDate(today, -USUAL_DAYS)).map(([, n]) => n);
+  const usual = median(recent.length > 0 ? recent : [...perDay.values()]);
+  const usualBasis = usual === null ? null : ("usual" as const);
+  if (done.length === 0) return { sets: usual, basis: usualBasis, usual, buckets: [], blocks: 0, excludedCut: 0 };
+
+  const endEx = sundayOf(today);
+  const first = done.reduce((m, s) => (s.date < m ? s.date : m), done[0]!.date);
+  const blocks: { start: string; end: string }[] = [];
+  for (let end = endEx; daysBetween(first, end) > 0; end = shiftDate(end, -BLOCK_DAYS)) blocks.unshift({ start: shiftDate(end, -BLOCK_DAYS), end });
+  const inBlock = (b: { start: string; end: string }) => done.filter((s) => s.date >= b.start && s.date < b.end);
+  const pairs: { at: number; sets: number; growth: number }[] = [];
+  let excludedCut = 0;
+  for (let i = 0; i + 1 < blocks.length; i++) {
+    const b = blocks[i]!;
+    const n = blocks[i + 1]!;
+    const cur = inBlock(b);
+    const before = bestOneRm(find, cur);
+    const after = bestOneRm(find, inBlock(n));
+    if (before === null || after === null || before <= 0) continue;
+    if (toneOf(phases, weights, b.start, b.end).tone === "cut" || toneOf(phases, weights, n.start, n.end).tone === "cut") {
+      excludedCut += 1;
+      continue;
+    }
+    const days = new Set(cur.map((s) => s.date)).size;
+    pairs.push({ at: i, sets: Math.round(cur.length / days), growth: (after / before - 1) * 100 });
+  }
+  // 時期による差をならす: 伸びから「何番目の4週か」の傾きの分を引く(真ん中の時期の高さは残す)。
+  // 傾きは、外れた4週に引っぱられにくいよう、2組ずつの傾きの中央値(Theil–Sen)にする
+  const slopes: number[] = [];
+  for (let i = 0; i < pairs.length; i++)
+    for (let j = i + 1; j < pairs.length; j++) if (pairs[j]!.at !== pairs[i]!.at) slopes.push((pairs[j]!.growth - pairs[i]!.growth) / (pairs[j]!.at - pairs[i]!.at));
+  const slope = pairs.length >= 3 ? (medianOf(slopes) ?? 0) : 0;
+  const meanAt = pairs.reduce((a, p) => a + p.at, 0) / Math.max(1, pairs.length);
+  const byCount = new Map<number, number[]>();
+  for (const p of pairs) byCount.set(p.sets, [...(byCount.get(p.sets) ?? []), p.growth - slope * (p.at - meanAt)]);
+  const buckets = [...byCount]
+    .map(([n, gs]) => ({ sets: n, blocks: gs.length, growth: medianOf(gs)! }))
+    .sort((a, b) => a.sets - b.sets);
+  const base = { usual, buckets, blocks: pairs.length, excludedCut };
+  const eligible = buckets.filter((b) => b.blocks >= RECOMMEND_MIN_PER_BUCKET);
+  if (pairs.length < RECOMMEND_MIN_BLOCKS || eligible.length < 2) return { ...base, sets: usual, basis: usualBasis };
+  const best = eligible.reduce((a, b) => (b.growth > a.growth ? b : a));
+  // いつものセット数の組(無ければ、いちばん近いセット数の組)と比べる
+  const ref = usual === null ? null : eligible.reduce((a, b) => (Math.abs(b.sets - usual) < Math.abs(a.sets - usual) || (Math.abs(b.sets - usual) === Math.abs(a.sets - usual) && b.sets > a.sets) ? b : a));
+  if (ref && (best.sets === ref.sets || best.growth - ref.growth < RECOMMEND_MARGIN_PCT)) return { ...base, sets: usual, basis: "close" };
+  return { ...base, sets: best.sets, basis: "growth" };
+}
