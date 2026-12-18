@@ -19,8 +19,13 @@
  * 2026-12-18(PR #96。ユーザー依頼): 今のアプリと同じく、セットごとのメモ欄。セットの下の行に「アップ」「ドロップ」のボタン。
  *   アップとドロップはセット数に数えない。ドロップは直前のセットに付くので、少し右に寄せて番号を「↳」にする
  *   (最初のセットとアップの次はドロップにできない)。アップとドロップには RIR を出さない(Claude の判断)
+ * 2026-12-18(PR #97。ユーザー依頼):
+ * - 休憩の秒数の帯は、下へスクロールしても上(ヘッダーの下)に残す
+ * - セットの × をやめ、左へ払うと「削除」が出る形に。最後まで払うと、そのまま消す(swipeDelete.ts)
+ * - いちばん下に、過去の記録から出した推奨セット数(RecommendPanel)
  */
 import { useEffect, useRef, useState } from "react";
+import { RECOMMEND_MARGIN_PCT, RECOMMEND_MIN_BLOCKS, RECOMMEND_MIN_PER_BUCKET, type SetsRecommendation } from "../shared/analysis";
 import { estimate1RM, liftedWeight, weightForReps, winProgress, winTarget } from "../shared/calc";
 import { partLabel, RECORD_METHODS, type Exercise } from "../shared/exercises";
 import { canDrop, SET_KIND_LABEL, SET_KINDS, SET_MEMO_MAX, setLabels, type ExerciseState, type MaxRecord, type SetKind, type TrainingSet } from "../shared/types";
@@ -28,6 +33,7 @@ import { clock, dateLabel, kg } from "./format";
 import { sendCatalogChange, useCatalog } from "./catalog";
 import { PartSelect } from "./PartSelect";
 import { startRest, stopRest, subscribeRest, type RestState } from "./rest-alert";
+import { useSwipeDelete } from "./swipeDelete";
 import { TrendChart } from "./TrendChart";
 
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
@@ -112,6 +118,8 @@ function SetRow({
   onSave,
   onRest,
   onDelete,
+  open,
+  onOpen,
 }: {
   set: TrainingSet;
   /** 番号の見出し(1, 2, …・UP・↳) */
@@ -124,7 +132,12 @@ function SetRow({
   onSave(id: number, patch: SetPatch): void;
   onRest(set: TrainingSet, reps: number): void;
   onDelete(id: number): void;
+  /** 左へ払って「削除」が出ている */
+  open: boolean;
+  onOpen(open: boolean): void;
 }) {
+  const slide = useRef<HTMLDivElement>(null);
+  useSwipeDelete(slide, { open, onOpen: () => onOpen(true), onClose: () => onOpen(false), onDelete: () => onDelete(set.id) });
   const [weight, setWeight] = useState(set.weight === null ? "" : String(set.weight));
   const [reps, setReps] = useState(set.reps === null ? "" : String(set.reps));
   const [memo, setMemo] = useState(set.memo ?? "");
@@ -144,6 +157,10 @@ function SetRow({
 
   return (
     <li className={["training-set", done && "training-set--done", set.kind && `training-set--${set.kind}`].filter(Boolean).join(" ")}>
+      <button type="button" className="training-set__delete" tabIndex={open ? 0 : -1} aria-label={`${label}のセットを消す`} onClick={() => onDelete(set.id)}>
+        削除
+      </button>
+      <div ref={slide} className="training-set__slide">
       <span className="training-set__no">{label}</span>
       {method.weightLabel ? (
         <label className="training-set__field">
@@ -190,9 +207,6 @@ function SetRow({
         onClick={() => repsNum !== null && onRest(set, repsNum)}
       >
         休憩
-      </button>
-      <button type="button" className="training-set__delete button--secondary" aria-label={`${set.seq}セット目を消す`} onClick={() => onDelete(set.id)}>
-        ×
       </button>
       <div className="training-set__extra">
         {SET_KINDS.map((k) => (
@@ -241,7 +255,75 @@ function SetRow({
           ))}
         </div>
       )}
+      </div>
     </li>
+  );
+}
+
+/**
+ * 推奨セット数(PR #97)。過去の記録の4週ごとの「1回あたりのセット数」と「次の4週の推定1RM の伸び」を比べ、
+ * いつもより伸びたセット数があればそれを、無ければいつものセット数を出す(analysis.ts の recommendSets)。
+ * 今日のセット数(アップ・ドロップを除く)も並べる。
+ */
+function RecommendPanel({ apiFetch, exerciseId, todaySets }: { apiFetch: ApiFetch; exerciseId: string; todaySets: number }) {
+  const [rec, setRec] = useState<SetsRecommendation | null>(null);
+  useEffect(() => {
+    let alive = true;
+    apiFetch(`/recommend/${exerciseId}`)
+      .then((r) => r.json() as Promise<SetsRecommendation>)
+      .then((v) => alive && setRec(v))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [apiFetch, exerciseId]);
+  if (!rec || rec.sets === null) return null;
+  const pct = (g: number) => `${g >= 0 ? "+" : ""}${g.toFixed(1)}%`;
+  const best = rec.basis === "growth" ? rec.buckets.find((b) => b.sets === rec.sets) : undefined;
+  return (
+    <section className="training-recommend" aria-label="推奨セット数">
+      <div className="training-recommend__head">
+        <h3>推奨セット数</h3>
+        <strong>
+          {rec.sets}
+          <small>セット</small>
+        </strong>
+        <span className="training-recommend__today">
+          今日 {todaySets}/{rec.sets}
+        </span>
+      </div>
+      <p className="training-recommend__why">
+        {best
+          ? `過去の4週ごとの記録で、1回に${rec.sets}セットだった時期が、いつも(${rec.usual}セット)より次の4週の推定1RM が伸びていました(平均 ${pct(best.growth)})。`
+          : rec.basis === "close"
+            ? `いつものセット数(直近8週の1回あたり)です。過去の記録では、ほかのセット数との伸びの差が小さく(${RECOMMEND_MARGIN_PCT}%未満)、変える理由がありません。`
+            : `いつものセット数(直近8週の1回あたり)です。4週ごとの記録が${RECOMMEND_MIN_BLOCKS}回以上、2通り以上のセット数で${RECOMMEND_MIN_PER_BUCKET}回ずつ以上たまると、伸びたセット数と比べます。`}
+        {rec.excludedCut > 0 && `減量期にかかる${rec.excludedCut}回は外しています。`}
+      </p>
+      {rec.buckets.length > 0 && (
+        <table className="training-recommend__table">
+          <thead>
+            <tr>
+              <th>1回のセット数</th>
+              <th>4週の数</th>
+              <th>次の4週の伸び*</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rec.buckets.map((b) => (
+              <tr key={b.sets} className={b.sets === rec.sets && rec.basis === "growth" ? "training-recommend__best" : undefined}>
+                <td>{b.sets}セット</td>
+                <td>{b.blocks}</td>
+                <td>{pct(b.growth)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p className="training-recommend__note">
+        * 伸びは続けるほど小さくなるので、時期による差をならした値です。アップとドロップは数えません。伸びは体調や食事にも左右されるので、目安です。
+      </p>
+    </section>
   );
 }
 
@@ -451,6 +533,8 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
   const seconds = chosenSeconds ?? exercise?.restSeconds ?? 90;
   const [showMax, setShowMax] = useState(false);
   const [editPart, setEditPart] = useState(false);
+  /** 左へ払って「削除」が出ているセット */
+  const [openSet, setOpenSet] = useState<number | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -552,7 +636,12 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
             hintReps={state.last?.sets.find((l) => l.seq === s.seq)?.reps ?? null}
             onSave={save}
             onRest={rest}
-            onDelete={(id) => void send(`/sets/${id}`, { method: "DELETE" })}
+            onDelete={(id) => {
+              setOpenSet(null);
+              void send(`/sets/${id}`, { method: "DELETE" });
+            }}
+            open={openSet === s.id}
+            onOpen={(v) => setOpenSet((cur) => (v ? s.id : cur === s.id ? null : cur))}
           />
         ))}
       </ul>
@@ -560,6 +649,7 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
         ＋ セットを追加
       </button>
       <TrendChart points={state.trend} date={date} />
+      <RecommendPanel apiFetch={apiFetch} exerciseId={exerciseId} todaySets={state.sets.filter((x) => x.reps !== null && x.kind === null).length} />
     </div>
   );
 }

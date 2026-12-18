@@ -1,7 +1,7 @@
 /**
  * 筋トレ記録のサーバー側(2026-12-16)。画面用の API:
  *   GET /home?month=YYYY-MM(ホーム)、GET /history?month=YYYY-MM(部位ごとのカレンダー)、GET /day/:date(その日)、GET /select/:date(種目の選択)
- *   GET /exercise/:date/:exerciseId(種目のセット・前回・自己ベスト)
+ *   GET /exercise/:date/:exerciseId(種目のセット・前回・自己ベスト)、GET /recommend/:exerciseId(推奨セット数。PR #97)
  *   POST /sets、PATCH /sets/:id、DELETE /sets/:id、POST /copy(前回のコピー)。セットには種類(kind: up・drop)とメモ(memo)も送れる(PR #96)
  *   POST /rest(休憩の終わりの通知を予約)、DELETE /rest(取り消す)
  *   GET /catalog(本人の種目の一覧)、POST /exercises・PATCH /exercises/:id・DELETE /exercises/:id(本人が足す種目)、
@@ -22,6 +22,7 @@ import {
   photoBytes,
   PHOTO_MAX_BYTES,
   PHOTO_MAX_SIDE,
+  buildRecommendation,
   setContest,
   setPhase,
 } from "./server/physique";
@@ -274,6 +275,15 @@ export default defineFeatureServer({
       const tag = cleanTag(c.req.query("tag") ?? null);
       if (!DATE.test(date) || !exercise || tag === undefined) return c.json({ error: "日付か種目が違います" }, 400);
       return c.json(await buildExercise(ctx, cat, date, exercise, tag));
+    });
+
+    // 種目の推奨セット数(PR #97)。記録の画面のいちばん下に出す
+    app.get("/recommend/:exerciseId", async (c) => {
+      const ctx = featureContext(c);
+      const cat = await loadCatalog(ctx);
+      const exercise = cat.find(c.req.param("exerciseId"));
+      if (!exercise) return c.json({ error: "その種目はありません" }, 404);
+      return c.json(await buildRecommendation(ctx, cat, exercise, jstDate(new Date())));
     });
 
     // その日のその種目のタグを変える(セットがあれば、全部のセットを変える。無ければ、比べる相手だけ変えて返す)

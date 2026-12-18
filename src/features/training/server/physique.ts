@@ -3,6 +3,7 @@
  * - 期分け(training_prefs の kind 'phase'。key は始まる日、value は bulk / cut / peak)と、大会の日(kind 'meta'、key 'contest')
  * - 分析の画面: 指標(さぶろー・今月の自己ベストの更新・週の目標の達成)、4週ごとの散布図、減量中の筋力低下
  * - 定点写真(training_photos。本人だけ)
+ * - 種目ごとの推奨セット数(PR #97)
  * 体重はサカミルが共通データに書き出したもの(meal_weight)を読む。
  */
 import { addDays, jstDate, nowIso, type FeatureRequestContext, type SharedData } from "../../../core/server/feature-api";
@@ -11,6 +12,7 @@ import {
   daysBetween,
   daysUntil,
   phaseOn,
+  recommendSets,
   scatterPoints,
   strengthDrops,
   toneOf,
@@ -18,8 +20,10 @@ import {
   type AnalysisSet,
   type Phase,
   type PhaseKind,
+  type SetsRecommendation,
 } from "../shared/analysis";
 import { setOneRm } from "../shared/calc";
+import type { Exercise } from "../shared/exercises";
 import { buildCatalog, partCharges, type Catalog } from "../shared/catalog";
 import type { AnalysisState, PhaseInfo, PhotoInfo } from "../shared/types";
 import { exerciseActivity, loadCatalogDataOf } from "./service";
@@ -194,6 +198,22 @@ export async function buildAnalysis(ctx: FeatureRequestContext, today: string): 
     cut,
     drops: cut ? strengthDrops(find, sets, cut.start, today) : [],
   };
+}
+
+// ---- 推奨セット数(PR #97) ----
+
+/** その種目の推奨セット数。その種目の記録(アップとドロップは入れない)と、期分け・体重から出す */
+export async function buildRecommendation(ctx: FeatureRequestContext, cat: Catalog, exercise: Exercise, today: string): Promise<SetsRecommendation> {
+  const [rows, pd] = await Promise.all([
+    ctx.db
+      .prepare("SELECT date, exercise_id, weight, reps, body_kg, rir, load, kind FROM training_sets WHERE user_id = ? AND exercise_id = ? AND reps IS NOT NULL ORDER BY date")
+      .bind(ctx.user.id, exercise.id)
+      .all<AnalysisRow>(),
+    loadPhaseData(ctx.db, ctx.user.id),
+  ]);
+  const first = rows.results[0]?.date ?? today;
+  const weights = await weightsOf(ctx.data, ctx.user.id, addDays(first, -7), today);
+  return recommendSets((id) => cat.find(id), workingSets(rows.results), today, pd.phases, weights);
 }
 
 // ---- 定点写真 ----
