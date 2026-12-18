@@ -194,7 +194,12 @@ export interface ExerciseState {
   restAlert: RestAlert;
   /** 休憩の秒数のボタン(設定。左から) */
   timerButtons: number[];
+  /** 種目ごとの共通のメモ(PR #98。日をまたいで同じ。空はなし) */
+  note: string | null;
 }
+
+/** 種目の共通のメモの長さの上限(文字) */
+export const EXERCISE_NOTE_MAX = 200;
 
 /** 取り込む1日分(shared/import.ts のファイルの形) */
 export interface ImportDay {

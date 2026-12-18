@@ -23,12 +23,17 @@
  * - 休憩の秒数の帯は、下へスクロールしても上(ヘッダーの下)に残す
  * - セットの × をやめ、左へ払うと「削除」が出る形に。最後まで払うと、そのまま消す(swipeDelete.ts)
  * - いちばん下に、過去の記録から出した推奨セット数(RecommendPanel)
+ * 2026-12-18(PR #98。ユーザー依頼):
+ * - 重さ・回数・メモの欄に、今のアプリと同じコピー(⤵。上のセットの値。最初のセットは前回の値)と ⊗(中身だけ消す)
+ * - 「前回をコピー」はメモもそのまま記録に残す(重さはこれまでどおり入れ、回数は薄く出す)。回数が空のセットは、薄い回数での RM も薄く出す
+ * - メインのセットは回数を入れると「あと0回」。あと何回のボタンはふだん出さず、右へ最後まで払うと出る
+ * - タグの右に、種目ごとの共通のメモ(NoteEditor)
  */
 import { useEffect, useRef, useState } from "react";
 import { RECOMMEND_MARGIN_PCT, RECOMMEND_MIN_BLOCKS, RECOMMEND_MIN_PER_BUCKET, type SetsRecommendation } from "../shared/analysis";
 import { estimate1RM, liftedWeight, weightForReps, winProgress, winTarget } from "../shared/calc";
 import { partLabel, RECORD_METHODS, type Exercise } from "../shared/exercises";
-import { canDrop, SET_KIND_LABEL, SET_KINDS, SET_MEMO_MAX, setLabels, type ExerciseState, type MaxRecord, type SetKind, type TrainingSet } from "../shared/types";
+import { canDrop, EXERCISE_NOTE_MAX, SET_KIND_LABEL, SET_KINDS, SET_MEMO_MAX, setLabels, type ExerciseState, type MaxRecord, type SetKind, type TrainingSet } from "../shared/types";
 import { clock, dateLabel, kg } from "./format";
 import { sendCatalogChange, useCatalog } from "./catalog";
 import { PartSelect } from "./PartSelect";
@@ -108,13 +113,46 @@ function RestBar({
 
 type SetPatch = { weight?: number | null; reps?: number | null; rir?: number | null; kind?: SetKind | null; memo?: string | null };
 
+/** 前回の同じ番号のセットの値(薄く出す)と、コピーのもと(上のセット。最初のセットは前回の値) */
+interface FieldSources {
+  hintWeight: number | null;
+  hintReps: number | null;
+  /** 上のセット(最初のセットは無い) */
+  above: TrainingSet | null;
+}
+
+/**
+ * 入力欄の左のコピー(⤵)と、欄の中の ⊗(中身だけ消す。欄は残す)。今のアプリと同じ形(PR #98。ユーザー依頼)。
+ * コピーは上のセットの値を入れる。最初のセットは、薄く出している前回の値を入れる。
+ */
+function FieldTools({ name, onCopy, copyOk, onClear, hasValue, children }: { name: string; onCopy(): void; copyOk: boolean; onClear(): void; hasValue: boolean; children: React.ReactNode }) {
+  return (
+    <span className="training-field">
+      <button type="button" className="training-field__copy" disabled={!copyOk} aria-label={`${name}をコピー`} onPointerDown={(e) => e.preventDefault()} onClick={onCopy}>
+        ⤵
+      </button>
+      {children}
+      <button
+        type="button"
+        className="training-field__clear"
+        aria-label={`${name}を消す`}
+        style={{ visibility: hasValue ? "visible" : "hidden" }}
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={onClear}
+      >
+        ×
+      </button>
+    </span>
+  );
+}
+
 function SetRow({
   set,
   label,
   dropOk,
   exercise,
   bodyKg,
-  hintReps,
+  sources,
   onSave,
   onRest,
   onDelete,
@@ -128,7 +166,7 @@ function SetRow({
   dropOk: boolean;
   exercise: Exercise;
   bodyKg: number | null;
-  hintReps: number | null;
+  sources: FieldSources;
   onSave(id: number, patch: SetPatch): void;
   onRest(set: TrainingSet, reps: number): void;
   onDelete(id: number): void;
@@ -136,11 +174,11 @@ function SetRow({
   open: boolean;
   onOpen(open: boolean): void;
 }) {
-  const slide = useRef<HTMLDivElement>(null);
-  useSwipeDelete(slide, { open, onOpen: () => onOpen(true), onClose: () => onOpen(false), onDelete: () => onDelete(set.id) });
   const [weight, setWeight] = useState(set.weight === null ? "" : String(set.weight));
   const [reps, setReps] = useState(set.reps === null ? "" : String(set.reps));
   const [memo, setMemo] = useState(set.memo ?? "");
+  /** あと何回のボタン(ふだんは出さない。右へ最後まで払うと出る。PR #98) */
+  const [showRir, setShowRir] = useState(false);
   const editing = useRef(false);
   useEffect(() => {
     if (editing.current) return;
@@ -150,111 +188,153 @@ function SetRow({
   }, [set.weight, set.reps, set.memo]);
 
   const method = RECORD_METHODS[exercise.method];
-  const repsNum = parseNum(reps);
-  const lifted = repsNum !== null ? liftedWeight({ method: exercise.method, weight: parseNum(weight), reps: repsNum, bodyKg: set.bodyKg ?? bodyKg, bodyFactor: exercise.bodyFactor }) : null;
-  const rm = lifted !== null && repsNum ? estimate1RM(lifted, repsNum) : null;
+  const bodyweight = exercise.method.startsWith("bodyweight");
+  const time = exercise.method === "time";
   const done = set.reps !== null;
+  const rirOk = done && set.kind === null && !time;
+  const slide = useRef<HTMLDivElement>(null);
+  useSwipeDelete(slide, {
+    open,
+    onOpen: () => onOpen(true),
+    onClose: () => onOpen(false),
+    onDelete: () => onDelete(set.id),
+    onRight: rirOk ? () => setShowRir((v) => !v) : undefined,
+  });
+
+  const repsNum = parseNum(reps);
+  const weightNum = parseNum(weight);
+  // 回数が空なら、薄く出している前回の回数での RM を薄く出す(PR #98。ユーザー依頼)
+  const rmReps = repsNum ?? sources.hintReps;
+  const lifted = rmReps !== null ? liftedWeight({ method: exercise.method, weight: weightNum, reps: rmReps, bodyKg: set.bodyKg ?? bodyKg, bodyFactor: exercise.bodyFactor }) : null;
+  const rm = lifted !== null && rmReps ? estimate1RM(lifted, rmReps) : null;
+  const rmHint = repsNum === null;
+
+  const copyWeight = sources.above ? sources.above.weight : sources.hintWeight;
+  const copyReps = sources.above ? sources.above.reps : sources.hintReps;
+  const copyMemo = sources.above?.memo ?? null;
+  const saveWeight = (v: number | null) => {
+    setWeight(v === null ? "" : String(v));
+    if (v !== set.weight) onSave(set.id, { weight: v });
+  };
+  const saveReps = (v: number | null) => {
+    setReps(v === null ? "" : String(v));
+    if (v !== set.reps) onSave(set.id, { reps: v });
+  };
+  const saveMemo = (v: string | null) => {
+    setMemo(v ?? "");
+    if (v !== set.memo) onSave(set.id, { memo: v });
+  };
 
   return (
     <li className={["training-set", done && "training-set--done", set.kind && `training-set--${set.kind}`].filter(Boolean).join(" ")}>
+      <span className="training-set__rirhint" aria-hidden="true">
+        あと何回
+      </span>
       <button type="button" className="training-set__delete" tabIndex={open ? 0 : -1} aria-label={`${label}のセットを消す`} onClick={() => onDelete(set.id)}>
         削除
       </button>
       <div ref={slide} className="training-set__slide">
-      <span className="training-set__no">{label}</span>
-      {method.weightLabel ? (
-        <label className="training-set__field">
+        <span className="training-set__no">{label}</span>
+        {method.weightLabel ? (
+          <FieldTools name={method.weightLabel} copyOk={copyWeight !== null && copyWeight !== undefined} onCopy={() => saveWeight(copyWeight ?? null)} hasValue={weight !== ""} onClear={() => saveWeight(null)}>
+            <input
+              className="training-field__input"
+              inputMode="decimal"
+              value={weight}
+              placeholder={sources.hintWeight !== null ? String(sources.hintWeight) : bodyweight ? "自重" : "重さ"}
+              aria-label={method.weightLabel}
+              onFocus={() => (editing.current = true)}
+              onChange={(e) => setWeight(e.target.value)}
+              onBlur={() => {
+                editing.current = false;
+                saveWeight(parseNum(weight));
+              }}
+            />
+            <span className="training-field__unit">kg</span>
+          </FieldTools>
+        ) : (
+          <span />
+        )}
+        <FieldTools name={method.amountLabel} copyOk={copyReps !== null && copyReps !== undefined} onCopy={() => saveReps(copyReps ?? null)} hasValue={reps !== ""} onClear={() => saveReps(null)}>
           <input
-            inputMode="decimal"
-            value={weight}
-            placeholder={exercise.method.startsWith("bodyweight") ? "自重" : "重さ"}
-            aria-label={method.weightLabel}
+            className="training-field__input"
+            inputMode="numeric"
+            value={reps}
+            placeholder={sources.hintReps !== null ? String(sources.hintReps) : method.amountLabel}
+            aria-label={method.amountLabel}
             onFocus={() => (editing.current = true)}
-            onChange={(e) => setWeight(e.target.value)}
+            onChange={(e) => setReps(e.target.value)}
             onBlur={() => {
               editing.current = false;
-              const v = parseNum(weight);
-              if (v !== set.weight) onSave(set.id, { weight: v });
+              saveReps(parseNum(reps));
             }}
           />
-          <span>kg</span>
-        </label>
-      ) : (
-        <span />
-      )}
-      <label className="training-set__field">
-        <input
-          inputMode="numeric"
-          value={reps}
-          placeholder={hintReps !== null ? String(hintReps) : method.amountLabel}
-          aria-label={method.amountLabel}
-          onFocus={() => (editing.current = true)}
-          onChange={(e) => setReps(e.target.value)}
-          onBlur={() => {
-            editing.current = false;
-            const v = parseNum(reps);
-            if (v !== set.reps) onSave(set.id, { reps: v });
-          }}
-        />
-        <span>{exercise.method === "time" ? "秒" : "回"}</span>
-      </label>
-      <span className="training-set__rm">{rm ? `RM ${kg(Math.round(rm * 10) / 10)}` : ""}</span>
-      <button
-        type="button"
-        className="training-set__rest"
-        disabled={repsNum === null}
-        onPointerDown={() => (editing.current = false)}
-        onClick={() => repsNum !== null && onRest(set, repsNum)}
-      >
-        休憩
-      </button>
-      <div className="training-set__extra">
-        {SET_KINDS.map((k) => (
-          <button
-            key={k}
-            type="button"
-            className={set.kind === k ? "training-kind training-kind--on" : "training-kind"}
-            aria-pressed={set.kind === k}
-            disabled={k === "drop" && set.kind !== "drop" && !dropOk}
-            onPointerDown={() => (editing.current = false)}
-            onClick={() => onSave(set.id, { kind: set.kind === k ? null : k })}
-          >
-            {SET_KIND_LABEL[k]}
-          </button>
-        ))}
-        <input
-          className="training-set__memo"
-          value={memo}
-          maxLength={SET_MEMO_MAX}
-          placeholder="メモ"
-          aria-label={`${label}のメモ`}
-          enterKeyHint="done"
-          onFocus={() => (editing.current = true)}
-          onChange={(e) => setMemo(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          onBlur={() => {
-            editing.current = false;
-            const v = memo.trim() === "" ? null : memo.trim();
-            if (v !== set.memo) onSave(set.id, { memo: v });
-          }}
-        />
-      </div>
-      {done && set.kind === null && exercise.method !== "time" && (
-        <div className="training-rir" role="group" aria-label={`${set.seq}セット目の、限界まであと何回`}>
-          <span className="training-rir__label">あと何回?</span>
-          {[0, 1, 2, 3].map((n) => (
+          <span className="training-field__unit">{time ? "秒" : "回"}</span>
+        </FieldTools>
+        <button
+          type="button"
+          className="training-set__rest"
+          disabled={repsNum === null}
+          onPointerDown={() => (editing.current = false)}
+          onClick={() => repsNum !== null && onRest(set, repsNum)}
+        >
+          休憩
+        </button>
+        <div className="training-set__extra">
+          {SET_KINDS.map((k) => (
             <button
-              key={n}
+              key={k}
               type="button"
-              className={set.rir === n ? "training-rir__button training-rir__button--on" : "training-rir__button"}
-              aria-pressed={set.rir === n}
-              onClick={() => onSave(set.id, { rir: set.rir === n ? null : n })}
+              className={set.kind === k ? "training-kind training-kind--on" : "training-kind"}
+              aria-pressed={set.kind === k}
+              disabled={k === "drop" && set.kind !== "drop" && !dropOk}
+              onPointerDown={() => (editing.current = false)}
+              onClick={() => onSave(set.id, { kind: set.kind === k ? null : k })}
             >
-              {n === 3 ? "3+" : n}
+              {SET_KIND_LABEL[k]}
             </button>
           ))}
+          <FieldTools name="メモ" copyOk={copyMemo !== null} onCopy={() => saveMemo(copyMemo)} hasValue={memo !== ""} onClear={() => saveMemo(null)}>
+            <input
+              className="training-field__input training-field__input--memo"
+              value={memo}
+              maxLength={SET_MEMO_MAX}
+              placeholder="メモ"
+              aria-label={`${label}のメモ`}
+              enterKeyHint="done"
+              onFocus={() => (editing.current = true)}
+              onChange={(e) => setMemo(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+              onBlur={() => {
+                editing.current = false;
+                saveMemo(memo.trim() === "" ? null : memo.trim());
+              }}
+            />
+          </FieldTools>
         </div>
-      )}
+        <span className={rmHint ? "training-set__rm training-set__rm--hint" : "training-set__rm"}>
+          {rm ? `RM ${kg(Math.round(rm * 10) / 10)}` : ""}
+          {rirOk && set.rir !== null && set.rir > 0 && !showRir && <small>あと{set.rir === 3 ? "3+" : set.rir}</small>}
+        </span>
+        {rirOk && showRir && (
+          <div className="training-rir" role="group" aria-label={`${label}の、限界まであと何回`}>
+            <span className="training-rir__label">あと何回?</span>
+            {[0, 1, 2, 3].map((n) => (
+              <button
+                key={n}
+                type="button"
+                className={set.rir === n ? "training-rir__button training-rir__button--on" : "training-rir__button"}
+                aria-pressed={set.rir === n}
+                onClick={() => onSave(set.id, { rir: n })}
+              >
+                {n === 3 ? "3+" : n}
+              </button>
+            ))}
+            <button type="button" className="training-rir__close" aria-label="あと何回を閉じる" onClick={() => setShowRir(false)}>
+              閉じる
+            </button>
+          </div>
+        )}
       </div>
     </li>
   );
@@ -471,7 +551,7 @@ function PartEditor({ apiFetch, exercise, onDone }: { apiFetch: ApiFetch; exerci
 }
 
 /** タグを選ぶ行。使ったタグのボタンと「なし」「＋ 新しいタグ」 */
-function TagRow({ state, onTag }: { state: ExerciseState; onTag(tag: string | null): void }) {
+function TagRow({ state, onTag, trailing }: { state: ExerciseState; onTag(tag: string | null): void; trailing?: React.ReactNode }) {
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState("");
   const tags = state.tag && !state.tags.includes(state.tag) ? [state.tag, ...state.tags] : state.tags;
@@ -520,6 +600,53 @@ function TagRow({ state, onTag }: { state: ExerciseState; onTag(tag: string | nu
           ＋ {tags.length > 0 ? "新しいタグ" : "タグを付ける"}
         </button>
       )}
+      {trailing}
+    </div>
+  );
+}
+
+/**
+ * 種目ごとの共通のメモ(PR #98。ユーザー依頼「場所はタグを追加の右側」)。日をまたいで同じメモが出る。
+ * タグの行の右に、メモの中身(長ければ省略)か「＋ 種目のメモ」を出し、押すと下に書く欄が開く。
+ */
+function NoteButton({ note, open, onToggle }: { note: string | null; open: boolean; onToggle(): void }) {
+  return (
+    <button type="button" className={note ? "training-note training-note--has" : "training-note"} aria-expanded={open} onClick={onToggle}>
+      {note ? `📝 ${note}` : "＋ 種目のメモ"}
+    </button>
+  );
+}
+
+function NoteEditor({ note, onSave, onClose }: { note: string | null; onSave(note: string | null): void; onClose(): void }) {
+  const [text, setText] = useState(note ?? "");
+  return (
+    <div className="training-noteeditor">
+      <textarea
+        autoFocus
+        rows={3}
+        value={text}
+        maxLength={EXERCISE_NOTE_MAX}
+        placeholder="例: シートの高さ 4、グリップは小指側を強く"
+        aria-label="種目のメモ"
+        onChange={(e) => setText(e.target.value)}
+      />
+      <div className="training-noteeditor__actions">
+        <span>この種目のどの日にも出ます</span>
+        <button type="button" className="button--secondary button--small" onClick={onClose}>
+          やめる
+        </button>
+        <button
+          type="button"
+          className="button--small"
+          onClick={() => {
+            const t = text.trim();
+            onSave(t === "" ? null : t);
+            onClose();
+          }}
+        >
+          保存
+        </button>
+      </div>
     </div>
   );
 }
@@ -533,6 +660,7 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
   const seconds = chosenSeconds ?? exercise?.restSeconds ?? 90;
   const [showMax, setShowMax] = useState(false);
   const [editPart, setEditPart] = useState(false);
+  const [editNote, setEditNote] = useState(false);
   /** 左へ払って「削除」が出ているセット */
   const [openSet, setOpenSet] = useState<number | null>(null);
 
@@ -596,7 +724,14 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
           🏆
         </button>
       </div>
-      <TagRow state={state} onTag={setTag} />
+      <TagRow state={state} onTag={setTag} trailing={<NoteButton note={state.note} open={editNote} onToggle={() => setEditNote((v) => !v)} />} />
+      {editNote && (
+        <NoteEditor
+          note={state.note}
+          onSave={(note) => void send("/note", { method: "PUT", body: JSON.stringify({ date, exerciseId, tag: state.tag, note }) })}
+          onClose={() => setEditNote(false)}
+        />
+      )}
       {editPart && <PartEditor apiFetch={apiFetch} exercise={exercise} onDone={() => setEditPart(false)} />}
       {showMax && <MaxPanel state={state} exercise={exercise} />}
       <RestBar exercise={exercise} buttons={state.timerButtons} seconds={seconds} onSeconds={setSeconds} apiFetch={apiFetch} />
@@ -633,7 +768,12 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
             dropOk={canDrop(state.sets, i)}
             exercise={exercise}
             bodyKg={state.bodyKg}
-            hintReps={state.last?.sets.find((l) => l.seq === s.seq)?.reps ?? null}
+            sources={{
+              // 前回の同じ順番のセットの値を薄く出す(セットを消すと番号が飛ぶので、順番でそろえる)
+              hintWeight: state.last?.sets[i]?.weight ?? null,
+              hintReps: state.last?.sets[i]?.reps ?? null,
+              above: i > 0 ? state.sets[i - 1]! : null,
+            }}
             onSave={save}
             onRest={rest}
             onDelete={(id) => {
