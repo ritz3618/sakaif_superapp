@@ -358,6 +358,23 @@
   padding-right: 8px;
 }
 
+/* アップ・ドロップとメモ(PR #96) */
+.training-today__set--up .training-today__no,
+.training-today__set--drop .training-today__no {
+  font-size: var(--font-xs);
+}
+
+.training-today__memo {
+  grid-column: 2 / -1;
+  margin-top: -4px;
+  color: var(--muted);
+  font-size: var(--font-xs);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .training-today__weight,
 .training-today__reps {
   text-align: right;
@@ -747,8 +764,26 @@
 
 .training-last ol {
   margin: 0 0 8px;
-  padding-left: 1.6em;
+  padding: 0;
+  list-style: none;
   font-variant-numeric: tabular-nums;
+}
+
+/* 前回の番号(1, 2, …・UP・↳)とメモ(PR #96) */
+.training-last__no {
+  display: inline-block;
+  min-width: 2em;
+  color: var(--muted);
+  font-size: var(--font-sm);
+}
+
+.training-last__set--drop {
+  padding-left: 1em;
+}
+
+.training-last__memo {
+  margin-left: 8px;
+  color: var(--muted);
 }
 
 /* 今日の勝ち条件(2026-12-17) */
@@ -899,6 +934,69 @@
   padding: 0;
   border-color: var(--border);
   color: var(--muted);
+}
+
+/* アップ・ドロップとメモ(PR #96)。ドロップは直前のセットに付くので、右に寄せて上の行に寄せる */
+.training-set--up .training-set__no,
+.training-set--drop .training-set__no {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.training-set--up {
+  background: var(--training-accent-soft);
+}
+
+.training-set--drop {
+  margin: -6px 0 0 18px;
+  border-top-left-radius: 0;
+}
+
+.training-set__extra {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.training-kind {
+  flex: none;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--font-xs);
+}
+
+.training-kind--on {
+  border-color: var(--training-accent-ink);
+  background: var(--training-accent-ink);
+  color: var(--surface);
+  font-weight: 700;
+}
+
+.training-kind:disabled {
+  opacity: 0.35;
+}
+
+.training-set__memo {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 4px;
+  border: none;
+  border-bottom: 1px dashed var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+}
+
+.training-set__memo::placeholder {
+  color: var(--muted);
+  opacity: 0.6;
 }
 
 /* ---- 部位の2階層(2026-12-16) ---- */

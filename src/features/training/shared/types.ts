@@ -22,7 +22,34 @@ export interface TrainingSet {
   tag: string | null;
   /** 限界まであと何回できたか(0・1・2、3 は「3回以上」)。空は記録なし(2026-12-17) */
   rir: number | null;
+  /** セットの種類(PR #96)。空はふつうのセット。アップとドロップはセット数に数えない */
+  kind: SetKind | null;
+  /** セットのメモ(PR #96。今のアプリのメモ欄)。空はなし */
+  memo: string | null;
 }
+
+/** アップ(ウォームアップ)と、ドロップ(直前のセットに付くセット)。PR #96 */
+export type SetKind = "up" | "drop";
+
+export const SET_KINDS: readonly SetKind[] = ["up", "drop"];
+export const SET_KIND_LABEL: Record<SetKind, string> = { up: "アップ", drop: "ドロップ" };
+/** メモの長さの上限(文字) */
+export const SET_MEMO_MAX = 100;
+
+/** セット数に数えるセットか(アップとドロップは数えない。PR #96 ユーザー決定) */
+export const countsAsSet = (s: { kind: SetKind | null }) => s.kind === null;
+
+/**
+ * セットの番号の見出し。ふつうのセットは 1, 2, … と数え、アップは「UP」、ドロップは「↳」(直前のセットに付く)。
+ * ドロップは、その前のふつうのセット(かドロップ)の続きとして番号を持たない。
+ */
+export function setLabels(sets: readonly { kind: SetKind | null }[]): string[] {
+  let n = 0;
+  return sets.map((s) => (s.kind === "up" ? "UP" : s.kind === "drop" ? "↳" : String(++n)));
+}
+
+/** そのセットをドロップにできるか(直前にアップではないセットがあるとき) */
+export const canDrop = (sets: readonly { kind: SetKind | null }[], index: number) => index > 0 && sets[index - 1]!.kind !== "up";
 
 export interface WeekLoad {
   /** 週の初め(日曜)の日付 */

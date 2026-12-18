@@ -12,7 +12,7 @@ import { Link } from "../../../core/web/feature-api";
 import { setOneRm } from "../shared/calc";
 import type { Catalog } from "../shared/catalog";
 import { partLabel } from "../shared/exercises";
-import type { DayState, TrainingSet } from "../shared/types";
+import { setLabels, type DayState, type TrainingSet } from "../shared/types";
 import { dateLabel, kg, tons } from "./format";
 import { flipIn, flipOut, reducedMotion, snapBack, usePageSwipe, type FlipDir } from "./pageSwipe";
 import { ShareButton } from "./ShareButton";
@@ -48,6 +48,8 @@ function Totals({ day }: { day: DayState }) {
 }
 
 function Cards({ day, catalog, featureId }: { day: DayState; catalog: Catalog; featureId: string }) {
+  // 番号: ふつうのセットは 1, 2, …、アップは UP、ドロップは ↳(PR #96)
+  const labels = new Map(day.exercises.map((ex) => [ex.exerciseId, setLabels(ex.sets)]));
   return (
     <div className="training-today">
       {day.exercises.map((ex) => {
@@ -74,8 +76,11 @@ function Cards({ day, catalog, featureId }: { day: DayState; catalog: Catalog; f
             </div>
             <ol className="training-today__sets">
               {ex.sets.map((s, i) => (
-                <li key={s.id} className={s.reps === null ? "training-today__undone" : undefined}>
-                  <span className="training-today__no">{i + 1}</span>
+                <li
+                  key={s.id}
+                  className={[s.reps === null && "training-today__undone", s.kind && `training-today__set--${s.kind}`].filter(Boolean).join(" ") || undefined}
+                >
+                  <span className="training-today__no">{labels.get(ex.exerciseId)![i]}</span>
                   {time ? (
                     <span className="training-today__reps">{s.reps === null ? "−" : `${s.reps} 秒`}</span>
                   ) : (
@@ -85,6 +90,7 @@ function Cards({ day, catalog, featureId }: { day: DayState; catalog: Catalog; f
                       <span className="training-today__reps">{s.reps === null ? "−" : `${s.reps} 回`}</span>
                     </>
                   )}
+                  {s.memo && <span className="training-today__memo">{s.memo}</span>}
                 </li>
               ))}
             </ol>

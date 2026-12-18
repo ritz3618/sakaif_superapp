@@ -2,7 +2,7 @@
  * 筋トレ記録のサーバー側(2026-12-16)。画面用の API:
  *   GET /home?month=YYYY-MM(ホーム)、GET /history?month=YYYY-MM(部位ごとのカレンダー)、GET /day/:date(その日)、GET /select/:date(種目の選択)
  *   GET /exercise/:date/:exerciseId(種目のセット・前回・自己ベスト)
- *   POST /sets、PATCH /sets/:id、DELETE /sets/:id、POST /copy(前回のコピー)
+ *   POST /sets、PATCH /sets/:id、DELETE /sets/:id、POST /copy(前回のコピー)。セットには種類(kind: up・drop)とメモ(memo)も送れる(PR #96)
  *   POST /rest(休憩の終わりの通知を予約)、DELETE /rest(取り消す)
  *   GET /catalog(本人の種目の一覧)、POST /exercises・PATCH /exercises/:id・DELETE /exercises/:id(本人が足す種目)、
  *   PUT /parts/:exerciseId(種目の部位を変える)、PUT /grouped(下の部位で区切って出す上の部位)、PUT /targets(部位の目標)
@@ -29,7 +29,7 @@ import { isPhaseKind } from "./shared/analysis";
 import { cancelFeatureTimer, defineFeatureServer, featureContext, jstDate, scheduleFeatureTimer } from "../../core/server/feature-api";
 import { messages } from "./messages";
 import { CUSTOM_NAME_MAX, findBuiltinExercise, isMajorPart, isRecordMethod, parsePartKey, parseTargetOverrides, SHOWN_MAX_PER_PART, type MajorPartId } from "./shared/exercises";
-import type { ImportDay } from "./shared/types";
+import { SET_KINDS, SET_MEMO_MAX, type ImportDay, type SetKind } from "./shared/types";
 import {
   addCustomExercise,
   addSet,
@@ -100,6 +100,18 @@ function readInput(b: Record<string, unknown>): Partial<SetInputBody> | null {
   if ("rir" in b) {
     if (b.rir !== null && !(Number.isInteger(b.rir) && (b.rir as number) >= 0 && (b.rir as number) <= 3)) return null;
     out.rir = b.rir as number | null;
+  }
+  // セットの種類(PR #96): アップ・ドロップか空
+  if ("kind" in b) {
+    if (b.kind !== null && !SET_KINDS.includes(b.kind as SetKind)) return null;
+    out.kind = b.kind as SetKind | null;
+  }
+  // メモ(PR #96): 前後の空白を除き、100文字まで。改行などの制御文字は空白にする。空はなし
+  if ("memo" in b) {
+    if (b.memo !== null && typeof b.memo !== "string") return null;
+    const memo = typeof b.memo === "string" ? b.memo.replace(/[\u0000-\u001f\u007f]/g, " ").trim() : "";
+    if ([...memo].length > SET_MEMO_MAX) return null;
+    out.memo = memo === "" ? null : memo;
   }
   return out;
 }
@@ -287,7 +299,7 @@ export default defineFeatureServer({
       const input = readInput(b);
       const tag = cleanTag(b.tag ?? null);
       if (!DATE.test(date) || !exercise || !input || tag === undefined) return c.json({ error: "入力が違います" }, 400);
-      await addSet(ctx, date, exercise, { weight: input.weight ?? null, reps: input.reps ?? null, restSeconds: input.restSeconds ?? null }, tag);
+      await addSet(ctx, date, exercise, { weight: input.weight ?? null, reps: input.reps ?? null, restSeconds: input.restSeconds ?? null, kind: input.kind ?? null }, tag);
       await writeDaySummary(ctx, cat, date);
       return c.json(await buildExercise(ctx, cat, date, exercise));
     });

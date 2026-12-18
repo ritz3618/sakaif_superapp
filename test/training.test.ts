@@ -424,6 +424,58 @@ describe("筋トレ記録", () => {
     expect(s.sets[0]!.rir).toBeNull();
   });
 
+  it("アップ・ドロップとメモ(PR #96): セット数に数えず、負荷量には入れる。RIR は付けない。コピーは種類を引き継ぐ", async () => {
+    const { api, daySummary } = await setup();
+    const today = jstDate(new Date());
+    const date = addDays(today, -1);
+    // アップ 1、ふつう 2、ドロップ 1(2セット目に付く)
+    let s = await api<ExerciseState>("/sets", "POST", { date, exerciseId: "bench_press", weight: 40, reps: 10, kind: "up" });
+    s = await api<ExerciseState>("/sets", "POST", { date, exerciseId: "bench_press", weight: 80, reps: 8 });
+    s = await api<ExerciseState>("/sets", "POST", { date, exerciseId: "bench_press", weight: 80, reps: 6 });
+    s = await api<ExerciseState>("/sets", "POST", { date, exerciseId: "bench_press", weight: 60, reps: 8 });
+    const drop = s.sets[3]!;
+    s = await api<ExerciseState>(`/sets/${drop.id}`, "PATCH", { kind: "drop", memo: "  限界まで\n " });
+    expect(s.sets.map((x) => x.kind)).toEqual(["up", null, null, "drop"]);
+    expect(s.sets[3]!.memo).toBe("限界まで");
+
+    // セット数は 2(その日・部位の7日間・週ごと・サカミルへ)、負荷量は 4セットすべて
+    const day = await api<DayState>(`/day/${date}`);
+    expect(day.totals.sets).toBe(2);
+    expect(day.totals.load).toBe(400 + 640 + 480 + 480);
+    const home = await api<HomeState>("/home");
+    expect(home.weekSets.bench_press).toBe(2);
+    const history = await api<HistoryState>(`/history?month=${date.slice(0, 7)}`);
+    expect(history.weeks.reduce((n, w) => n + (w.sets.bench_press ?? 0), 0)).toBe(2);
+    expect((await daySummary(date))!.sets).toBe(2);
+
+    // アップとドロップには RIR を付けない(付いていたら消す)
+    s = await api<ExerciseState>(`/sets/${s.sets[1]!.id}`, "PATCH", { rir: 1 });
+    expect(s.sets[1]!.rir).toBe(1);
+    s = await api<ExerciseState>(`/sets/${s.sets[1]!.id}`, "PATCH", { kind: "up" });
+    expect(s.sets[1]!.rir).toBeNull();
+    s = await api<ExerciseState>(`/sets/${s.sets[1]!.id}`, "PATCH", { kind: null, rir: 0 });
+    expect(s.sets[1]).toMatchObject({ kind: null, rir: 0 });
+    s = await api<ExerciseState>(`/sets/${s.sets[3]!.id}`, "PATCH", { rir: 0 });
+    expect(s.sets[3]!.rir).toBeNull();
+
+    // メモを消す・誤った値
+    s = await api<ExerciseState>(`/sets/${drop.id}`, "PATCH", { memo: " " });
+    expect(s.sets[3]!.memo).toBeNull();
+    await expect(api(`/sets/${drop.id}`, "PATCH", { kind: "warmup" })).rejects.toThrow("400");
+    await expect(api(`/sets/${drop.id}`, "PATCH", { memo: "あ".repeat(101) })).rejects.toThrow("400");
+    await expect(api(`/sets/${drop.id}`, "PATCH", { memo: 3 })).rejects.toThrow("400");
+
+    // 前回のコピーは、アップとドロップの並びを引き継ぎ、メモは引き継がない
+    await api(`/sets/${drop.id}`, "PATCH", { memo: "限界まで" });
+    const copied = await api<ExerciseState>("/copy", "POST", { date: today, exerciseId: "bench_press" });
+    expect(copied.sets.map((x) => [x.kind, x.weight, x.memo])).toEqual([
+      ["up", 40, null],
+      [null, 80, null],
+      [null, 80, null],
+      ["drop", 60, null],
+    ]);
+  });
+
   it("分析: 期分け・大会の日・指標(さぶろー・自己ベストの更新)、ホームの換算", async () => {
     const { api, putWeight } = await setup();
     const today = jstDate(new Date());

@@ -4,12 +4,14 @@
  * - 負荷量と使った体重は、保存したときに計算して残す。自重の種目の体重は、サカミルが共通データに書き出した体重を使う
  *   (出どころ meal_weight、種類 weight:<ユーザーID>。共通メモ「筋トレ記録とサカミルの受け渡し」)。
  *   その日の体重が無ければ、それより前の最新の体重を仮に使い、その日の体重が後から届いたら、その日の記録だけ入れ替える。
+ * - PR #96(ユーザー依頼): セットにアップとドロップの種類と、メモを持つ。アップとドロップはセット数に数えない
+ *   (その日のセット数・部位の7日間・週ごとのセット数・サカミルに渡すセット数)。負荷量と時間には入れる(Claude の判断)。
  */
 import { addDays, jstDate, nowIso, type FeatureRequestContext } from "../../../core/server/feature-api";
 import { ALL_MAJORS, buildCatalog, type Catalog, type CatalogData } from "../shared/catalog";
 import { dayEnergy, estimate1RM, liftedWeight, oneRmTrend, RM_MAX_REPS, setLoad, trainingDateFor, type EnergySet } from "../shared/calc";
 import { DEFAULT_TIMER_BUTTONS, isRecordMethod, parsePartKey, parseTargetOverrides, type Exercise, type MajorPartId, type TargetOverrides } from "../shared/exercises";
-import type { DayState, ExerciseState, HistoryState, HomeState, ImportDay, ImportResult, MaxRecord, RestAlert, SelectState, TrainingSet } from "../shared/types";
+import type { DayState, ExerciseState, HistoryState, HomeState, ImportDay, ImportResult, MaxRecord, RestAlert, SelectState, SetKind, TrainingSet } from "../shared/types";
 
 /** サカミルの体重の出どころと種類(共通メモの取り決め。サカミルのコードは読み込めないので、ここに書く) */
 const WEIGHT_SOURCE = "meal_weight";
@@ -29,9 +31,16 @@ interface SetRow {
   done_at: string | null;
   tag: string | null;
   rir: number | null;
+  kind: string | null;
+  memo: string | null;
 }
 
-const COLUMNS = "id, date, exercise_id, seq, weight, reps, body_kg, body_date, load, rest_seconds, done_at, tag, rir";
+const COLUMNS = "id, date, exercise_id, seq, weight, reps, body_kg, body_date, load, rest_seconds, done_at, tag, rir, kind, memo";
+
+/** 保存した種類を読む(知らない値はふつうのセット) */
+const kindOf = (v: string | null): SetKind | null => (v === "up" || v === "drop" ? v : null);
+/** セット数に数える行(アップとドロップは数えない。PR #96)。SQL では「kind IS NULL」 */
+const counted = (r: SetRow) => kindOf(r.kind) === null;
 
 function toSet(r: SetRow): TrainingSet {
   return {
@@ -47,6 +56,8 @@ function toSet(r: SetRow): TrainingSet {
     doneAt: r.done_at,
     tag: r.tag ?? null,
     rir: r.rir ?? null,
+    kind: kindOf(r.kind ?? null),
+    memo: r.memo ?? null,
   };
 }
 
@@ -253,7 +264,7 @@ export async function buildDay(ctx: FeatureRequestContext, cat: Catalog, date: s
     exercises: order.map((exerciseId) => ({ exerciseId, sets: byExercise.get(exerciseId)! })),
     totals: {
       exercises: new Set(done.map((r) => r.exercise_id)).size,
-      sets: done.length,
+      sets: done.filter(counted).length,
       reps: done.reduce((s, r) => s + (cat.find(r.exercise_id)?.method === "time" ? 0 : r.reps ?? 0), 0),
       load: done.reduce((s, r) => s + (r.load ?? 0), 0),
       minutes: energy.minutes,
@@ -279,7 +290,7 @@ export async function buildHistory(ctx: FeatureRequestContext, today: string, mo
       .bind(ctx.user.id, `${month}-01`, `${month}-32`)
       .all<{ date: string; exercise_id: string }>(),
     ctx.db
-      .prepare("SELECT date, exercise_id, COUNT(*) AS n FROM training_sets WHERE user_id = ? AND date >= ? AND date <= ? AND reps IS NOT NULL GROUP BY date, exercise_id")
+      .prepare("SELECT date, exercise_id, COUNT(*) AS n FROM training_sets WHERE user_id = ? AND date >= ? AND date <= ? AND reps IS NOT NULL AND kind IS NULL GROUP BY date, exercise_id")
       .bind(ctx.user.id, first, end)
       .all<{ date: string; exercise_id: string; n: number }>(),
   ]);
@@ -312,7 +323,7 @@ export async function exerciseActivity(
 ): Promise<{ lastDates: Record<string, string>; weekSets: Record<string, number> }> {
   const rows = await db
     .prepare(
-      "SELECT exercise_id, MAX(date) AS date, SUM(CASE WHEN date >= ? THEN 1 ELSE 0 END) AS week FROM training_sets WHERE user_id = ? AND reps IS NOT NULL AND date <= ? GROUP BY exercise_id",
+      "SELECT exercise_id, MAX(date) AS date, SUM(CASE WHEN date >= ? AND kind IS NULL THEN 1 ELSE 0 END) AS week FROM training_sets WHERE user_id = ? AND reps IS NOT NULL AND date <= ? GROUP BY exercise_id",
     )
     .bind(addDays(date, -6), userId, date)
     .all<{ exercise_id: string; date: string; week: number | null }>();
@@ -429,6 +440,10 @@ export interface SetInputBody {
   restSeconds: number | null;
   /** 限界まであと何回(0〜3。3 は「3回以上」)。直すときだけ */
   rir?: number | null;
+  /** セットの種類(アップ・ドロップ。PR #96)。空はふつうのセット */
+  kind?: SetKind | null;
+  /** セットのメモ(PR #96)。直すときだけ */
+  memo?: string | null;
 }
 
 /** セットを足す。タグは、その日のその種目のセットがあればそれを引き継ぎ、無ければ tag(画面で選んだタグ)を使う */
@@ -437,7 +452,7 @@ export async function addSet(ctx: FeatureRequestContext, date: string, exercise:
   const now = nowIso();
   await ctx.db
     .prepare(
-      "INSERT INTO training_sets (user_id, date, exercise_id, seq, weight, reps, body_kg, body_date, load, rest_seconds, done_at, tag, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO training_sets (user_id, date, exercise_id, seq, weight, reps, body_kg, body_date, load, rest_seconds, done_at, tag, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(
       ctx.user.id,
@@ -452,6 +467,7 @@ export async function addSet(ctx: FeatureRequestContext, date: string, exercise:
       input.restSeconds,
       input.reps !== null ? now : null,
       next.seq > 1 ? next.tag : tag,
+      input.kind ?? null,
       now,
       now,
     )
@@ -471,11 +487,13 @@ export async function updateSet(ctx: FeatureRequestContext, exercise: Exercise, 
   const reps = patch.reps !== undefined ? patch.reps : row.reps;
   const restSeconds = patch.restSeconds !== undefined ? patch.restSeconds : row.rest_seconds;
   const doneAt = reps === null ? null : row.done_at ?? nowIso();
-  // 回数を消したら RIR も消す(予定のセットに RIR は無い)
-  const rir = reps === null ? null : patch.rir !== undefined ? patch.rir : row.rir;
+  const kind = patch.kind !== undefined ? patch.kind : kindOf(row.kind);
+  const memo = patch.memo !== undefined ? patch.memo : row.memo;
+  // 回数を消したら RIR も消す(予定のセットに RIR は無い)。アップとドロップにも RIR は付けない(きついセットに数えないため。PR #96)
+  const rir = reps === null || kind !== null ? null : patch.rir !== undefined ? patch.rir : row.rir;
   await ctx.db
-    .prepare("UPDATE training_sets SET weight = ?, reps = ?, load = ?, rest_seconds = ?, done_at = ?, rir = ?, updated_at = ? WHERE id = ? AND user_id = ?")
-    .bind(weight, reps, computeLoad(exercise, weight, reps, row.body_kg), restSeconds, doneAt, rir, nowIso(), row.id, ctx.user.id)
+    .prepare("UPDATE training_sets SET weight = ?, reps = ?, load = ?, rest_seconds = ?, done_at = ?, rir = ?, kind = ?, memo = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+    .bind(weight, reps, computeLoad(exercise, weight, reps, row.body_kg), restSeconds, doneAt, rir, kind, memo, nowIso(), row.id, ctx.user.id)
     .run();
 }
 
@@ -492,7 +510,8 @@ export async function copyLast(ctx: FeatureRequestContext, cat: Catalog, date: s
   if (state.sets.length > 0 || !state.last) return;
   // タグを選んでいなければ前回のタグを、選んでいればそのタグを引き継ぐ
   const tag = state.tag ?? state.last.sets[0]?.tag ?? null;
-  for (const s of state.last.sets) await addSet(ctx, date, exercise, { weight: s.weight, reps: null, restSeconds: null }, tag);
+  // アップとドロップの並びも引き継ぐ(PR #96)。メモは引き継がない
+  for (const s of state.last.sets) await addSet(ctx, date, exercise, { weight: s.weight, reps: null, restSeconds: null, kind: s.kind }, tag);
 }
 
 // ---- 本人の種目の一覧(本人が足した種目・部位の変更・出さない部位) ----
@@ -694,7 +713,7 @@ function daySummary(cat: Catalog, userId: number, date: string, rows: readonly S
     recordedAt: dayStartIso(date),
     value: Math.round(energy.minutes * 10) / 10,
     unit: "min",
-    payload: JSON.stringify({ mets: energy.mets, sets: done.length }),
+    payload: JSON.stringify({ mets: energy.mets, sets: done.filter(counted).length }),
   };
 }
 
