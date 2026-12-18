@@ -1,7 +1,8 @@
 /**
  * 記録の詳細「メニューの栄養素」(/<機能ID>/entry/<id>/。カロミルの記録の詳細に合わせる。13-3)。
  * 上から: ブランド・名前・栄養素 → 食べた量を変更 → 食べた時間を変更(日付と食事区分のボタン、「10時頃」)
- * → 食べた人を変更(家族が2人以上のとき。間違えて自分に記録したときなど。2026-12-15 ユーザー要望)→ 備考 → 出典 → 削除する・更新する。
+ * → 食べた人を変更(家族が2人以上のとき。間違えて自分に記録したときなど。2026-12-15 ユーザー要望)
+ * → ほかの人にコピー(画面の量・日時・区分・備考のまま、選んだ人に写す。この画面に残る。2026-12-18 ユーザー要望)→ 備考 → 出典 → 削除する・更新する。
  * 食べた人を変えて更新したら、移した先の人の1日の画面へ戻る。
  * 左上の × で、変えずに1日の画面へ戻る。戻るときは、その記録の食事区分のところまで送る(2026-12-13 ユーザー指定)。
  * 削除する・更新するのボタンは、画面の下に付けておく(下までスクロールしなくても押せる。2026-12-13 ユーザー指定)。
@@ -58,6 +59,9 @@ export function EntryDetail({
   const [time, setTime] = useState("");
   const [note, setNote] = useState("");
   const [personId, setPersonId] = useState(0);
+  // ほかの人にコピー: 写す先と、写したあとの知らせ
+  const [copyTo, setCopyTo] = useState<ReadonlySet<number>>(new Set());
+  const [copied, setCopied] = useState<string | null>(null);
   const [editWhen, setEditWhen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -100,6 +104,25 @@ export function EntryDetail({
       navigate(dayHref(featureId, state.date, state.personId, nextSlot));
     } catch (e) {
       setError(errorText(e));
+      setBusy(false);
+    }
+  };
+
+  const copy = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const personIds = detail.people.filter((p) => copyTo.has(p.id)).map((p) => p.id);
+      await apiFetch("/entries/copy", {
+        method: "POST",
+        body: JSON.stringify({ entryIds: [entryId], personIds, date, slot, time: time || null, ratio, note }),
+      });
+      const names = detail.people.filter((p) => copyTo.has(p.id)).map((p) => p.name);
+      setCopied(`${names.join("・")}の${shortDate(date)}・${slotLabel(slot)}にコピーしました。`);
+      setCopyTo(new Set());
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
       setBusy(false);
     }
   };
@@ -194,6 +217,44 @@ export function EntryDetail({
           </div>
           {personId !== detail.personId && (
             <p className="note">更新すると、{detail.people.find((p) => p.id === personId)?.name ?? ""}の記録に移ります。</p>
+          )}
+        </section>
+      )}
+
+      {detail.people.length > 1 && (
+        <section className="panel">
+          <h3 className="meal-label">ほかの人にコピー</h3>
+          <div className="meal-who__chips" role="group" aria-label="コピー先の人">
+            {detail.people
+              .filter((p) => p.id !== detail.personId)
+              .map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={copyTo.has(p.id)}
+                  className={copyTo.has(p.id) ? "meal-who__chip meal-who__chip--on" : "meal-who__chip"}
+                  onClick={() => {
+                    const next = new Set(copyTo);
+                    if (next.has(p.id)) next.delete(p.id);
+                    else next.add(p.id);
+                    setCopyTo(next);
+                    setCopied(null);
+                  }}
+                >
+                  {p.name}
+                </button>
+              ))}
+          </div>
+          <p className="note">この画面の量・日付・食事区分・時刻のまま写します(この記録はそのまま残ります)。</p>
+          <div className="buttons">
+            <button type="button" className="button--secondary" disabled={busy || copyTo.size === 0} onClick={() => void copy()}>
+              コピーする
+            </button>
+          </div>
+          {copied && (
+            <p className="message" role="status">
+              {copied}
+            </p>
           )}
         </section>
       )}

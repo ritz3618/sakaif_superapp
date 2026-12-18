@@ -206,6 +206,34 @@ describe("家族の分をまとめて記録する(13-15)", () => {
     await expect(api(`/entries/${id}`, "PATCH", { personId: "2" })).rejects.toThrow("400");
   });
 
+  it("まとめて食べた人を変える(2026-12-18)。返すのは元の人の1日。家族にいない人は 400", async () => {
+    const { api, self, spouse, food } = await setup();
+    await api("/entries", "POST", { personId: self.id, date: "2026-12-05", slot: "lunch", foodId: food.id, ratio: 100 });
+    const day = await api<DayState>("/entries", "POST", { personId: self.id, date: "2026-12-05", slot: "dinner", foodId: food.id, ratio: 50 });
+    const ids = day.entries.map((e) => e.id);
+    await expect(api("/entries/move", "POST", { entryIds: ids, personId: 999 })).rejects.toThrow("400");
+    const result = await api<{ moved: number; day: DayState }>("/entries/move", "POST", { entryIds: ids, personId: spouse.id });
+    expect(result.moved).toBe(2);
+    expect(result.day.personId).toBe(self.id);
+    expect(result.day.entries).toEqual([]);
+    const spouseDay = await api<DayState>(`/day?date=2026-12-05&person=${spouse.id}`);
+    expect(spouseDay.entries.map((e) => [e.slot, e.ratio])).toEqual([
+      ["lunch", 100],
+      ["dinner", 50],
+    ]);
+  });
+
+  it("記録の詳細からのコピーは、画面の区分・時刻・量・備考で写す。元の記録はそのまま(2026-12-18)", async () => {
+    const { api, self, child, food } = await setup();
+    const day = await api<DayState>("/entries", "POST", { personId: self.id, date: "2026-12-05", slot: "lunch", foodId: food.id, ratio: 100 });
+    const id = day.entries[0]!.id;
+    await api("/entries/copy", "POST", { entryIds: [id], personIds: [child.id], date: "2026-12-06", slot: "dinner", time: "19:00", ratio: 50, note: "半分" });
+    const childDay = await api<DayState>(`/day?date=2026-12-06&person=${child.id}`);
+    expect(childDay.entries).toMatchObject([{ slot: "dinner", time: "19:00", ratio: 50, note: "半分" }]);
+    expect((await api<DayState>(`/day?date=2026-12-05&person=${self.id}`)).entries).toMatchObject([{ id, slot: "lunch", ratio: 100 }]);
+    await expect(api("/entries/copy", "POST", { entryIds: [id], personIds: [child.id], date: null, slot: "dinner", time: null, ratio: 0, note: null })).rejects.toThrow("400");
+  });
+
   it("メニューグループのまとめての記録も、選んだ人全員に同じ量で入れる", async () => {
     const { api, self, child, food } = await setup();
     await api("/entries/batch", "POST", {

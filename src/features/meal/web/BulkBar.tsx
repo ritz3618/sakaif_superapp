@@ -1,6 +1,7 @@
 /**
  * 1日の画面の「まとめて操作」の下の帯(13-3・13-13)。選んだ記録を、
  * - 家族にコピー: 選んだ人に、量もそのまま写す(日付は同じ日が初期値。変えられる)。細かい修正はコピー先で行う。
+ * - 食べた人を変更: 選んだ記録を、ほかの1人の記録に移す(間違えて記録したとき。2026-12-18 ユーザー要望)。
  * - メニューグループに保存: 選んだ品と量で、メニューグループを作る(マイメニューのタブから、まとめて記録できる)。
  * - 削除: まとめて消す。
  */
@@ -10,7 +11,7 @@ import { PORTIONS_MAX } from "../shared/nutrition";
 import type { DayState, Entry } from "../shared/types";
 import { errorText, shortDate } from "./format";
 
-type Panel = "copy" | "group" | null;
+type Panel = "copy" | "move" | "group" | null;
 
 export function BulkBar({
   apiFetch,
@@ -28,6 +29,8 @@ export function BulkBar({
   const [targets, setTargets] = useState<Set<number>>(() => new Set(others.length === 1 ? [others[0]!.id] : []));
   const [date, setDate] = useState(state.date);
   const [name, setName] = useState("");
+  // 移す先(1人)。家族が2人なら、もう1人を選んでおく
+  const [moveTo, setMoveTo] = useState<number | null>(() => (others.length === 1 ? others[0]!.id : null));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const count = entries.length;
@@ -52,6 +55,17 @@ export function BulkBar({
       });
       const names = state.people.filter((p) => targets.has(p.id)).map((p) => (p.isSelf ? "自分" : p.name));
       onDone(`${count}件を${names.join("・")}の${shortDate(date)}にコピーしました。`);
+    });
+
+  const move = () =>
+    run(async () => {
+      const response = await apiFetch("/entries/move", {
+        method: "POST",
+        body: JSON.stringify({ entryIds: entries.map((e) => e.id), personId: moveTo }),
+      });
+      const result = (await response.json()) as { moved: number; day: DayState };
+      const who = state.people.find((p) => p.id === moveTo);
+      onDone(`${result.moved}件を${who?.isSelf ? "自分" : (who?.name ?? "")}の記録に移しました。`, result.day);
     });
 
   const saveGroup = () =>
@@ -113,6 +127,38 @@ export function BulkBar({
           </div>
         </div>
       )}
+      {panel === "move" && (
+        <div className="meal-bulkbar__panel">
+          <h3 className="meal-label">食べた人を変更</h3>
+          {others.length === 0 ? (
+            <p className="note">移す先の人がいません(設定画面で追加できます)。</p>
+          ) : (
+            <div className="meal-who__chips" role="radiogroup" aria-label="移す先の人">
+              {others.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={moveTo === p.id}
+                  className={moveTo === p.id ? "meal-who__chip meal-who__chip--on" : "meal-who__chip"}
+                  onClick={() => setMoveTo(p.id)}
+                >
+                  {p.isSelf ? "自分" : p.name}
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="note">日付・食事区分・量・時刻はそのままで、選んだ人の記録になります(この人の記録からは消えます)。</p>
+          <div className="buttons">
+            <button type="button" disabled={busy || count === 0 || moveTo === null} onClick={() => void move()}>
+              {count}件を移す
+            </button>
+            <button type="button" className="button--secondary" onClick={() => setPanel(null)}>
+              戻る
+            </button>
+          </div>
+        </div>
+      )}
       {panel === "group" && (
         <div className="meal-bulkbar__panel">
           <h3 className="meal-label">メニューグループに保存</h3>
@@ -136,6 +182,9 @@ export function BulkBar({
         <span className="meal-bulkbar__count">{count}件を選択中</span>
         <button type="button" className="button--small" disabled={count === 0 || busy} aria-pressed={panel === "copy"} onClick={() => setPanel("copy")}>
           家族にコピー
+        </button>
+        <button type="button" className="button--small button--secondary" disabled={count === 0 || busy} aria-pressed={panel === "move"} onClick={() => setPanel("move")}>
+          人を変更
         </button>
         <button type="button" className="button--small button--secondary" disabled={count === 0 || busy} aria-pressed={panel === "group"} onClick={() => setPanel("group")}>
           グループに保存

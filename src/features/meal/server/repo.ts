@@ -577,22 +577,53 @@ export async function copyEntries(
   personIds: readonly number[],
   date: string | null,
   userId: number,
+  /** 写すときに変える値(記録の詳細で、画面の値のまま写すとき。2026-12-18)。無ければ元のまま */
+  override: { slot: SlotId; time: string | null; ratio: number; note: string | null } | null = null,
 ): Promise<number> {
   if (entryIds.length === 0 || personIds.length === 0) return 0;
   const at = nowIso();
   const marks = entryIds.map(() => "?").join(", ");
+  const o = override ? 1 : 0;
   const results = await db.batch(
     personIds.map((personId) =>
       db
         .prepare(
           `INSERT INTO meal_entries (person_id, date, slot, time, food_id, food_name, base_label, kcal, protein, fat, carbs, ratio, note, created_by, updated_by, created_at, updated_at)
-           SELECT ?, COALESCE(?, date), slot, time, food_id, food_name, base_label, kcal, protein, fat, carbs, ratio, note, ?, ?, ?, ?
+           SELECT ?, COALESCE(?, date), CASE WHEN ? THEN ? ELSE slot END, CASE WHEN ? THEN ? ELSE time END,
+                  food_id, food_name, base_label, kcal, protein, fat, carbs,
+                  CASE WHEN ? THEN ? ELSE ratio END, CASE WHEN ? THEN ? ELSE note END, ?, ?, ?, ?
            FROM meal_entries WHERE id IN (${marks}) ORDER BY id`,
         )
-        .bind(personId, date, userId, userId, at, at, ...entryIds),
+        .bind(
+          personId,
+          date,
+          o,
+          override?.slot ?? null,
+          o,
+          override?.time ?? null,
+          o,
+          override?.ratio ?? null,
+          o,
+          override?.note ?? null,
+          userId,
+          userId,
+          at,
+          at,
+          ...entryIds,
+        ),
     ),
   );
   return results.reduce((n, r) => n + (r.meta.changes ?? 0), 0);
+}
+
+/** 記録の食べた人を変える(まとめて操作の「食べた人を変更」。2026-12-18)。変えた件数を返す */
+export async function moveEntries(db: D1Database, ids: readonly number[], personId: number, userId: number): Promise<number> {
+  if (ids.length === 0) return 0;
+  const result = await db
+    .prepare(`UPDATE meal_entries SET person_id = ?, updated_by = ?, updated_at = ? WHERE id IN (${ids.map(() => "?").join(", ")})`)
+    .bind(personId, userId, nowIso(), ...ids)
+    .run();
+  return result.meta.changes ?? 0;
 }
 
 export async function deleteEntries(db: D1Database, ids: readonly number[]): Promise<void> {

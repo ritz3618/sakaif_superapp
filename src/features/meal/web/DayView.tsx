@@ -8,7 +8,7 @@
  * 食事区分の記録の下に「筋トレ」の帯と「維持カロリー」(2026-12-09。2026-12-11 に作り直し、その日の収支は栄養サマリーに移した)、「体重とグラフ」、さらにその下にチートデイ・切れ食いの切り替え(ユーザー指定 2026-12-08)。
  * 左右にスワイプすると、前後の日に移る(左へ払うと次の日、右へ払うと前の日。カロミルと同じ向き。ユーザー指定 2026-12-09)。
  */
-import { useEffect, useRef, useState, type TouchEvent } from "react";
+import { useEffect, useRef, useState, type ReactNode, type TouchEvent } from "react";
 import {
   Link,
   navigate,
@@ -24,6 +24,7 @@ import { addDays, dayTitle, errorText, grams, kcal, slotForNow } from "./format"
 import { Summary } from "./Summary";
 import { EnergyBalance, EnergyPanel, useEnergy } from "./EnergyPanel";
 import { SlotIcon } from "./SlotIcon";
+import { useSwipeDelete } from "./swipeDelete";
 import { DayModePanel, goalBadge, Saburo, WeeklyReviewPanel } from "./DayPlan";
 
 /** 1日の画面。slot を渡すと、その食事区分のところまで送って開く(記録の詳細・追加の画面から戻るとき。2026-12-13 ユーザー指定) */
@@ -304,16 +305,55 @@ export function EstimateMark({ entry }: { entry: Pick<Entry, "provenance"> }) {
 }
 
 /** 記録の1件。見出し(名前 基準量 (量%))と、カロリー・PFC の4つ。まとめて操作の間は、押すと選ぶ */
+/**
+ * 記録の1行(押すと記録の詳細)。左へ払うと「削除」が出て、最後まで払うとそのまま消す(swipeDelete.ts。2026-12-18)。
+ * 行の上では、横に払っても日付はめくらない(data-noswipe)。
+ */
+function SwipeEntry({
+  entry,
+  href,
+  body,
+  open,
+  onOpen,
+  onDelete,
+}: {
+  entry: Entry;
+  href: string;
+  body: ReactNode;
+  open: boolean;
+  onOpen(open: boolean): void;
+  onDelete(): void;
+}) {
+  const slide = useRef<HTMLDivElement>(null);
+  useSwipeDelete(slide, { open, onOpen: () => onOpen(true), onClose: () => onOpen(false), onDelete });
+  return (
+    <li className="meal-swipe" data-noswipe>
+      <button type="button" className="meal-swipe__delete" tabIndex={open ? 0 : -1} aria-label={`「${entry.name}」の記録を削除`} onClick={onDelete}>
+        削除
+      </button>
+      <div ref={slide} className="meal-swipe__slide">
+        {/* リンクを引っぱって動かす(ドラッグ)にならないように */}
+        <Link className="meal-item" href={href} draggable={false}>
+          {body}
+        </Link>
+      </div>
+    </li>
+  );
+}
+
 function EntryCard({
   entry,
   href,
   selected,
   onToggle,
+  swipe,
 }: {
   entry: Entry;
   href: string;
   selected?: boolean;
   onToggle?(): void;
+  /** 払って消す(まとめて操作のときは無し) */
+  swipe?: { open: boolean; onOpen(open: boolean): void; onDelete(): void };
 }) {
   const n = entryNutrients(entry);
   const body = (
@@ -359,6 +399,7 @@ function EntryCard({
       </li>
     );
   }
+  if (swipe) return <SwipeEntry entry={entry} href={href} body={body} {...swipe} />;
   return (
     <li>
       <Link className="meal-item" href={href}>
@@ -417,6 +458,18 @@ export function DayView({
   // まとめて操作: null なら通常の画面。選んだ記録の ID
   const [selected, setSelected] = useState<Set<number> | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // 左へ払って「削除」が出ている記録(1つだけ)
+  const [openId, setOpenId] = useState<number | null>(null);
+  const removeEntry = async (entry: Entry) => {
+    setOpenId(null);
+    try {
+      const response = await apiFetch(`/entries/${entry.id}`, { method: "DELETE" });
+      onChanged((await response.json()) as DayState);
+      setNotice(`「${entry.name}」の記録を削除しました。`);
+    } catch (e) {
+      setNotice(`削除できませんでした: ${errorText(e)}`);
+    }
+  };
   const toggle = (ids: number[], on: boolean) => {
     if (!selected) return;
     const next = new Set(selected);
@@ -555,6 +608,11 @@ export function DayView({
                           ? () => toggle([e.id], !selected.has(e.id))
                           : undefined
                       }
+                      swipe={{
+                        open: openId === e.id,
+                        onOpen: (open) => setOpenId(open ? e.id : openId === e.id ? null : openId),
+                        onDelete: () => void removeEntry(e),
+                      }}
                     />
                   ))}
                 </ul>

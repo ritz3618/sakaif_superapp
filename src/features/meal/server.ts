@@ -9,7 +9,7 @@
  *   GET /goal?person=・PUT /goal(目標)
  *   GET /people・POST /people・PATCH /people/:id・DELETE /people/:id(記録する人。タブは本人が先頭)
  *   手順3(13-13):
- *   POST /entries/batch(メニューグループなど、何品かをまとめて記録)・POST /entries/copy(家族へのコピー)・POST /entries/delete(まとめて削除)
+ *   POST /entries/batch(メニューグループなど、何品かをまとめて記録)・POST /entries/copy(家族へのコピー)・POST /entries/move(まとめて食べた人を変更)・POST /entries/delete(まとめて削除)
  *   GET /my(マイメニューのタブ: 家族が作った食品とメニューグループ)・DELETE /foods/:id・POST /foods/kalori(kalori の商品を食品にする)
  *   GET /recipes/:id・POST /recipes・PUT /recipes/:id(レシピ)・GET /groups/:id・POST /groups・PUT /groups/:id・DELETE /groups/:id
  *   手順4(13-14): GET /barcode/:code(バーコードの食品)・POST /barcodes(バーコードと食品を結びつける)。
@@ -73,6 +73,7 @@ import {
   COPY_MAX,
   copyEntries,
   deleteEntries,
+  moveEntries,
   deleteFood,
   deleteGroup,
   getFoods,
@@ -352,7 +353,7 @@ export default defineFeatureServer({
     // 家族へのコピー(13-3): 選んだ記録を、選んだ人に写す。量もそのまま。日付を渡さなければ元と同じ日
     app.post("/entries/copy", async (c) => {
       const ctx = featureContext(c);
-      const input = await body<{ entryIds: unknown; personIds: unknown; date: string | null }>(c);
+      const input = await body<{ entryIds: unknown; personIds: unknown; date: string | null; slot?: unknown; time?: unknown; ratio?: unknown; note?: unknown }>(c);
       const entryIds = idList(input.entryIds, COPY_MAX);
       if (!entryIds) return c.json({ error: `コピーする記録を1〜${COPY_MAX}件選んでください` }, 400);
       const people = await peopleFor(ctx);
@@ -360,7 +361,32 @@ export default defineFeatureServer({
       if (!personIds || !personIds.every((id) => people.some((p) => p.id === id))) return c.json({ error: "コピー先の人を選んでください" }, 400);
       const date = input.date ?? null;
       if (date !== null && !isDate(date)) return c.json({ error: "日付の形式が正しくありません" }, 400);
-      return c.json({ copied: await copyEntries(ctx.db, entryIds, personIds, date, ctx.user.id) });
+      // 記録の詳細からのコピー(1件): 画面の食事区分・時刻・量・備考で写す(2026-12-18)
+      let override: { slot: SlotId; time: string | null; ratio: number; note: string | null } | null = null;
+      if (input.slot !== undefined) {
+        if (entryIds.length !== 1) return c.json({ error: "値を変えて写せるのは1件だけです" }, 400);
+        const time = input.time === null || input.time === "" || input.time === undefined ? null : input.time;
+        if (!isSlotId(input.slot)) return c.json({ error: "食事区分が正しくありません" }, 400);
+        if (time !== null && (typeof time !== "string" || !TIME_PATTERN.test(time))) return c.json({ error: "時刻の形式が正しくありません" }, 400);
+        if (typeof input.ratio !== "number" || !isValidRatio(input.ratio)) return c.json({ error: "食べた量は 1〜2000% で入れてください" }, 400);
+        const note = typeof input.note === "string" ? cleanText(input.note, MAX_NOTE) : null;
+        override = { slot: input.slot, time: time as string | null, ratio: input.ratio, note };
+      }
+      return c.json({ copied: await copyEntries(ctx.db, entryIds, personIds, date, ctx.user.id, override) });
+    });
+
+    // まとめて食べた人を変える(間違えて記録した人から移す。2026-12-18)。返すのは元の人(開いていた画面)の1日
+    app.post("/entries/move", async (c) => {
+      const ctx = featureContext(c);
+      const input = await body<{ entryIds: unknown; personId: unknown }>(c);
+      const entryIds = idList(input.entryIds, COPY_MAX);
+      if (!entryIds) return c.json({ error: `移す記録を1〜${COPY_MAX}件選んでください` }, 400);
+      const person = typeof input.personId === "number" && Number.isInteger(input.personId) ? await getPerson(ctx.db, input.personId) : null;
+      if (!person) return c.json({ error: "食べた人が見つかりません" }, 400);
+      const first = await getEntry(ctx.db, entryIds[0]!);
+      if (!first) return c.json({ error: "記録が見つかりません" }, 404);
+      const moved = await moveEntries(ctx.db, entryIds, person.id, ctx.user.id);
+      return c.json({ moved, day: await buildDay(ctx, first.date, first.personId) });
     });
 
     app.post("/entries/delete", async (c) => {

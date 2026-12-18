@@ -570,6 +570,46 @@
   border-bottom: none;
 }
 
+/*
+ * 記録の行を左へ払って消す(2026-12-18。swipeDelete.ts)。行の下に赤い帯と「削除」を置き、行の中身(slide)を指について動かす。
+ * 最後まで払う距離を超えたら、「削除」を行いっぱいに広げて知らせる。
+ */
+.meal-swipe {
+  position: relative;
+  overflow: hidden;
+  background: #d93a32;
+}
+
+.meal-swipe__slide {
+  position: relative;
+  z-index: 1;
+  background: var(--bg);
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+[data-feature="meal"] .meal-swipe__delete {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 84px;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: #fff;
+  font-weight: 700;
+  transition: width 150ms ease-out;
+}
+
+.meal-swipe[data-swipe="full"] .meal-swipe__delete {
+  width: 100%;
+}
+
 .meal-item__title {
   display: block;
   text-align: center;
