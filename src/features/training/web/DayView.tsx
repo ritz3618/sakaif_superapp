@@ -25,10 +25,12 @@ import { ShareButton } from "./ShareButton";
 /** めくった向き。日付が変わると画面が作り直されるので、次の画面に渡すためにここに置く */
 let enterNext: FlipDir | 0 = 0;
 
+/** セットの文字。アップは「UP」、ドロップは「↳」を前に付ける(PR #96) */
 function setText(s: TrainingSet, time: boolean): string {
-  if (time) return `${s.reps ?? "−"}秒`;
+  const mark = s.kind === "up" ? "UP " : s.kind === "drop" ? "↳" : "";
+  if (time) return `${mark}${s.reps ?? "−"}秒`;
   const w = s.weight === null ? "自重" : `${kg(s.weight)}kg`;
-  return `${w}×${s.reps ?? "−"}`;
+  return `${mark}${w}×${s.reps ?? "−"}`;
 }
 
 export function DayView({

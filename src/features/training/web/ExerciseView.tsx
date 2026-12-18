@@ -16,11 +16,14 @@
  *   選ぶと、前回・勝ち条件・自己ベスト・推移が同じタグの記録だけになる(提案をユーザーが「進めて」で採用)
  * 2026-12-17(PR #91。段階7): 回数を入れたセットの下に RIR(限界まであと何回)の 0・1・2・3+ のボタン。押さなくてもよい。
  *   もう一度押すと消える。分析の「きついセット」に使う
+ * 2026-12-18(PR #96。ユーザー依頼): 今のアプリと同じく、セットごとのメモ欄。セットの下の行に「アップ」「ドロップ」のボタン。
+ *   アップとドロップはセット数に数えない。ドロップは直前のセットに付くので、少し右に寄せて番号を「↳」にする
+ *   (最初のセットとアップの次はドロップにできない)。アップとドロップには RIR を出さない(Claude の判断)
  */
 import { useEffect, useRef, useState } from "react";
 import { estimate1RM, liftedWeight, weightForReps, winProgress, winTarget } from "../shared/calc";
 import { partLabel, RECORD_METHODS, type Exercise } from "../shared/exercises";
-import type { ExerciseState, MaxRecord, TrainingSet } from "../shared/types";
+import { canDrop, SET_KIND_LABEL, SET_KINDS, SET_MEMO_MAX, setLabels, type ExerciseState, type MaxRecord, type SetKind, type TrainingSet } from "../shared/types";
 import { clock, dateLabel, kg } from "./format";
 import { sendCatalogChange, useCatalog } from "./catalog";
 import { PartSelect } from "./PartSelect";
@@ -97,8 +100,12 @@ function RestBar({
   );
 }
 
+type SetPatch = { weight?: number | null; reps?: number | null; rir?: number | null; kind?: SetKind | null; memo?: string | null };
+
 function SetRow({
   set,
+  label,
+  dropOk,
   exercise,
   bodyKg,
   hintReps,
@@ -107,21 +114,27 @@ function SetRow({
   onDelete,
 }: {
   set: TrainingSet;
+  /** 番号の見出し(1, 2, …・UP・↳) */
+  label: string;
+  /** ドロップにできるか(直前にアップではないセットがある) */
+  dropOk: boolean;
   exercise: Exercise;
   bodyKg: number | null;
   hintReps: number | null;
-  onSave(id: number, patch: { weight?: number | null; reps?: number | null; rir?: number | null }): void;
+  onSave(id: number, patch: SetPatch): void;
   onRest(set: TrainingSet, reps: number): void;
   onDelete(id: number): void;
 }) {
   const [weight, setWeight] = useState(set.weight === null ? "" : String(set.weight));
   const [reps, setReps] = useState(set.reps === null ? "" : String(set.reps));
+  const [memo, setMemo] = useState(set.memo ?? "");
   const editing = useRef(false);
   useEffect(() => {
     if (editing.current) return;
     setWeight(set.weight === null ? "" : String(set.weight));
     setReps(set.reps === null ? "" : String(set.reps));
-  }, [set.weight, set.reps]);
+    setMemo(set.memo ?? "");
+  }, [set.weight, set.reps, set.memo]);
 
   const method = RECORD_METHODS[exercise.method];
   const repsNum = parseNum(reps);
@@ -130,8 +143,8 @@ function SetRow({
   const done = set.reps !== null;
 
   return (
-    <li className={done ? "training-set training-set--done" : "training-set"}>
-      <span className="training-set__no">{set.seq}</span>
+    <li className={["training-set", done && "training-set--done", set.kind && `training-set--${set.kind}`].filter(Boolean).join(" ")}>
+      <span className="training-set__no">{label}</span>
       {method.weightLabel ? (
         <label className="training-set__field">
           <input
@@ -181,7 +194,38 @@ function SetRow({
       <button type="button" className="training-set__delete button--secondary" aria-label={`${set.seq}セット目を消す`} onClick={() => onDelete(set.id)}>
         ×
       </button>
-      {done && exercise.method !== "time" && (
+      <div className="training-set__extra">
+        {SET_KINDS.map((k) => (
+          <button
+            key={k}
+            type="button"
+            className={set.kind === k ? "training-kind training-kind--on" : "training-kind"}
+            aria-pressed={set.kind === k}
+            disabled={k === "drop" && set.kind !== "drop" && !dropOk}
+            onPointerDown={() => (editing.current = false)}
+            onClick={() => onSave(set.id, { kind: set.kind === k ? null : k })}
+          >
+            {SET_KIND_LABEL[k]}
+          </button>
+        ))}
+        <input
+          className="training-set__memo"
+          value={memo}
+          maxLength={SET_MEMO_MAX}
+          placeholder="メモ"
+          aria-label={`${label}のメモ`}
+          enterKeyHint="done"
+          onFocus={() => (editing.current = true)}
+          onChange={(e) => setMemo(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          onBlur={() => {
+            editing.current = false;
+            const v = memo.trim() === "" ? null : memo.trim();
+            if (v !== set.memo) onSave(set.id, { memo: v });
+          }}
+        />
+      </div>
+      {done && set.kind === null && exercise.method !== "time" && (
         <div className="training-rir" role="group" aria-label={`${set.seq}セット目の、限界まであと何回`}>
           <span className="training-rir__label">あと何回?</span>
           {[0, 1, 2, 3].map((n) => (
@@ -432,7 +476,7 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
       setError(e instanceof Error ? e.message : String(e));
     }
   };
-  const save = (id: number, patch: { weight?: number | null; reps?: number | null; restSeconds?: number | null; rir?: number | null }) =>
+  const save = (id: number, patch: SetPatch & { restSeconds?: number | null }) =>
     void send(`/sets/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
   const addSet = () => {
     const lastSet = state.sets.at(-1);
@@ -448,6 +492,8 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
     save(set.id, { reps, restSeconds: seconds });
   };
   const time = exercise.method === "time";
+  const labels = setLabels(state.sets);
+  const lastLabels = state.last ? setLabels(state.last.sets) : [];
 
   return (
     <div className="training-screen">
@@ -477,9 +523,11 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
             {state.tag && <span className="training-tag training-tag--mini">{state.tag}</span>}
           </h3>
           <ol>
-            {state.last.sets.map((s) => (
-              <li key={s.id}>
+            {state.last.sets.map((s, i) => (
+              <li key={s.id} className={s.kind ? `training-last__set--${s.kind}` : undefined}>
+                <span className="training-last__no">{lastLabels[i]}</span>
                 {time ? `${s.reps}秒` : `${s.weight === null ? "自重" : `${kg(s.weight)}kg`} × ${s.reps}`}
+                {s.memo && <small className="training-last__memo">{s.memo}</small>}
               </li>
             ))}
           </ol>
@@ -493,10 +541,12 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
       <WinPanel state={state} exercise={exercise} today={today} />
       {error && <p className="message message--error">{error}</p>}
       <ul className="training-sets">
-        {state.sets.map((s) => (
+        {state.sets.map((s, i) => (
           <SetRow
             key={s.id}
             set={s}
+            label={labels[i]!}
+            dropOk={canDrop(state.sets, i)}
             exercise={exercise}
             bodyKg={state.bodyKg}
             hintReps={state.last?.sets.find((l) => l.seq === s.seq)?.reps ?? null}

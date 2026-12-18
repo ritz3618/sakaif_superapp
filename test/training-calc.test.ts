@@ -531,3 +531,26 @@ describe("どの日の記録にするか", () => {
     expect(trainingDateFor("2026-12-16", midnight + 40 * MIN, null)).toBe("2026-12-16");
   });
 });
+
+describe("アップとドロップ(PR #96)", () => {
+  it("番号はふつうのセットだけ 1, 2, … と数え、アップは UP、ドロップは ↳。ドロップは最初とアップの次にはできない", async () => {
+    const { setLabels, canDrop, countsAsSet } = await import("../src/features/training/shared/types");
+    const sets = [{ kind: "up" as const }, { kind: null }, { kind: "drop" as const }, { kind: "drop" as const }, { kind: null }];
+    expect(setLabels(sets)).toEqual(["UP", "1", "↳", "↳", "2"]);
+    expect(sets.map((_, i) => canDrop(sets, i))).toEqual([false, false, true, true, true]);
+    expect(sets.filter(countsAsSet)).toHaveLength(2);
+  });
+});
+
+describe("分析のセット(PR #96)", () => {
+  it("散布図と筋力低下には、アップとドロップを入れない", async () => {
+    const { workingSets } = await import("../src/features/training/server/physique");
+    const row = { date: "2026-12-10", exercise_id: "bench_press", weight: 60, reps: 8, body_kg: null, rir: null, load: 480 };
+    const sets = workingSets([
+      { ...row, kind: "up" },
+      { ...row, kind: null },
+      { ...row, kind: "drop" },
+    ]);
+    expect(sets).toHaveLength(1);
+  });
+});

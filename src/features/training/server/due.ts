@@ -17,7 +17,7 @@
 import { addDays, jstDate, jstMinuteOfDay, listFamilyUsers, nowIso, type FeatureJobContext } from "../../../core/server/feature-api";
 import { buildCatalog, chargeLabel, partCharges } from "../shared/catalog";
 import { BLOCK_DAYS, cutStartOn, strengthDrops, sundayOf } from "../shared/analysis";
-import { analysisRows, loadPhaseData, weightsOf } from "./physique";
+import { analysisRows, loadPhaseData, weightsOf, workingSets } from "./physique";
 import { exerciseActivity, loadCatalogDataOf } from "./service";
 
 export const DUE_TYPE = "part_due";
@@ -125,7 +125,7 @@ export async function runDueReminder(ctx: FeatureJobContext): Promise<void> {
     const cut = isOn(own.notifyDrop) ? cutStartOn(pd.phases, weights, today) : null;
     if (cut) {
       const rows = await analysisRows(ctx.db, user.id, addDays(cut.start, -BLOCK_DAYS));
-      const drops = strengthDrops((id) => cat.find(id), rows.map((r) => ({ date: r.date, exerciseId: r.exercise_id, weight: r.weight, reps: r.reps, bodyKg: r.body_kg, rir: r.rir })), cut.start, today);
+      const drops = strengthDrops((id) => cat.find(id), workingSets(rows), cut.start, today);
       if (drops.length > 0) {
         const [r] = await ctx.notify({
           type: DROP_TYPE,

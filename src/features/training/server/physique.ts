@@ -120,17 +120,24 @@ interface AnalysisRow {
   body_kg: number | null;
   rir: number | null;
   load: number | null;
+  kind: string | null;
 }
 
 export async function analysisRows(db: D1Database, userId: number, from = "0000-00-00"): Promise<AnalysisRow[]> {
   const rows = await db
-    .prepare("SELECT date, exercise_id, weight, reps, body_kg, rir, load FROM training_sets WHERE user_id = ? AND reps IS NOT NULL AND date >= ? ORDER BY date")
+    .prepare("SELECT date, exercise_id, weight, reps, body_kg, rir, load, kind FROM training_sets WHERE user_id = ? AND reps IS NOT NULL AND date >= ? ORDER BY date")
     .bind(userId, from)
     .all<AnalysisRow>();
   return rows.results;
 }
 
 const toAnalysisSet = (r: AnalysisRow): AnalysisSet => ({ date: r.date, exerciseId: r.exercise_id, weight: r.weight, reps: r.reps, bodyKg: r.body_kg, rir: r.rir });
+
+/**
+ * 散布図と筋力低下に使うセット。アップとドロップは入れない(セット数に数えないため。PR #96)。
+ * 負荷量は、アップとドロップも入れた行(analysisRows)で数える。
+ */
+export const workingSets = (rows: readonly AnalysisRow[]): AnalysisSet[] => rows.filter((r) => r.kind === null).map(toAnalysisSet);
 
 /** その月に自己ベスト(推定1RM)を更新した回数(種目と日の組の数。初めてやった種目は数えない) */
 export function monthPrs(cat: Catalog, rows: readonly AnalysisRow[], month: string): number {
@@ -166,7 +173,7 @@ export async function buildAnalysis(ctx: FeatureRequestContext, today: string): 
   const first = rows[0]?.date ?? today;
   const weights = await weightsOf(ctx.data, ctx.user.id, addDays(first, -60), today);
   const find = (id: string) => cat.find(id);
-  const sets = rows.map(toAnalysisSet);
+  const sets = workingSets(rows);
   const month = today.slice(0, 7);
   const monthRows = rows.filter((r) => r.date.startsWith(month));
   const charges = partCharges(cat, today, activity.weekSets, activity.lastDates);
