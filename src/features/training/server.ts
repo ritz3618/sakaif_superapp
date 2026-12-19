@@ -6,11 +6,13 @@
  *   POST /rest(休憩の終わりの通知を予約)、DELETE /rest(取り消す)
  *   GET /catalog(本人の種目の一覧)、POST /exercises・PATCH /exercises/:id・DELETE /exercises/:id(本人が足す種目)、
  *   PUT /note(種目の共通のメモ。PR #98)、PUT /parts/:exerciseId(種目の部位を変える)、PUT /grouped(下の部位で区切って出す上の部位)、PUT /targets(部位の目標)
+ *   GET /family(切り替えられる家族)。ヘッダー X-Training-Person で、家族の分を記録できる(server/person.ts。定点写真と休憩の通知は本人だけ)
  *   POST /import(今のアプリの過去の記録の取り込み。reset: true で、前に取り込んだ分を消してから)
  * セットを足す・直す・消すと、その日の時間とメッツを共通データに書く(サカミルが消費カロリーに使う)。
  * 種目の部位を変えると、その種目をやった日を書き直す。数え方の版(ENERGY_VERSION)が変わったら、ホームを開いたときにすべての日を書き直す。
  */
 import { runDueReminder } from "./server/due";
+import { actorContext, familyList, isProxy, switchPerson } from "./server/person";
 import {
   addPhoto,
   base64ToBytes,
@@ -27,7 +29,7 @@ import {
   setPhase,
 } from "./server/physique";
 import { isPhaseKind } from "./shared/analysis";
-import { cancelFeatureTimer, defineFeatureServer, featureContext, jstDate, scheduleFeatureTimer } from "../../core/server/feature-api";
+import { cancelFeatureTimer, defineFeatureServer, featureContext, jstDate, listFamilyUsers, scheduleFeatureTimer } from "../../core/server/feature-api";
 import { messages } from "./messages";
 import { CUSTOM_NAME_MAX, findBuiltinExercise, isMajorPart, isRecordMethod, parsePartKey, parseTargetOverrides, SHOWN_MAX_PER_PART, type MajorPartId } from "./shared/exercises";
 import { EXERCISE_NOTE_MAX, SET_KINDS, SET_MEMO_MAX, type ImportDay, type SetKind } from "./shared/types";
@@ -183,6 +185,18 @@ export default defineFeatureServer({
     },
   },
   routes(app) {
+    // 家族の分の記録: ヘッダー X-Training-Person があれば、記録の持ち主をその人に入れ替える(server/person.ts)
+    app.use("*", switchPerson);
+
+    // 切り替えられる家族(ログインしたことのある人)。self が本人
+    app.get("/family", async (c) => {
+      const actor = actorContext(featureContext(c));
+      return c.json({ people: familyList(await listFamilyUsers(actor.db), actor.user.id) });
+    });
+
+    // 定点写真は本人だけ(ほかの家族の分は見ない・撮らない)
+    app.use("*", async (c, next) => (isProxy(featureContext(c)) && /\/photos(\/|$)/.test(c.req.path) ? c.json({ error: "定点写真は本人だけです" }, 403) : next()));
+
     app.get("/home", async (c) => {
       const today = jstDate(new Date());
       const month = c.req.query("month") ?? today.slice(0, 7);
@@ -366,8 +380,9 @@ export default defineFeatureServer({
     });
 
     // 休憩の終わりの通知を予約する。delaySeconds は、音と通知のときは休憩の秒数 + 少し(音が最後まで流れたら、画面が取り消す)
+    // 休憩の通知は、使っている本人に届く(家族の分を記録していても)
     app.post("/rest", async (c) => {
-      const ctx = featureContext(c);
+      const ctx = actorContext(featureContext(c));
       const b = await body(c);
       const seconds = Number(b.seconds);
       const delaySeconds = Number(b.delaySeconds ?? b.seconds);
@@ -391,7 +406,7 @@ export default defineFeatureServer({
       return c.json({ scheduled: result !== null, fireAt: result?.fireAt ?? null });
     });
 
-    app.delete("/rest", async (c) => c.json({ cancelled: await cancelFeatureTimer(featureContext(c), "rest") }));
+    app.delete("/rest", async (c) => c.json({ cancelled: await cancelFeatureTimer(actorContext(featureContext(c)), "rest") }));
 
     // ---- 本人の種目の一覧 ----
 

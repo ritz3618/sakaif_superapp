@@ -17,10 +17,22 @@ export function setCatalogData(data: CatalogData): Catalog {
   return current;
 }
 
+/** 記録する人を切り替えたとき、読み直させる(読み込み中の分は捨てる) */
+export function resetCatalog(): void {
+  current = null;
+  pending = null;
+  generation += 1;
+}
+
+let generation = 0;
+
 function load(apiFetch: ApiFetch): Promise<void> {
+  const gen = generation;
   pending ??= apiFetch("/catalog")
     .then((r) => r.json() as Promise<CatalogData>)
-    .then((data) => void setCatalogData(data))
+    .then((data) => {
+      if (gen === generation) setCatalogData(data);
+    })
     .finally(() => {
       pending = null;
     });

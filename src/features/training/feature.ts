@@ -1,4 +1,5 @@
 import { defineFeature } from "../../core/shared/feature";
+import { DEFAULT_SHARE_ASPECT, SHARE_ASPECT_LABEL, SHARE_ASPECTS } from "./shared/types";
 
 /**
  * 筋トレ記録の宣言(2026-12-16。段階1の最初の形)。要件は筋トレ記録のメモ。
@@ -161,6 +162,17 @@ export default defineFeature({
         { value: "5", label: "金曜" },
         { value: "6", label: "土曜" },
       ],
+    },
+    {
+      // 2026-12-19 ユーザー依頼「共有用の画像をインスタ用のサイズに。設定でアスペクト比を変えられるように」
+      key: "shareAspect",
+      group: "共有の画像(自分)",
+      label: "縦横比",
+      description: "幅はどれも 1080px です。入りきらないときは、種目を2列にし、それでも入らなければ小さくします。共有の画面でも、その場だけ変えられます。",
+      scope: "user",
+      type: "select",
+      default: DEFAULT_SHARE_ASPECT,
+      options: SHARE_ASPECTS.map((value) => ({ value, label: SHARE_ASPECT_LABEL[value] })),
     },
     {
       key: "saburoKg",

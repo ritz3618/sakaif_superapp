@@ -8,8 +8,10 @@
  *   /<機能ID>/history/?month=YYYY-MM    部位ごとのカレンダー(2026-12-16)
  *   /<機能ID>/analysis/                 分析(期分け・指標・筋力低下・散布図。2026-12-17)
  *   /<機能ID>/photos/                   定点写真(2026-12-17)
+ * 家族が2人以上いれば、上に記録する人のタブを出す(2026-12-19。最初は本人。定点写真は本人だけ)。
  * 設定画面には、部位の表示・自分で足した種目・過去の記録の取り込みを足す(SettingsPanel)。
  */
+import { useMemo, type ReactNode } from "react";
 import { jstDate } from "../../core/shared/time";
 import { useBackLink, type FeatureScreenProps } from "../../core/web/feature-api";
 import { AddExerciseView } from "./web/AddExerciseView";
@@ -19,6 +21,8 @@ import { DayView } from "./web/DayView";
 import { ExerciseView } from "./web/ExerciseView";
 import { HistoryView } from "./web/HistoryView";
 import { HomeView } from "./web/HomeView";
+import { apiFetchFor, useTrainingPerson } from "./web/person";
+import { PersonTabs } from "./web/PersonTabs";
 import { SelectView } from "./web/SelectView";
 import "./web/training.css";
 
@@ -26,7 +30,33 @@ const DAY = /^\/day\/(\d{4}-\d{2}-\d{2})\/(?:(select|add)\/|ex\/([a-z0-9_]+)\/)?
 
 export { SettingsPanel } from "./web/SettingsPanel";
 
-export default function TrainingScreen({ apiFetch, feature, subPath }: FeatureScreenProps) {
+export default function TrainingScreen({ apiFetch: ownFetch, feature, subPath }: FeatureScreenProps) {
+  const { family, selected, current } = useTrainingPerson(ownFetch);
+  const apiFetch = useMemo(() => apiFetchFor(ownFetch, selected), [ownFetch, selected]);
+  const isPhotos = subPath === "/photos/";
+  const tabs = !isPhotos && family && family.length >= 2;
+  // 人を切り替えたら、画面を作り直す(読み込んだ記録・入力中の値を、前の人の分のまま使わない)
+  const wrap = (screen: ReactNode) => (
+    <div className={tabs ? "training-root training-root--tabs" : "training-root"}>
+      {tabs && <PersonTabs family={family} current={current} />}
+      <div key={selected ?? "self"}>{screen}</div>
+    </div>
+  );
+  return wrap(<Screen apiFetch={apiFetch} ownFetch={ownFetch} featureId={feature.id} subPath={subPath} />);
+}
+
+function Screen({
+  apiFetch,
+  ownFetch,
+  featureId,
+  subPath,
+}: {
+  apiFetch: FeatureScreenProps["apiFetch"];
+  ownFetch: FeatureScreenProps["apiFetch"];
+  featureId: string;
+  subPath: string;
+}) {
+  const feature = { id: featureId };
   const match = DAY.exec(subPath);
   const date = match?.[1] ?? null;
   const isSelect = match?.[2] === "select";
@@ -43,7 +73,7 @@ export default function TrainingScreen({ apiFetch, feature, subPath }: FeatureSc
   );
 
   if (subPath === "/analysis/") return <AnalysisView apiFetch={apiFetch} featureId={feature.id} />;
-  if (subPath === "/photos/") return <PhotosView apiFetch={apiFetch} featureId={feature.id} today={jstDate(new Date())} />;
+  if (subPath === "/photos/") return <PhotosView apiFetch={ownFetch} featureId={feature.id} today={jstDate(new Date())} />;
 
   if (isHistory) {
     const month = new URLSearchParams(window.location.search).get("month");

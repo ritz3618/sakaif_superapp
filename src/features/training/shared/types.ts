@@ -154,6 +154,29 @@ export interface DayState {
   bests: Record<string, number>;
   exercises: DayExercise[];
   totals: DayTotals;
+  /** 共有の画像の縦横比(使っている本人の設定。2026-12-19) */
+  shareAspect: ShareAspect;
+}
+
+/**
+ * 共有の画像の縦横比(2026-12-19 ユーザー依頼「インスタ用にサイズを調整して。設定でアスペクト比を変えられるように」)。
+ * 幅はどれも 1080px(Instagram の推奨)。free は今までどおり、中身に合わせて縦に伸ばす。
+ */
+export const SHARE_ASPECTS = ["4:5", "1:1", "3:4", "9:16", "free"] as const;
+export type ShareAspect = (typeof SHARE_ASPECTS)[number];
+export const DEFAULT_SHARE_ASPECT: ShareAspect = "4:5";
+export const SHARE_ASPECT_LABEL: Record<ShareAspect, string> = {
+  "4:5": "4:5 縦長(フィード)",
+  "1:1": "1:1 正方形",
+  "3:4": "3:4 縦長(プロフィールの並び)",
+  "9:16": "9:16 ストーリーズ",
+  free: "縦に伸ばす(全部入れる)",
+};
+/** 画像の高さ(free は null) */
+export const SHARE_ASPECT_HEIGHT: Record<ShareAspect, number | null> = { "4:5": 1350, "1:1": 1080, "3:4": 1440, "9:16": 1920, free: null };
+
+export function parseShareAspect(v: unknown): ShareAspect {
+  return (SHARE_ASPECTS as readonly unknown[]).includes(v) ? (v as ShareAspect) : DEFAULT_SHARE_ASPECT;
 }
 
 export interface SelectState {

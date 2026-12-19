@@ -22,6 +22,67 @@
   }
 }
 
+/* ---- 記録する人のタブ(2026-12-19)----
+ * 共通ヘッダーのすぐ下に付けておく。高さは --training-tabs-h(休憩のタイマーを、その下に付けるのに使う)。
+ * 本人以外を開いているときは、帯を筋トレの色の薄塗りにして、「〇〇の記録」と出す。
+ */
+.training-root {
+  --training-tabs-h: 0px;
+}
+
+.training-root--tabs {
+  --training-tabs-h: 41px;
+}
+
+.training-people {
+  position: sticky;
+  top: var(--header-h);
+  z-index: 6;
+  box-sizing: border-box;
+  height: var(--training-tabs-h);
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  overflow-x: auto;
+  /* 画面の上の余白(16px)を詰めて、共有ヘッダーのすぐ下に付ける */
+  margin: -16px -16px 12px;
+  padding: 0 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  scrollbar-width: none;
+}
+
+.training-people--other {
+  background: linear-gradient(var(--training-accent-soft), var(--training-accent-soft)), var(--bg);
+}
+
+[data-feature="training"] .training-person {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 14px;
+  border: none;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+[data-feature="training"] .training-person--on {
+  color: var(--text);
+  border-bottom-color: var(--training-accent-ink);
+}
+
+.training-people__note {
+  margin-left: auto;
+  align-self: center;
+  padding-left: 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--training-accent-ink);
+  white-space: nowrap;
+}
+
 .training-screen {
   display: flex;
   flex-direction: column;
@@ -698,7 +759,7 @@
 /* 下へスクロールしても、共通ヘッダーの下に残す(PR #97。top: 0 だとヘッダーの裏に隠れていた) */
 .training-restbar {
   position: sticky;
-  top: var(--header-h);
+  top: calc(var(--header-h) + var(--training-tabs-h, 0px));
   z-index: 5;
   display: flex;
   flex-direction: column;
@@ -1435,6 +1496,46 @@
   display: block;
   width: 100%;
   height: auto;
+}
+
+/* 決まった縦横比のときは、枠ごと全体が見えるように縮めて出す(2026-12-19) */
+.training-share__scroll--fit {
+  display: flex;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.training-share__scroll--fit img {
+  width: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+}
+
+.training-share__aspects {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+[data-feature="training"] .training-share__aspect {
+  flex: 1 0 auto;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--font-sm);
+  font-weight: 700;
+}
+
+[data-feature="training"] .training-share__aspect--on {
+  border-color: var(--training-accent-ink);
+  background: var(--training-accent-soft);
+  color: var(--text);
 }
 
 .training-share__actions {
