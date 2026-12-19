@@ -1,4 +1,5 @@
 /** 食事記録のテーブルの読み書き(D1)。 */
+import { jstDate } from "../../../core/server/feature-api";
 import { healthIntakeBetween } from "./health";
 import { importedNutrients } from "../shared/health";
 import { escapeLike, matchTier, normalizeSearch, searchGroups } from "../shared/search";
@@ -368,7 +369,8 @@ export async function listHistory(
   const slotWhere = slots && slots.length > 0 ? ` AND slot IN (${slots.map(() => "?").join(", ")})` : "";
   const groups = searchGroups(query);
   const like = "f.search_key LIKE ? ESCAPE '\\'";
-  const queryWhere = groups.length > 0 ? ` WHERE ${groups.map((alts) => `(${alts.map((all) => `(${all.map(() => like).join(" AND ")})`).join(" OR ")})`).join(" AND ")}` : "";
+  const queryCond = groups.map((alts) => `(${alts.map((all) => `(${all.map(() => like).join(" AND ")})`).join(" OR ")})`).join(" AND ");
+  const queryWhere = groups.length > 0 ? ` WHERE ${queryCond}` : "";
   const queryValues = groups.flatMap((alts) => alts.flat().map((t) => `%${escapeLike(t)}%`));
   const rows = await db
     .prepare(
@@ -381,7 +383,26 @@ export async function listHistory(
     )
     .bind(personId, ...(slots ?? []), ...queryValues, limit)
     .all<FoodRow & { last_ratio: number; last_date: string }>();
-  return rows.results.map((r) => ({ food: toFood(r), ratio: r.last_ratio, date: r.last_date }));
+  const eaten: HistoryItem[] = rows.results.map((r) => ({ food: toFood(r), ratio: r.last_ratio, date: r.last_date }));
+  // マイメニューの食品は、まだ食べていなくても履歴に出す(登録した日の位置。2026-12-19 ユーザー指定)。
+  // 食べたことのある食品は、上の「最後に食べた日」で出る。食事区分で絞っていても出す(区分を持たないため)
+  const mine = await db
+    .prepare(
+      `/* plan-ok: マイメニューの食品(索引 meal_foods_kind)ごとに、索引 meal_entries_person_food で1行だけ確かめる */
+       SELECT ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")}, f.created_at AS created_at
+       FROM meal_foods f
+       WHERE f.deleted_at IS NULL AND f.kind IN (${MY_FOOD_KINDS.map(() => "?").join(", ")})${groups.length > 0 ? ` AND ${queryCond}` : ""}
+         AND NOT EXISTS (SELECT 1 FROM meal_entries e WHERE e.person_id = ? AND e.food_id = f.id)
+       ORDER BY f.id DESC
+       LIMIT ?`,
+    )
+    .bind(...MY_FOOD_KINDS, ...queryValues, personId, limit)
+    .all<FoodRow & { created_at: string }>();
+  const registered = mine.results.map((r) => ({ item: { food: toFood(r), ratio: 100, date: null } as HistoryItem, day: jstDate(new Date(r.created_at)) }));
+  // 日付の新しい順。同じ日なら、マイメニューに登録したものを先に(登録したばかりのものが上に来るように)
+  const merged = [...registered.map((r) => ({ ...r, mine: 1 })), ...eaten.map((item) => ({ item, day: item.date!, mine: 0 }))];
+  merged.sort((a, b) => (a.day === b.day ? b.mine - a.mine : a.day < b.day ? 1 : -1));
+  return merged.slice(0, limit).map((m) => m.item);
 }
 
 export interface FoodInput extends Nutrients {
@@ -558,10 +579,13 @@ export async function insertEntry(db: D1Database, input: EntryInput, food: Food,
 }
 
 /** 何品かを、まとめて記録する(メニューグループから記録するとき)。1回の batch で書く */
-export async function insertEntries(db: D1Database, items: readonly { input: EntryInput; food: Food }[], userId: number): Promise<void> {
-  if (items.length === 0) return;
+/** 何件かをまとめて記録する。作った記録の ID を返す(記録の画面の「取り消す」に使う。2026-12-19) */
+export async function insertEntries(db: D1Database, items: readonly { input: EntryInput; food: Food }[], userId: number): Promise<number[]> {
+  if (items.length === 0) return [];
   const at = nowIso();
-  await db.batch(items.map(({ input, food }) => entryStatement(db, input, food, userId, at)));
+  const results = await db.batch<{ id: number }>(items.map(({ input, food }) => entryStatement(db, input, food, userId, at)));
+  // D1 の batch は、文ごとに RETURNING の行を返す(取り消しに使う。返らなくても記録はできているので、空で返す)
+  return results.flatMap((r) => (r.results ?? []).map((row) => row.id));
 }
 
 /** 家族へのコピーで、1回に選べる記録の数(D1 の1つの文に渡せる値は100個まで) */

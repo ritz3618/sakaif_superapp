@@ -104,10 +104,16 @@ class Statement {
     return (this.db.prepare(this.sql).get(...this.values) as T | undefined) ?? null;
   }
 
-  async run(): Promise<{ success: true; meta: { changes: number } }> {
+  async run<T>(): Promise<{ success: true; meta: { changes: number }; results: T[] }> {
     if (!this.exempt) checkPlan(this.db, this.sql, this.values);
-    const result = this.db.prepare(this.sql).run(...this.values);
-    return { success: true, meta: { changes: Number(result.changes) } };
+    const statement = this.db.prepare(this.sql);
+    // D1 の run() は all() と同じく、RETURNING の行を results に入れて返す(公式: run は all の別名として扱える)
+    if (statement.columns().length > 0) {
+      const results = statement.all(...this.values) as T[];
+      return { success: true, meta: { changes: results.length }, results };
+    }
+    const result = statement.run(...this.values);
+    return { success: true, meta: { changes: Number(result.changes) }, results: [] };
   }
 }
 

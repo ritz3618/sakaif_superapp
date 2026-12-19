@@ -30,6 +30,7 @@ import { KALORI_SOURCE, MEXT_SOURCE } from "../shared/sources";
 import type {
   BarcodeResult,
   DayState,
+  RecordResult,
   Food,
   HistoryItem,
   KaloriItem,
@@ -222,7 +223,8 @@ export function AddFood({
   const [people, setPeople] = useState<Person[]>([]);
   const [choice, setChoice] = useState<PeopleChoice>(() => (picker ? initialChoice(null) : firstChoice(personId)));
   // 「＋」ですぐ記録したもの(行ごとの回数)と、記録中の行、知らせる帯
-  const [added, setAdded] = useState<ReadonlyMap<string, number>>(new Map());
+  // 記録したもの(行ごと。1回の記録で作った記録の ID の並びを、記録した順に)。もう一度押すと、最後の1回を取り消す(2026-12-19)
+  const [added, setAdded] = useState<ReadonlyMap<string, readonly (readonly number[])[]>>(new Map());
   const [adding, setAdding] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -396,6 +398,9 @@ export function AddFood({
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), TOAST_MS);
   };
+  /** 記録したあと: その行に、作った記録を覚える(✓ を出し、もう一度押すと取り消せるように) */
+  const markAdded = (key: string, created: readonly number[] | undefined) =>
+    setAdded((current) => new Map(current).set(key, [...(current.get(key) ?? []), created ?? []]));
   /** 記録したあと: 記録した人を覚える(次に開いたときも、この人を選んでおく) */
   const rememberPeople = (ids: readonly number[]) => {
     if (ids.length > 0) saveCache(LAST_PEOPLE_KEY, ids);
@@ -485,7 +490,7 @@ export function AddFood({
         method: "POST",
         body: JSON.stringify({ personId: view, date, slot, ratio, ...target, barcode: pendingBarcode, ...(portions.length > 0 ? { people: portions } : {}) }),
       });
-      const next = (await response.json()) as DayState;
+      const next = (await response.json()) as RecordResult;
       if (pendingBarcode) linked();
       // 記録したら、この画面(マイメニュー・履歴・検索)に戻る(続けて記録できる。2026-12-13 ユーザー指定)
       // 開いていた人の日の画面の覚えを新しくする(ほかの人の分だけなら、覚えは変えない)
@@ -493,7 +498,7 @@ export function AddFood({
       const ids = portions.map((p) => p.personId);
       rememberPeople(ids);
       const key = picked.type === "food" ? `f${picked.food.id}` : `k${picked.item.id}`;
-      setAdded((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1));
+      markAdded(key, next.created);
       showToast(`${picked.type === "food" ? picked.food.name : picked.item.name}を${slotName}に記録しました${whoText(ids)}`);
       // 人ごとに変えた量は、この1品だけ。次の品は、選んだ人はそのままで、量は全員同じ(100%)から(2026-12-13 ユーザー指定)
       setChoice((current) => new Map([...current.keys()].map((id) => [id, null])));
@@ -514,10 +519,49 @@ export function AddFood({
   // 「＋」で記録する人(画面の人の並びの順)。家族がいなければ、開いていた人だけ(空の並び)
   const quickPeople = people.length > 1 ? people.filter((p) => choice.has(p.id)) : [];
   const noOneChosen = people.length > 1 && quickPeople.length === 0;
-  const addState = (key: string): AddState => ({ busy: adding === key, count: added.get(key) ?? 0, disabled: noOneChosen || (adding !== null && adding !== key) });
+  const addState = (key: string): AddState => ({
+    busy: adding === key,
+    count: added.get(key)?.length ?? 0,
+    // 取り消し(記録済みの行)は、だれも選んでいなくても押せる
+    disabled: (noOneChosen && !added.get(key)?.length) || (adding !== null && adding !== key),
+  });
+
+  /**
+   * 記録済みの行の ✓ をもう一度押したとき: その行で最後に記録した1回分を取り消す(間違えて2回押したときに、2回記録されないように。
+   * 2026-12-19 ユーザー指定)。何回か記録していれば、押すたびに1回分ずつ戻る。
+   */
+  const undoLast = async (key: string, name: string) => {
+    const batches = added.get(key) ?? [];
+    const last = batches[batches.length - 1];
+    if (!last) return;
+    setAdding(key);
+    setError(null);
+    try {
+      if (last.length > 0) {
+        const response = await apiFetch("/entries/delete", { method: "POST", body: JSON.stringify({ ids: last }) });
+        const next = (await response.json()) as DayState;
+        // 返るのは、消した最初の記録の人の1日。家族の分もまとめて記録していて、開いていた人と違えば、開いていた人の1日を読み直す
+        if (next.personId === personId) onAdded?.(next);
+        else if (personId && onAdded) onAdded((await (await apiFetch(`/day?date=${date}&person=${personId}`)).json()) as DayState);
+      }
+      setAdded((current) => {
+        const rest = (current.get(key) ?? []).slice(0, -1);
+        const map = new Map(current);
+        if (rest.length > 0) map.set(key, rest);
+        else map.delete(key);
+        return map;
+      });
+      showToast(`${name}の記録を取り消しました`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setAdding(null);
+    }
+  };
 
   /** 「＋」: この量ですぐ記録して、この画面に残る */
   const quickAdd = async (key: string, target: { foodId: number } | { kaloriId: number }, name: string, rowRatio: number, link: string | null = pendingBarcode) => {
+    if (added.get(key)?.length) return undoLast(key, name);
     if (!personId || noOneChosen) return;
     setAdding(key);
     setError(null);
@@ -536,12 +580,12 @@ export function AddFood({
           ...(ids.length > 0 ? { people: ids.map((id) => ({ personId: id, ratio: rowRatio })) } : {}),
         }),
       });
-      const next = (await response.json()) as DayState;
+      const next = (await response.json()) as RecordResult;
       // 開いていた人の日の画面の覚えを新しくする(ほかの人の分だけなら、覚えは変えない)
       if (view === personId) onAdded?.(next);
       if (link) linked();
       rememberPeople(ids);
-      setAdded((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1));
+      markAdded(key, next.created);
       showToast(`${name}を${slotName}に記録しました${whoText(ids)}`);
     } catch (e) {
       setError(errorText(e));
@@ -554,6 +598,7 @@ export function AddFood({
   /** メニューグループの「＋」: 中身を全部、それぞれの量ですぐ記録して、この画面に残る */
   const quickAddGroup = async (g: MenuGroup) => {
     const key = `g${g.id}`;
+    if (added.get(key)?.length) return undoLast(key, g.name);
     if (!personId || noOneChosen || g.items.length === 0) return;
     setAdding(key);
     setError(null);
@@ -570,10 +615,10 @@ export function AddFood({
           ...(ids.length > 0 ? { personIds: ids } : {}),
         }),
       });
-      const next = (await response.json()) as DayState;
+      const next = (await response.json()) as RecordResult;
       if (view === personId) onAdded?.(next);
       rememberPeople(ids);
-      setAdded((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1));
+      markAdded(key, next.created);
       showToast(`${g.name}(${g.items.length}品)を${slotName}に記録しました${whoText(ids)}`);
     } catch (e) {
       setError(errorText(e));
@@ -827,12 +872,12 @@ export function AddFood({
             ...(personIds.length > 0 ? { personIds } : {}),
           }),
         });
-        const next = (await response.json()) as DayState;
+        const next = (await response.json()) as RecordResult;
         // 記録したら、マイメニューに戻る(続けて記録できる。2026-12-13 ユーザー指定)
         if (view === personId) onAdded?.(next);
         rememberPeople(personIds);
         const key = `g${group.group.id}`;
-        setAdded((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1));
+        markAdded(key, next.created);
         showToast(`${group.group.name}(${chosen.length}品)を${slotName}に記録しました${whoText(personIds)}`);
         setGroup(null);
       } catch (e) {
@@ -1016,7 +1061,7 @@ export function AddFood({
                 <FoodRow
                   key={h.food.id}
                   food={h.food}
-                  note={`前回 ${shortDate(h.date)}`}
+                  note={h.date ? `前回 ${shortDate(h.date)}` : "マイメニュー"}
                   ratio={h.ratio}
                   onPick={() => pick({ type: "food", food: h.food }, h.ratio)}
                   onAdd={canQuickAdd ? () => void quickAdd(`f${h.food.id}`, { foodId: h.food.id }, h.food.name, h.ratio) : undefined}

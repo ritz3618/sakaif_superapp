@@ -74,6 +74,9 @@ export interface Entry {
 }
 
 /** 記録の詳細(出典を含む) */
+/** 記録したときの応答: 開いていた人の1日と、作った記録の ID(もう一度押して取り消すのに使う。2026-12-19) */
+export type RecordResult = DayState & { created: number[] };
+
 export interface EntryDetail extends Entry {
   food: Food | null;
   /** 食べた人を変えるときの候補(家族の並び。2026-12-15) */
@@ -224,9 +227,9 @@ export type Achievement = "ok" | "under" | "over";
 /** 履歴(GET /history)の1件。同じ食品は、いちばん新しい記録だけ */
 export interface HistoryItem {
   food: Food;
-  /** いちばん新しい記録の、食べた量(%)と日付 */
+  /** いちばん新しい記録の、食べた量(%)と日付。まだ食べていないマイメニューの食品は 100% と null(2026-12-19) */
   ratio: number;
-  date: string;
+  date: string | null;
 }
 
 /** kalori の検索結果の1件(保存しない。記録したときだけ、その人の記録として保存する) */

@@ -36,7 +36,7 @@ import { defineFeatureServer, featureContext, jstDate, openFeatureContext, type 
 import { isSlotId, isValidRatio, PORTIONS_MAX, PROTEIN_PER_KG_MAX, PROTEIN_PER_KG_MIN, SERVINGS_MAX, SERVINGS_MIN, sumEntries } from "./shared/nutrition";
 import { normalizeBarcode } from "./shared/barcode";
 import { isKaloriQuery } from "./shared/search";
-import type { BarcodeResult, DayMode, Food, Goal, HealthStatus, KaloriSearchResult, Nutrients, OffLookup, PersonPortion, PortionItem, SlotId } from "./shared/types";
+import type { BarcodeResult, DayMode, RecordResult, Food, Goal, HealthStatus, KaloriSearchResult, Nutrients, OffLookup, PersonPortion, PortionItem, SlotId } from "./shared/types";
 import { BODY_FAT_MAX, BODY_FAT_MIN, parseWeightSamples, toKg, WEIGHT_SAMPLES_MAX } from "./shared/weight";
 import { isGoalTemplateId } from "./shared/goal";
 import { CHEAT_CARBS_PER_KG_MAX, CHEAT_CARBS_PER_KG_MIN, commonGoalOn, DEFAULT_CHEAT_CARBS_PER_KG, WEEKDAY_LABELS } from "./shared/plan";
@@ -319,13 +319,14 @@ export default defineFeatureServer({
       const date = input.date;
       const slot = input.slot;
       const chosen = food;
-      await insertEntries(
+      const created = await insertEntries(
         ctx.db,
         portions.map((p) => ({ input: { personId: p.personId, date, slot, time, ratio: p.ratio, note }, food: chosen })),
         ctx.user.id,
       );
       await linkIfBarcode(ctx, input.barcode, food.id);
-      return c.json(await buildDay(ctx, input.date, personId));
+      // created: 作った記録(記録の画面で、もう一度押すと取り消すのに使う。2026-12-19)
+      return c.json<RecordResult>({ ...(await buildDay(ctx, input.date, personId)), created });
     });
 
     // メニューグループなど、何品かをまとめて記録する(13-13)
@@ -342,12 +343,12 @@ export default defineFeatureServer({
       if (typeof items === "string") return c.json({ error: items }, 400);
       const slot = input.slot;
       const date = input.date;
-      await insertEntries(
+      const created = await insertEntries(
         ctx.db,
         personIds.flatMap((who) => items.map(({ food, ratio }) => ({ input: { personId: who, date, slot, time: null, ratio, note: null }, food }))),
         ctx.user.id,
       );
-      return c.json(await buildDay(ctx, date, personId));
+      return c.json<RecordResult>({ ...(await buildDay(ctx, date, personId)), created });
     });
 
     // 家族へのコピー(13-3): 選んだ記録を、選んだ人に写す。量もそのまま。日付を渡さなければ元と同じ日
