@@ -15,6 +15,10 @@
  *   - ボタンは「記録する」だけ。上の段の右に小さく(左は「7日間のセット数」。枠の数字が何かの説明)。
  *   - 枠は4段: 名前と7日間のセット数、棒、「あと2日」「そろそろ」「記録なし」、「2日前」と目標の幅。
  *   - 枠線は上の部位の色(棒と同じ色)。そろそろ(記録なしも)は黄緑、あと1日は橙で塗る(アプリの「そろそろ」と同じ黄緑。Claude の判断)。
+ * - 2026-12-19 見た目を整えた(ユーザーの指摘「チグハグで色が多くてごちゃごちゃ」。Claude の判断):
+ *   - 部位の色は、枠の左の細い帯だけに使う(枠線と色つきの棒をやめた)。
+ *   - 文字と棒は1色。「下限に届いたら緑」の文字色もやめた(意味が読み取れないため。届いたかは棒と区切りで分かる)。
+ *   - 塗りは黄緑1色の濃さで分ける: そろそろ(記録なしも)は黄緑で塗る、あと1日は黄緑を薄く重ねる。
  *   - 出す部位は、設定の「ウィジェットに出す部位」で選ぶ(10まで)。選んでいなければ自動(下の widgetCharges)。
  *   - 列と段は、数に合わせて文字がいちばん大きくなる形(中サイズは 8 → 4×2、10 → 5×2、6 → 3×2、4 → 2×2)。
  * - ウィジェットは、使っている本人の記録と設定だけ(家族のタブとは関係ない)。
@@ -25,18 +29,21 @@ import { majorLabel } from "../shared/exercises";
 
 export const TRAINING_PANEL_KEY = "week";
 
-/** 棒の色(Scriptable の絵の中ではダーク・ライトで変わる色が使えないので、どちらの背景でも読める中間の色) */
+/**
+ * 上の部位の色(枠の左の帯。ロック画面などの棒の色にも使う)。黄緑で塗った枠の上でも見えるよう、黄緑に近い色は使わない。
+ * Scriptable の絵の中ではダーク・ライトで変わる色が使えないので、どちらの背景でも読める中間の色
+ */
 const PART_COLORS: Record<PartCharge["major"], string> = {
-  chest: "#7cb518",
-  back: "#12a39a",
-  legs: "#e8890c",
-  shoulders: "#7c5cff",
+  chest: "#f76707",
+  back: "#1c7ed6",
+  legs: "#7950f2",
+  shoulders: "#0ca678",
   arms: "#e64980",
-  abs: "#c9a400",
+  abs: "#f59f00",
 };
 
-/** 塗りの色(そろそろ = アプリの「そろそろ」と同じ黄緑、あと1日 = 橙。どちらも上に黒っぽい文字) */
-export const ALERT_FILL = { due: "#c6f432", soon: "#ffa94d" } as const;
+/** 塗りの色(アプリの「そろそろ」と同じ黄緑)。そろそろはこの色で塗り、あと1日は薄く重ねる */
+export const ALERT_FILL = "#c6f432";
 
 /** 枠に入る短い名前。肩は「肩・横」のように、ほかは下の部位の名前だけ(上の部位は枠線の色で分かる)。5文字まで */
 export function shortPartLabel(c: Pick<PartCharge, "major" | "subLabel">): string {
@@ -77,8 +84,9 @@ function partGauge(c: PartCharge): WidgetGauge {
     shortNote: alert === "due" ? "そろそろ" : alert === "soon" ? "あと1日" : null,
     tone: alert === "due" ? "warn" : c.sets7 >= lo && lo > 0 ? "ok" : "normal",
     color: PART_COLORS[c.major],
-    border: PART_COLORS[c.major],
-    fill: alert ? ALERT_FILL[alert] : null,
+    accent: PART_COLORS[c.major],
+    fill: alert ? ALERT_FILL : null,
+    fillTone: alert === "soon" ? "soft" : alert ? "solid" : null,
     // 押すと、その日の種目の選択を、この部位の所で開く
     subPath: `go/today/?part=${c.major}`,
   };

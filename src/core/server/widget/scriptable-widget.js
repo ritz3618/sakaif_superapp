@@ -1354,9 +1354,8 @@ function toneColor(tone, c) {
 /**
  * 棒の絵(目標の位置に区切り、目標を超えた分は赤)。accessory なら白だけで描く(ロック画面は色が付かないため)。
  * 絵の中ではダーク・ライトで変わる色が使えないので、どちらの背景でも読める色にする(imagePalette と同じ考え)。
- * ink なら黒っぽい色だけで描く(明るい色で塗った枠の中。2026-12-19)。
  */
-function drawGauge(gauge, width, height, accessory, ink) {
+function drawGauge(gauge, width, height, accessory) {
   const scale = 3;
   const W = Math.max(1, Math.round(width * scale));
   const H = Math.max(1, Math.round(height * scale));
@@ -1373,23 +1372,23 @@ function drawGauge(gauge, width, height, accessory, ink) {
     ctx.setFillColor(color);
     ctx.fillPath();
   };
-  rounded(0, W, accessory ? new Color("#ffffff", 0.25) : ink ? new Color("#000000", 0.14) : new Color("#8e8e93", 0.25));
+  rounded(0, W, accessory ? new Color("#ffffff", 0.25) : new Color("#8e8e93", 0.25));
   const g = gaugeLayout(gauge.value, gauge.goal);
   if (g) {
-    rounded(0, Math.max(H, W * g.fill), accessory ? Color.white() : ink ? new Color("#1a1a1a", 0.8) : new Color(gauge.color || "#8e8e93"));
+    rounded(0, Math.max(H, W * g.fill), accessory ? Color.white() : new Color(gauge.color || "#8e8e93"));
     if (g.fill > g.normal) {
       // 目標を超えた分(ロック画面は白のまま。区切りで分かる)
       ctx.setFillColor(accessory ? Color.white() : new Color("#e03131"));
       ctx.fillRect(new Rect(W * g.normal, 0, W * (g.fill - g.normal), H));
     }
-    ctx.setFillColor(accessory || ink ? new Color("#000000", 0.6) : new Color("#8e8e93", 0.9));
+    ctx.setFillColor(accessory ? new Color("#000000", 0.6) : new Color("#8e8e93", 0.9));
     ctx.fillRect(new Rect(W * g.goalAt - scale / 2, 0, scale, H));
   }
   return ctx.getImage();
 }
 
-function addGaugeImage(stack, gauge, width, height, accessory, ink) {
-  const img = stack.addImage(drawGauge(gauge, width, height, accessory, ink));
+function addGaugeImage(stack, gauge, width, height, accessory) {
+  const img = stack.addImage(drawGauge(gauge, width, height, accessory));
   img.resizable = true;
   img.imageSize = new Size(width, height);
   return img;
@@ -1602,9 +1601,44 @@ function gaugeGridShape(n, width, height, gap) {
 }
 
 /**
+ * 部品で作る棒(2026-12-19。小さな枠用)。絵ではなく部品なので、ダーク・ライトで変わる色が使える。
+ * 目標の位置は、すき間(切れ目)で示す。目標を超えた分も同じ色で、切れ目の先に続く。
+ */
+function addStackBar(stack, gauge, width, height, fg, track) {
+  const bar = stack.addStack();
+  bar.layoutHorizontally();
+  bar.size = new Size(width, height);
+  bar.cornerRadius = height / 2;
+  const g = gaugeLayout(gauge.value, gauge.goal);
+  const notch = 1.5;
+  const segment = (w, color) => {
+    if (w <= 0.5) return;
+    const s = bar.addStack();
+    s.size = new Size(w, height);
+    s.backgroundColor = color;
+  };
+  if (!g) {
+    segment(width, track);
+    return bar;
+  }
+  const usable = width - notch;
+  const goalX = usable * g.goalAt;
+  // 値が 0 より大きければ、少なくとも丸1つ分は塗る
+  const fillX = gauge.value > 0 ? Math.max(height, usable * g.fill) : 0;
+  segment(Math.min(fillX, goalX), fg);
+  segment(goalX - Math.min(fillX, goalX), track);
+  bar.addSpacer(notch);
+  segment(Math.max(0, fillX - goalX), fg);
+  segment(usable - Math.max(fillX, goalX), track);
+  return bar;
+}
+
+/**
  * 棒を4本以上並べる枠(中・大サイズ。2026-12-19。10本まで)。1つの枠は
  * 1段目に見出しと値、棒、2段目に一言(「あと2日」「そろそろ」)、3段目に note2(「2日前」)と目標(小さく)。
- * 押すと、その棒の画面を開く。border があれば枠線、fill があれば枠を塗る(中は黒っぽい文字)。
+ * 押すと、その棒の画面を開く。
+ * 色は少なく(2026-12-19 ユーザーの指摘「チグハグで色が多い」): 文字と棒は1色、accent は左の細い帯だけ、
+ * fill は枠の塗り(solid: その色で塗り中は黒っぽい文字、soft: 薄く重ねて文字はふつう)。
  * 枠の内側の余白は、空きの部品で作る(枠の大きさ = 列の幅にそろえるため)。
  */
 function renderGaugeGrid(w, panel, data, width, height, c) {
@@ -1614,10 +1648,13 @@ function renderGaugeGrid(w, panel, data, width, height, c) {
   const { rows, cols, cellW, cellH, scale } = shape;
   // 文字の大きさは 0.5pt 刻み
   const f = (n) => Math.round(n * scale * 2) / 2;
-  const padX = scale < 0.9 ? 4 : 5;
-  const innerW = cellW - padX * 2;
-  const inkText = new Color("#141a0a");
-  const inkSub = new Color("#141a0a", 0.72);
+  const stripe = 3;
+  const padX = scale < 0.9 ? 5 : 6;
+  const innerW = cellW - stripe - padX * 2;
+  const ink = new Color("#141a0a");
+  const inkSub = new Color("#141a0a", 0.65);
+  const inkTrack = new Color("#141a0a", 0.16);
+  const track = Color.dynamic(new Color("#000000", 0.1), new Color("#ffffff", 0.16));
   for (let r = 0; r < rows; r++) {
     if (r > 0) w.addSpacer(gap);
     const row = w.addStack();
@@ -1628,17 +1665,21 @@ function renderGaugeGrid(w, panel, data, width, height, c) {
       const cell = row.addStack();
       cell.size = new Size(cellW, cellH);
       if (!g) continue;
-      const filled = !!g.fill;
-      const text = filled ? inkText : c.text;
-      const sub = filled ? inkSub : c.sub;
+      const solid = !!g.fill && g.fillTone !== "soft";
+      const text = solid ? ink : c.text;
+      const sub = solid ? inkSub : c.sub;
       cell.layoutHorizontally();
-      cell.backgroundColor = filled ? new Color(g.fill) : c.chip;
-      cell.cornerRadius = 9;
-      if (g.border) {
-        cell.borderColor = new Color(g.border);
-        cell.borderWidth = 2;
-      }
+      cell.cornerRadius = 10;
+      cell.backgroundColor = !g.fill
+        ? c.chip
+        : solid
+          ? new Color(g.fill)
+          : Color.dynamic(new Color(g.fill, 0.42), new Color(g.fill, 0.26));
       if (g.path) cell.url = itemUrl(data, g.path);
+      // 左の細い帯(同じ部位どうしで同じ色)
+      const band = cell.addStack();
+      band.size = new Size(stripe, cellH);
+      if (g.accent) band.backgroundColor = new Color(g.accent);
       cell.addSpacer(padX);
       const col = cell.addStack();
       col.layoutVertically();
@@ -1651,11 +1692,11 @@ function renderGaugeGrid(w, panel, data, width, height, c) {
       top.addSpacer(2);
       top.addSpacer();
       addLabel(top, g.valueText, Font.boldRoundedSystemFont(f(14.5)), text);
-      col.addSpacer(2);
-      addGaugeImage(col, g, innerW, Math.max(3, f(4)), false, filled);
+      col.addSpacer(3);
+      addStackBar(col, g, innerW, Math.max(3, f(4)), text, solid ? inkTrack : track);
       if (g.note) {
-        col.addSpacer(1);
-        addLabel(col, g.note, Font.boldSystemFont(f(11.5)), filled ? inkText : toneColor(g.tone, c));
+        col.addSpacer(3);
+        addLabel(col, g.note, Font.boldSystemFont(f(11.5)), text);
       }
       if (g.note2 || g.goalText) {
         const bottom = col.addStack();

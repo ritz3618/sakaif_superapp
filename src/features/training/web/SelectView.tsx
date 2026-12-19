@@ -38,7 +38,7 @@ export function ChargeRows({ charges, withAgo = false }: { charges: PartCharge[]
         const scale = Math.max(hi, c.sets7) * 1.15;
         const pct = (v: number) => `${Math.min(100, (v / scale) * 100)}%`;
         const status = chargeStatus(c);
-        // あと1日以下は塗る(そろそろ = 黄緑、あと1日 = 橙。2026-12-19 ユーザー決定)
+        // あと1日以下は塗る(そろそろ = 黄緑、あと1日 = 薄い黄緑。2026-12-19 ユーザー決定)
         const alert = chargeAlert(c);
         return (
           <li key={c.key} className="training-charge__row">

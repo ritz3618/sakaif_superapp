@@ -56,12 +56,19 @@ describe("筋トレのパネルの値", () => {
       ["二頭", "6", 10, "6–10", "あと4日", "今日", "ok", "go/today/?part=arms"],
       ["腹筋", "0", 6, "0–6", "記録なし", null, "warn", "go/today/?part=abs"],
     ]);
-    // 枠線は上の部位の色(肩の2つは同じ)。そろそろ・記録なしは黄緑、あと1日は橙で塗る
+    // 左の帯は上の部位の色(肩の2つは同じ)。そろそろ・記録なしは黄緑で塗り、あと1日は黄緑を薄く重ねる
     const [g0, , g2, g3, g4, , g6] = panel.gauges;
-    expect(g3!.border).toBe(g4!.border);
-    expect(g0!.border).not.toBe(g3!.border);
-    expect(panel.gauges.map((g) => g.fill ?? null)).toEqual([null, null, ALERT_FILL.due, ALERT_FILL.due, ALERT_FILL.soon, null, ALERT_FILL.due]);
-    expect(ALERT_FILL.due).not.toBe(ALERT_FILL.soon);
+    expect(g3!.accent).toBe(g4!.accent);
+    expect(g0!.accent).not.toBe(g3!.accent);
+    expect(panel.gauges.map((g) => [g.fill ?? null, g.fillTone ?? null])).toEqual([
+      [null, null],
+      [null, null],
+      [ALERT_FILL, "solid"],
+      [ALERT_FILL, "solid"],
+      [ALERT_FILL, "soft"],
+      [null, null],
+      [ALERT_FILL, "solid"],
+    ]);
     expect(g2!.fill).toBe(g6!.fill);
     // ロック画面の1行は、そろそろの部位(過ぎた割合の大きい順)
     expect(panel.inline).toBe("脚・肩(横)そろそろ");
@@ -185,7 +192,7 @@ async function renderTraining(n: number, family: "medium" | "large" = "medium") 
 }
 
 describe("Scriptable の本体: 棒が4本以上のパネル", () => {
-  it("中サイズ8つは4列×2段。上の段に小さな「記録する」。枠ごとに押し先・枠線・塗り", async () => {
+  it("中サイズ8つは4列×2段。上の段に小さな「記録する」。枠ごとに押し先・左の帯・塗り", async () => {
     const { json, html } = await renderTraining(8);
     for (const text of ["7日間のセット数", "記録する", "胸", "そろそろ", "あと1日", "2日前"]) expect(html).toContain(text);
     expect(html).not.toContain("続き");
@@ -193,9 +200,10 @@ describe("Scriptable の本体: 棒が4本以上のパネル", () => {
     expect(json).toContain(`sabu6open=${encodeURIComponent("/training/go/today/")}`);
     // 高さ 134 - 上の段 18 - 4 = 112 を2段 → 53pt。幅は (310 - 5×3) / 4 = 73pt
     expect(json).toContain('"size":{"width":73,"height":53}');
-    expect(json).toContain(`"borderColor":`);
-    expect(json).toContain(`"hex":"${ALERT_FILL.due}"`);
-    expect(json).toContain(`"hex":"${ALERT_FILL.soon}"`);
+    // 枠線は使わない。塗りは黄緑(そろそろ)と、その薄い色(あと1日)
+    expect(json).not.toContain(`"borderColor":`);
+    expect(json).toContain(`"hex":"${ALERT_FILL}","alpha":1`);
+    expect(json).toContain(`"hex":"${ALERT_FILL}","alpha":0.42`);
   });
 
   it("数に合わせて列と段を変える: 10 → 5×2、6 → 3×2、4 → 2×2", async () => {
