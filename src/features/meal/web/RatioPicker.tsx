@@ -1,6 +1,7 @@
 /**
  * 食べた量を選ぶ部品(13-3)。追加した時点は 100%。
- * % で選ぶ: プリセット(25・50・100・200%)と、カスタム(スライダー 1% 刻み + ±5・±10 のボタン)。数字キーの入力より押しやすくする。
+ * % で選ぶ: プリセット(25・50・100・200%)と、カスタム(数字の入力 + スライダー 1% 刻み + ±5・±10 のボタン)。
+ * カスタムは初めから開いておき、% は数字でも入れられる(2026-12-19 ユーザー指定。以前は「カスタム」を押して開いた)。
  * g で入れる: 基準量のグラム数が分かる食品だけ、% と g を切り替えられる(13-13)。g は数字で入れ、±1・±10 のボタンも付ける。
  * 基準量が「100g」のようにグラムの食品(食品成分表など)は、g で開く。記録には % で持つ(0.1% 単位)。
  */
@@ -49,7 +50,8 @@ export function RatioPicker({
   const gramBase = baseGrams && baseGrams > 0 ? baseGrams : null;
   const canGram = gramBase !== null;
   const [unit, setUnit] = useState<Unit>(() => (canGram && isGramLabel(baseLabel) ? "g" : "%"));
-  const [custom, setCustom] = useState(() => !PRESETS.includes(value));
+  // % の数字の入力中の文字(入力中でなければ null で、今の値を出す)
+  const [percentDraft, setPercentDraft] = useState<string | null>(null);
   const [draft, setDraft] = useState(() => (canGram ? gramText(ratioToGrams(value, baseGrams) ?? 0) : ""));
   const clamp = (n: number) => Math.min(RATIO_MAX, Math.max(RATIO_MIN, Math.round(n)));
   const shown = scale(base, value);
@@ -75,7 +77,6 @@ export function RatioPicker({
               onClick={() => {
                 setUnit(u);
                 if (u === "g") setDraft(gramText(currentGrams ?? 0));
-                else setCustom(!PRESETS.includes(value));
               }}
             >
               {u === "g" ? "グラム" : "割合(%)"}
@@ -119,47 +120,67 @@ export function RatioPicker({
               <button
                 key={p}
                 type="button"
-                className={!custom && value === p ? "meal-ratio__preset meal-ratio__preset--on" : "meal-ratio__preset"}
-                aria-pressed={!custom && value === p}
+                className={value === p ? "meal-ratio__preset meal-ratio__preset--on" : "meal-ratio__preset"}
+                aria-pressed={value === p}
                 onClick={() => {
-                  setCustom(false);
+                  setPercentDraft(null);
                   onChange(p);
                 }}
               >
                 {p}%
               </button>
             ))}
-            <button
-              type="button"
-              className={custom ? "meal-ratio__preset meal-ratio__preset--on" : "meal-ratio__preset"}
-              aria-pressed={custom}
-              onClick={() => setCustom(true)}
-            >
-              カスタム
-            </button>
           </div>
-          {custom && (
-            <div className="meal-ratio__custom">
-              <div className="meal-ratio__value">{value}%</div>
+          <div className="meal-ratio__custom">
+            <label className="meal-ratio__gram">
               <input
-                type="range"
-                className="meal-ratio__slider"
+                type="number"
+                inputMode="decimal"
                 min={RATIO_MIN}
-                max={Math.max(SLIDER_MAX, value)}
-                step={1}
-                value={value}
-                aria-label="食べた量(%)"
-                onChange={(e) => onChange(clamp(Number(e.target.value)))}
+                max={RATIO_MAX}
+                step="any"
+                value={percentDraft ?? String(value)}
+                aria-label="食べた量(%)を数字で入れる"
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => {
+                  setPercentDraft(e.target.value);
+                  const n = Number(e.target.value);
+                  // 範囲の中の数なら、すぐ反映する(0.1% 単位)。範囲の外や空のあいだは、前の値のまま
+                  if (e.target.value.trim() !== "" && Number.isFinite(n) && n >= RATIO_MIN && n <= RATIO_MAX) onChange(Math.round(n * 10) / 10);
+                }}
+                onBlur={() => setPercentDraft(null)}
               />
-              <div className="meal-ratio__steps">
-                {STEPS.map((s) => (
-                  <button key={s} type="button" className="button--secondary button--small" onClick={() => onChange(clamp(value + s))}>
-                    {s > 0 ? `+${s}` : s}
-                  </button>
-                ))}
-              </div>
+              <span>%</span>
+            </label>
+            <input
+              type="range"
+              className="meal-ratio__slider"
+              min={RATIO_MIN}
+              max={Math.max(SLIDER_MAX, value)}
+              step={1}
+              value={value}
+              aria-label="食べた量(%)"
+              onChange={(e) => {
+                setPercentDraft(null);
+                onChange(clamp(Number(e.target.value)));
+              }}
+            />
+            <div className="meal-ratio__steps">
+              {STEPS.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  className="button--secondary button--small"
+                  onClick={() => {
+                    setPercentDraft(null);
+                    onChange(clamp(value + s));
+                  }}
+                >
+                  {s > 0 ? `+${s}` : s}
+                </button>
+              ))}
             </div>
-          )}
+          </div>
         </>
       )}
       <p className="meal-ratio__result">

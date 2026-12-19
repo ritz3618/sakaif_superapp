@@ -67,14 +67,14 @@ export interface AddState {
   disabled: boolean;
 }
 
-/** 一覧の右の「＋」(カロミルと同じく、押すとすぐ記録する) */
+/** 一覧の右の「＋」(カロミルと同じく、押すとすぐ記録する)。記録したあとの「✓」をもう一度押すと、取り消す */
 export function AddButton({ name, state, onAdd }: { name: string; state?: AddState; onAdd(): void }) {
   const count = state?.count ?? 0;
   return (
     <button
       type="button"
       className={count > 0 ? "meal-add-button meal-add-button--done" : "meal-add-button"}
-      aria-label={`${name}をすぐ記録する`}
+      aria-label={count > 0 ? `${name}の記録を取り消す` : `${name}をすぐ記録する`}
       disabled={state?.busy || state?.disabled}
       onClick={onAdd}
     >

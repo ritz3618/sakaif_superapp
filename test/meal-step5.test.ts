@@ -11,7 +11,7 @@ import { featureServers } from "../src/features/registry.server";
 import { applyTemplate, fatPercentOf, goalTemplate, isFatBelowMin } from "../src/features/meal/shared/goal";
 import { parseWeightSamples, toJstMinute, toKg } from "../src/features/meal/shared/weight";
 import { bearerKey, generateAccessKey } from "../src/features/meal/server/keys";
-import type { DayState, EntryDetail, Goal, Person, TrendDay, WeightRecord } from "../src/features/meal/shared/types";
+import type { DayState, EntryDetail, Goal, HistoryItem, Person, RecordResult, TrendDay, WeightRecord } from "../src/features/meal/shared/types";
 import { createFakeD1 } from "./helpers/fake-d1";
 import { portionsOf, startChoice } from "../src/features/meal/web/people-choice";
 import { coreMigrations } from "../src/core/server/db/core-migrations";
@@ -168,6 +168,50 @@ describe("家族の分をまとめて記録する(13-15)", () => {
     expect(childDay.entries).toMatchObject([{ name: "テストカレー", ratio: 50 }]);
     const spouseDay = await api<DayState>(`/day?date=2026-12-05&person=${spouse.id}`);
     expect(spouseDay.entries).toHaveLength(1);
+  });
+
+  it("記録は作った記録の ID を返し、その ID で消せば取り消しになる(2回目の＋は取り消し。2026-12-19)", async () => {
+    const { api, self, spouse, child, food } = await setup();
+    const both = await api<RecordResult>("/entries", "POST", {
+      personId: self.id,
+      date: "2026-12-06",
+      slot: "lunch",
+      foodId: food.id,
+      ratio: 100,
+      people: [
+        { personId: self.id, ratio: 100 },
+        { personId: child.id, ratio: 50 },
+      ],
+    });
+    expect(both.created).toHaveLength(2);
+    const batch = await api<RecordResult>("/entries/batch", "POST", {
+      personId: self.id,
+      date: "2026-12-06",
+      slot: "dinner",
+      items: [{ foodId: food.id, ratio: 100 }, { foodId: food.id, ratio: 50 }],
+      personIds: [self.id, spouse.id],
+    });
+    expect(batch.created).toHaveLength(4);
+    expect(batch.entries).toHaveLength(3);
+    // 取り消し: 最後の1回分(まとめて記録した4件)だけ消え、その前の記録は残る
+    await api<DayState>("/entries/delete", "POST", { ids: batch.created });
+    const day = await api<DayState>(`/day?date=2026-12-06&person=${self.id}`);
+    expect(day.entries.map((e) => e.slot)).toEqual(["lunch"]);
+    expect((await api<DayState>(`/day?date=2026-12-06&person=${spouse.id}`)).entries).toHaveLength(0);
+    expect((await api<DayState>(`/day?date=2026-12-06&person=${child.id}`)).entries).toHaveLength(1);
+  });
+
+  it("マイメニューの食品は、まだ食べていなくても履歴に出る(登録した日の新しい順。食べたあとは前回の記録で並ぶ。2026-12-19)", async () => {
+    const { api, self, food } = await setup();
+    // 登録しただけ(まだ食べていない)→ 履歴の先頭に、date は null で出る。検索語で絞れる
+    const history = await api<{ items: HistoryItem[] }>(`/history?person=${self.id}`);
+    expect(history.items.map((h) => [h.food.id, h.date, h.ratio])).toEqual([[food.id, null, 100]]);
+    expect((await api<{ items: HistoryItem[] }>(`/history?person=${self.id}&q=${encodeURIComponent("ラーメン")}`)).items).toEqual([]);
+    expect((await api<{ items: HistoryItem[] }>(`/history?person=${self.id}&q=${encodeURIComponent("カレー")}`)).items).toHaveLength(1);
+    // 食べたら、1件だけ(重ならない)。前回の日と量で出る
+    await api("/entries", "POST", { personId: self.id, date: "2026-12-01", slot: "lunch", foodId: food.id, ratio: 80 });
+    const after = await api<{ items: HistoryItem[] }>(`/history?person=${self.id}`);
+    expect(after.items.map((h) => [h.food.id, h.date, h.ratio])).toEqual([[food.id, "2026-12-01", 80]]);
   });
 
   it("記録の画面で初めに選んでおく人: 開いていた人は必ず入れ、前回いっしょに記録した人も入れる(2026-12-15)", () => {
