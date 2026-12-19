@@ -663,11 +663,15 @@
   font-weight: 700;
 }
 
-/* あと1日(2026-12-19 ユーザー決定「あと1日以下は塗る。あと1日とそろそろは違う色」)。ウィジェットの橙と同じ */
+/*
+ * あと1日(2026-12-19 ユーザー決定「あと1日以下は塗る。あと1日とそろそろは違う色」)。
+ * そろそろの黄緑を薄くした色(色を増やさない。ウィジェットと同じ)
+ */
 .training-charge__status--soon {
   border-radius: 999px;
-  background: #ffa94d;
-  color: #2b1400;
+  background: var(--training-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--training-accent-ink);
+  color: var(--text);
   font-weight: 700;
 }
 
