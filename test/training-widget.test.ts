@@ -14,8 +14,8 @@ import { generateWidgetKey, type WidgetResponse } from "../src/core/shared/widge
 import { features } from "../src/features/registry";
 import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
-import { rankCharges, shortPartLabel, trainingPanel, widgetCharges } from "../src/features/training/server/widget";
-import type { PartCharge } from "../src/features/training/shared/catalog";
+import { ALERT_FILL, rankCharges, shortPartLabel, trainingPanel, widgetCharges } from "../src/features/training/server/widget";
+import { chargeAlert, chargeStatus, type PartCharge } from "../src/features/training/shared/catalog";
 import { createFakeD1 } from "./helpers/fake-d1";
 import { runWidgetScript, widgetHtml } from "./helpers/scriptable-mock";
 import { sampleResponse } from "./helpers/widget-sample";
@@ -39,18 +39,30 @@ describe("筋トレのパネルの値", () => {
   const back = charge({ key: "back_lats", major: "back", subLabel: "広背筋", daysSince: 2, sets7: 3, weeklySets: [12, 16] });
   const abs = charge({ key: "abs", major: "abs", daysSince: null, lastDate: null, due: true, sets7: 0, weeklySets: [0, 6] });
   const chest = charge({ daysSince: 1, sets7: 12 });
+  // 間隔4日で3日前 = あと1日
+  const rear = charge({ key: "shoulder_rear", major: "shoulders", subLabel: "後ろ", daysSince: 3, sets7: 4 });
+  const today = charge({ key: "biceps", major: "arms", subLabel: "二頭", daysSince: 0, sets7: 6, weeklySets: [6, 10] });
 
-  it("負荷量は出さない。部位はホームと同じ並びで、セット数・棒(区切りは上限)・そろそろか何日前・目標の幅。押すとその部位の種目の選択", () => {
-    const panel = trainingPanel({ charges: [chest, back, legs, side, abs], trainedToday: false });
+  it("部位はホームと同じ並びで、セット数・棒(区切りは上限)・あと何日・何日前・目標の幅。押すとその部位の種目の選択", () => {
+    const panel = trainingPanel({ charges: [chest, back, legs, side, rear, today, abs], trainedToday: false });
     expect(panel.total).toBeNull();
-    expect(panel.title).toBeNull();
-    expect(panel.gauges.map((g) => [g.label, g.valueText, g.goal, g.goalText, g.note, g.tone, g.subPath])).toEqual([
-      ["胸", "12", 14, "10–14", "1日前", "ok", "go/today/?part=chest"],
-      ["広背筋", "3", 16, "12–16", "2日前", "normal", "go/today/?part=back"],
-      ["脚", "0", 14, "10–14", "そろそろ", "warn", "go/today/?part=legs"],
-      ["肩横", "11", 16, "12–16", "そろそろ", "warn", "go/today/?part=shoulders"],
-      ["腹筋", "0", 6, "0–6", "記録なし", "normal", "go/today/?part=abs"],
+    expect(panel.title).toBe("7日間のセット数");
+    expect(panel.gauges.map((g) => [g.label, g.valueText, g.goal, g.goalText, g.note, g.note2, g.tone, g.subPath])).toEqual([
+      ["胸", "12", 14, "10–14", "あと3日", "1日前", "ok", "go/today/?part=chest"],
+      ["広背筋", "3", 16, "12–16", "あと2日", "2日前", "normal", "go/today/?part=back"],
+      ["脚", "0", 14, "10–14", "そろそろ", "10日前", "warn", "go/today/?part=legs"],
+      ["肩・横", "11", 16, "12–16", "そろそろ", "3日前", "warn", "go/today/?part=shoulders"],
+      ["肩・後", "4", 14, "10–14", "あと1日", "3日前", "normal", "go/today/?part=shoulders"],
+      ["二頭", "6", 10, "6–10", "あと4日", "今日", "ok", "go/today/?part=arms"],
+      ["腹筋", "0", 6, "0–6", "記録なし", null, "warn", "go/today/?part=abs"],
     ]);
+    // 枠線は上の部位の色(肩の2つは同じ)。そろそろ・記録なしは黄緑、あと1日は橙で塗る
+    const [g0, , g2, g3, g4, , g6] = panel.gauges;
+    expect(g3!.border).toBe(g4!.border);
+    expect(g0!.border).not.toBe(g3!.border);
+    expect(panel.gauges.map((g) => g.fill ?? null)).toEqual([null, null, ALERT_FILL.due, ALERT_FILL.due, ALERT_FILL.soon, null, ALERT_FILL.due]);
+    expect(ALERT_FILL.due).not.toBe(ALERT_FILL.soon);
+    expect(g2!.fill).toBe(g6!.fill);
     // ロック画面の1行は、そろそろの部位(過ぎた割合の大きい順)
     expect(panel.inline).toBe("脚・肩(横)そろそろ");
     expect(trainingPanel({ charges: [chest], trainedToday: false }).inline).toBe("そろそろの部位なし");
@@ -60,100 +72,135 @@ describe("筋トレのパネルの値", () => {
     expect(empty.message).toContain("部位の目標");
   });
 
-  it("いまやるとよい順: そろそろ(過ぎた割合の大きい順) → 下限に足りない → 記録なし → 残り(日数の長い順)。9つ以上なら上から8つを元の並びで", () => {
-    expect(rankCharges([chest, abs, back, side, legs]).map((c) => c.key)).toEqual(["legs", "shoulder_side", "back_lats", "abs", "chest"]);
-    const many = Array.from({ length: 10 }, (_, i) => charge({ key: `p${i}`, daysSince: i, sets7: 12 }));
-    // 日数の短い p0・p1 が外れ、残りは元の並び
-    expect(widgetCharges(many).map((c) => c.key)).toEqual(["p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"]);
+  it("状況の一言と目立たせ方: 記録なし・そろそろ(due)、あと1日(soon)、あと2日以上は無し", () => {
+    expect([chargeStatus(abs), chargeAlert(abs)]).toEqual(["記録なし", "due"]);
+    expect([chargeStatus(legs), chargeAlert(legs)]).toEqual(["そろそろ", "due"]);
+    expect([chargeStatus(rear), chargeAlert(rear)]).toEqual(["あと1日", "soon"]);
+    expect([chargeStatus(back), chargeAlert(back)]).toEqual(["あと2日", null]);
+    // 間隔1日なら、今日やっても「あと1日」
+    const daily = charge({ intervalDays: 1, daysSince: 0 });
+    expect([chargeStatus(daily), chargeAlert(daily)]).toEqual(["あと1日", "soon"]);
   });
 
-  it("短い名前: 肩は「肩横」「肩後」、ほかは下の部位の名前、4文字まで", () => {
-    expect(shortPartLabel({ major: "shoulders", subLabel: "後ろ" })).toBe("肩後");
+  it("いまやるとよい順: そろそろ(過ぎた割合の大きい順) → 下限に足りない → 記録なし → 残り(日数の長い順)。自動は上から8つを元の並びで", () => {
+    expect(rankCharges([chest, abs, back, side, legs]).map((c) => c.key)).toEqual(["legs", "shoulder_side", "back_lats", "abs", "chest"]);
+    const many = Array.from({ length: 12 }, (_, i) => charge({ key: `p${i}`, daysSince: i, sets7: 12 }));
+    // 日数の短い p0〜p3 が外れ、残りは元の並び
+    expect(widgetCharges(many).map((c) => c.key)).toEqual(["p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11"]);
+    // 設定で選んでいれば、その部位をホームの並びで(10まで)。無くなった部位は飛ばし、全部無ければ自動
+    expect(widgetCharges(many, ["p9", "p0", "gone"]).map((c) => c.key)).toEqual(["p0", "p9"]);
+    expect(widgetCharges(many, many.map((c) => c.key)).length).toBe(10);
+    expect(widgetCharges(many, ["gone"]).length).toBe(8);
+  });
+
+  it("短い名前: 肩は「肩・横」「肩・後」、ほかは下の部位の名前、5文字まで", () => {
+    expect(shortPartLabel({ major: "shoulders", subLabel: "後ろ" })).toBe("肩・後");
+    expect(shortPartLabel({ major: "shoulders", subLabel: "横" })).toBe("肩・横");
     expect(shortPartLabel({ major: "arms", subLabel: "二頭" })).toBe("二頭");
-    expect(shortPartLabel({ major: "legs", subLabel: "ふくらはぎ" })).toBe("ふくらは");
+    expect(shortPartLabel({ major: "legs", subLabel: "ふくらはぎ" })).toBe("ふくらはぎ");
     expect(shortPartLabel({ major: "abs", subLabel: null })).toBe("腹筋");
   });
 
-  it("ボタンは「記録する」と「続き」の2つ。今日の記録があれば「記録する」に色", () => {
+  it("ボタンは「記録する」だけで、上の段に小さく。今日の記録があれば色", () => {
     const panel = trainingPanel({ charges: [], trainedToday: true });
-    expect(panel.buttons?.map((b) => [b.caption, b.subPath, b.done ?? false])).toEqual([
-      ["記録する", "go/today/", true],
-      ["続き", "go/last/", false],
-    ]);
+    expect(panel.buttonStyle).toBe("header");
+    expect(panel.buttons?.map((b) => [b.caption, b.subPath, b.done ?? false])).toEqual([["記録する", "go/today/", true]]);
   });
 });
 
 describe("共通部分から読む", () => {
-  it("/api/widget/data に「筋トレ」パネルが入り、ボタンの開く画面は預かれる形。/latest は最後に記録した種目", async () => {
+  it("/api/widget/data に「筋トレ」パネルが入り、ボタンの開く画面は預かれる形。出す部位は設定で選べる", async () => {
     const db = createFakeD1();
     const env = { DB: db, ASSETS: { fetch: async () => new Response("") } as unknown as Fetcher, AUTH_MODE: "dev", DEV_USER_EMAIL: "w@example.invalid" } as Env;
     const core = createCore({ features, servers: featureServers, featureMigrations });
     const call = (path: string, init?: RequestInit) =>
       core.fetch!(new Request(`http://localhost${path}`, init) as never, env, {} as ExecutionContext) as Promise<Response>;
     await applyMigrations(db, [...coreMigrations, ...featureMigrations]);
-    const post = (path: string, body: unknown) =>
-      call(`/api/f/training${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const send = (method: string, path: string, body: unknown) =>
+      call(`/api/f/training${path}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-    // 記録が無ければ null
-    expect(await (await call("/api/f/training/latest")).json()).toBeNull();
     const today = jstDate(new Date());
-    // 10日前と今日。今日は懸垂のあとにベンチプレス
-    await post("/sets", { date: addDays(today, -10), exerciseId: "barbell_squat", weight: 100, reps: 5 });
-    await post("/sets", { date: today, exerciseId: "pull_up", weight: 0, reps: 8 });
-    await post("/sets", { date: today, exerciseId: "bench_press", weight: 60, reps: 10 });
-    expect(await (await call("/api/f/training/latest")).json()).toEqual({ date: today, exerciseId: "bench_press" });
+    await send("POST", "/sets", { date: addDays(today, -10), exerciseId: "barbell_squat", weight: 100, reps: 5 });
+    await send("POST", "/sets", { date: today, exerciseId: "bench_press", weight: 60, reps: 10 });
 
     const key = generateWidgetKey();
     await db.prepare("INSERT INTO core_widget_keys (user_id, key_hash, created_at) VALUES (1, ?, '2026-12-01T00:00:00Z')").bind(await hashWidgetKey(key)).run();
-    const body = (await (await call("/api/widget/data", { headers: { Authorization: `Bearer ${key}` } })).json()) as WidgetResponse;
-    const panel = body.panels?.find((p) => p.label === "筋トレ");
-    expect(panel).toBeDefined();
-    expect(panel!.id).toBe("training.week");
-    expect(panel!.path).toBe("/training/");
-    expect(panel!.total).toBeNull();
+    const read = async () => {
+      const body = (await (await call("/api/widget/data", { headers: { Authorization: `Bearer ${key}` } })).json()) as WidgetResponse;
+      return body.panels!.find((p) => p.label === "筋トレ")!;
+    };
+    const panel = await read();
+    expect(panel.id).toBe("training.week");
+    expect(panel.path).toBe("/training/");
+    expect(panel.total).toBeNull();
     // 初期の目標は8部位。ホームと同じ並び。脚は10日前で「そろそろ」
-    expect(panel!.gauges.length).toBe(8);
-    expect(panel!.gauges.find((g) => g.label === "脚")).toMatchObject({ note: "そろそろ", path: "/training/go/today/?part=legs" });
-    expect(panel!.buttons.map((b) => b.path)).toEqual(["/training/go/today/", "/training/go/last/"]);
-    for (const p of [...panel!.buttons, ...panel!.gauges]) expect(isWidgetNavPath(p.path)).toBe(true);
-    expect(panel!.buttons[0]!.done).toBe(true);
+    expect(panel.gauges.length).toBe(8);
+    expect(panel.gauges.find((g) => g.label === "脚")).toMatchObject({ note: "そろそろ", note2: "10日前", path: "/training/go/today/?part=legs" });
+    expect(panel.buttons.map((b) => b.path)).toEqual(["/training/go/today/"]);
+    for (const p of [...panel.buttons, ...panel.gauges]) expect(isWidgetNavPath(p.path)).toBe(true);
+    expect(panel.buttons[0]!.done).toBe(true);
+
+    // 出す部位を選ぶ(目標に無い部位や11以上は断る)
+    expect((await send("PUT", "/widget-parts", { parts: ["chest", "nope"] })).status).toBe(400);
+    expect((await send("PUT", "/widget-parts", { parts: Array.from({ length: 11 }, () => "chest") })).status).toBe(400);
+    const saved = (await (await send("PUT", "/widget-parts", { parts: ["legs", "chest"] })).json()) as { catalog: { widgetParts?: string[] } };
+    expect(saved.catalog.widgetParts).toEqual(["legs", "chest"]);
+    expect((await read()).gauges.map((g) => g.label)).toEqual(["胸", "脚"]);
+    // 自動に戻す
+    await send("PUT", "/widget-parts", { parts: null });
+    expect((await read()).gauges.length).toBe(8);
   });
 });
 
+/** 架空の部位を n 個並べたパネルを、Scriptable の本体で描く */
+async function renderTraining(n: number, family: "medium" | "large" = "medium") {
+  const source = readFileSync(join(process.cwd(), "src/core/server/widget/scriptable-widget.js"), "utf8");
+  const majors = ["chest", "back", "back", "legs", "legs", "shoulders", "shoulders", "arms", "arms", "abs"] as const;
+  const charges = Array.from({ length: n }, (_, i) =>
+    charge({ key: `k${i}`, major: majors[i % majors.length], subLabel: i % 2 ? "横" : null, daysSince: i % 5, due: i % 5 === 4, sets7: i }),
+  );
+  const panel = trainingPanel({ charges, trainedToday: false, widgetParts: charges.map((c) => c.key) });
+  const { now, data } = sampleResponse("calm");
+  const value = {
+    ...panel,
+    id: "training.week",
+    label: "筋トレ",
+    path: "/training/",
+    gauges: panel.gauges.map((g) => ({ ...g, path: `/training/${g.subPath}` })),
+    buttons: panel.buttons!.map((b) => ({ ...b, path: `/training/${b.subPath}` })),
+  };
+  vi.useFakeTimers({ now, toFake: ["Date"] });
+  try {
+    const r = await runWidgetScript(source, "https://sabu6.example.invalid", {
+      family,
+      parameter: "筋トレ",
+      key: generateWidgetKey(),
+      device: { width: 390, height: 844, isPad: false },
+      respond: (url) => (url.endsWith("/data") ? { status: 200, body: JSON.stringify({ ...data, panels: [value] }) } : { status: 404, body: "{}" }),
+    });
+    return { json: JSON.stringify(r.widget), html: widgetHtml(r.widget, family, "light", now) };
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 describe("Scriptable の本体: 棒が4本以上のパネル", () => {
-  it("中サイズは4列×2段の小さな枠。枠ごとに押し先。ボタンは2つ", async () => {
-    const source = readFileSync(join(process.cwd(), "src/core/server/widget/scriptable-widget.js"), "utf8");
-    const parts = ["chest", "back", "legs", "shoulders", "shoulders", "arms", "arms", "abs"] as const;
-    const charges = parts.map((major, i) => charge({ key: `k${i}`, major, daysSince: i, due: i === 2, sets7: i }));
-    const panel = trainingPanel({ charges, trainedToday: false });
-    const { now, data } = sampleResponse("calm");
-    const value = {
-      ...panel,
-      id: "training.week",
-      label: "筋トレ",
-      path: "/training/",
-      gauges: panel.gauges.map((g) => ({ ...g, path: `/training/${g.subPath}` })),
-      buttons: panel.buttons!.map((b) => ({ ...b, path: `/training/${b.subPath}` })),
-    };
-    vi.useFakeTimers({ now, toFake: ["Date"] });
-    try {
-      const r = await runWidgetScript(source, "https://sabu6.example.invalid", {
-        family: "medium",
-        parameter: "筋トレ",
-        key: generateWidgetKey(),
-        device: { width: 390, height: 844, isPad: false },
-        respond: (url) => (url.endsWith("/data") ? { status: 200, body: JSON.stringify({ ...data, panels: [value] }) } : { status: 404, body: "{}" }),
-      });
-      const json = JSON.stringify(r.widget);
-      const html = widgetHtml(r.widget, "medium", "light", now);
-      for (const text of ["胸", "腹筋", "そろそろ", "記録する", "続き"]) expect(html).toContain(text);
-      expect(json).toContain(`sabu6open=${encodeURIComponent("/training/go/today/?part=legs")}`);
-      expect(json).toContain(`sabu6open=${encodeURIComponent("/training/go/last/")}`);
-      // 小さな枠は (310 - 6×3) / 4 = 73pt 幅。内側は左右 6pt ずつ空けて 61pt
-      expect(json).toContain('"size":{"width":73,"height":0}');
-      expect(json).toContain('"size":{"width":61,"height":0}');
-    } finally {
-      vi.useRealTimers();
-    }
+  it("中サイズ8つは4列×2段。上の段に小さな「記録する」。枠ごとに押し先・枠線・塗り", async () => {
+    const { json, html } = await renderTraining(8);
+    for (const text of ["7日間のセット数", "記録する", "胸", "そろそろ", "あと1日", "2日前"]) expect(html).toContain(text);
+    expect(html).not.toContain("続き");
+    expect(json).toContain(`sabu6open=${encodeURIComponent("/training/go/today/?part=legs")}`);
+    expect(json).toContain(`sabu6open=${encodeURIComponent("/training/go/today/")}`);
+    // 高さ 134 - 上の段 18 - 4 = 112 を2段 → 53pt。幅は (310 - 5×3) / 4 = 73pt
+    expect(json).toContain('"size":{"width":73,"height":53}');
+    expect(json).toContain(`"borderColor":`);
+    expect(json).toContain(`"hex":"${ALERT_FILL.due}"`);
+    expect(json).toContain(`"hex":"${ALERT_FILL.soon}"`);
+  });
+
+  it("数に合わせて列と段を変える: 10 → 5×2、6 → 3×2、4 → 2×2", async () => {
+    expect((await renderTraining(10)).json).toContain('"size":{"width":58,"height":53}');
+    expect((await renderTraining(6)).json).toContain('"size":{"width":100,"height":53}');
+    expect((await renderTraining(4)).json).toContain('"size":{"width":152,"height":53}');
   });
 });

@@ -4,11 +4,12 @@
  * - 自分で足した種目: 直す・消す(記録がある種目は消せない)。
  * - 部位の目標(2026-12-17 PR #93。ユーザー決定): 部位ごとに、出すか、間隔の目安と7日間のセット数。初期値は PR #92 までの値。
  *   PR #94(ユーザー依頼): 「下の部位ごと」の切り替えをやめ、上の部位ごとに「全体」と下の部位をいつもすべて並べて、それぞれ選ぶ。
+ * - ウィジェットに出す部位(2026-12-19 ユーザー決定「最大10、何を出すかは設定で。8つが初期値」): 選ばなければ自動(いまやるとよい8つ)。
  * - 過去の記録の取り込み: 今のアプリ(筋トレMEMO)の記録を、Claude が作ったファイルから読み込む。
  */
 import { useState } from "react";
 import type { FeatureScreenProps } from "../../../core/web/feature-api";
-import { ALL_MAJORS, type Catalog } from "../shared/catalog";
+import { ALL_MAJORS, chargeLabel, WIDGET_PARTS_AUTO, WIDGET_PARTS_MAX, type Catalog } from "../shared/catalog";
 import {
   DEFAULT_TARGETS,
   MAJOR_PARTS,
@@ -250,6 +251,61 @@ function CustomExercises({ apiFetch, catalog }: { apiFetch: ApiFetch; catalog: C
   );
 }
 
+/**
+ * iPhone のウィジェットに出す部位(2026-12-19)。部位の目標で出している部位から、10まで選ぶ。並びはホームの「部位の状況」と同じ。
+ * 何も選ばなければ自動(いまやるとよい順に8つ)。
+ */
+function WidgetParts({ apiFetch, catalog }: { apiFetch: ApiFetch; catalog: Catalog }) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const targets = catalog.targets;
+  // 目標を変えて無くなった部位は数えない
+  const chosen = (catalog.data.widgetParts ?? []).filter((k) => targets.some((t) => t.key === k));
+  const send = async (parts: string[] | null) => {
+    setBusy(true);
+    try {
+      setError(null);
+      await sendCatalogChange(apiFetch, "/widget-parts", { method: "PUT", body: JSON.stringify({ parts }) });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const toggle = (key: string, on: boolean) => void send(targets.map((t) => t.key).filter((k) => (k === key ? on : chosen.includes(k))));
+  const full = chosen.length >= WIDGET_PARTS_MAX;
+  return (
+    <section className="panel">
+      <h3 className="settings-group">ウィジェットに出す部位(自分)</h3>
+      <p className="note">
+        iPhone のウィジェットの「筋トレ」に出す部位を、{WIDGET_PARTS_MAX}まで選べます。何も選ばなければ自動で、いまやるとよい順に{WIDGET_PARTS_AUTO}つ出します。
+        並びはホームの「部位の状況」と同じです。
+      </p>
+      <p className="training-settings__count" aria-live="polite">
+        {chosen.length === 0 ? `自動(${Math.min(WIDGET_PARTS_AUTO, targets.length)}つ)` : `${chosen.length} / ${WIDGET_PARTS_MAX} を選んでいます`}
+        {chosen.length > 0 && (
+          <button type="button" className="button--secondary button--small" disabled={busy} onClick={() => void send(null)}>
+            自動に戻す
+          </button>
+        )}
+      </p>
+      <div className="training-settings__subs training-settings__subs--flat">
+        {targets.map((t) => {
+          const on = chosen.includes(t.key);
+          return (
+            <label key={t.key} className="training-settings__check">
+              <input type="checkbox" checked={on} disabled={busy || (!on && full)} onChange={(e) => toggle(t.key, e.target.checked)} />
+              {chargeLabel({ major: t.major, subLabel: t.sub?.label ?? null })}
+            </label>
+          );
+        })}
+      </div>
+      {targets.length === 0 && <p className="note">「部位の目標」で出す部位が無いので、選べません。</p>}
+      {error && <p className="message message--error">{error}</p>}
+    </section>
+  );
+}
+
 export function SettingsPanel({ apiFetch }: FeatureScreenProps) {
   // 設定は本人の分。家族の記録を開いていたら、本人に戻してから種目の一覧を読む(一覧の入れ物は1つなので)
   useState(() => selectSelf());
@@ -259,6 +315,7 @@ export function SettingsPanel({ apiFetch }: FeatureScreenProps) {
     <>
       <PartGrouping apiFetch={apiFetch} catalog={catalog} />
       <TargetSettings apiFetch={apiFetch} catalog={catalog} />
+      <WidgetParts apiFetch={apiFetch} catalog={catalog} />
       <CustomExercises apiFetch={apiFetch} catalog={catalog} />
       <ImportPanel apiFetch={apiFetch} catalog={catalog} />
     </>

@@ -663,6 +663,14 @@
   font-weight: 700;
 }
 
+/* あと1日(2026-12-19 ユーザー決定「あと1日以下は塗る。あと1日とそろそろは違う色」)。ウィジェットの橙と同じ */
+.training-charge__status--soon {
+  border-radius: 999px;
+  background: #ffa94d;
+  color: #2b1400;
+  font-weight: 700;
+}
+
 .training-part__list a {
   display: flex;
   align-items: center;
@@ -1274,6 +1282,17 @@
   align-items: center;
   gap: 8px;
   font-size: var(--font-md);
+}
+
+/* ウィジェットに出す部位の、選んだ数と「自動に戻す」(2026-12-19) */
+.training-settings__count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: var(--font-sm);
+  font-weight: 600;
 }
 
 .training-settings__subs .training-settings__check {

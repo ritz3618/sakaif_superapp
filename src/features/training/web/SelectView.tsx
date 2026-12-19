@@ -13,7 +13,7 @@
  */
 import { useEffect, useState } from "react";
 import { Link } from "../../../core/web/feature-api";
-import { ALL_MAJORS, chargeLabel, daysAgoLabel, groupBySubPart, partCharges, partRecency, toggleShown, type Catalog, type PartCharge } from "../shared/catalog";
+import { ALL_MAJORS, chargeAlert, chargeLabel, chargeStatus, daysAgoLabel, groupBySubPart, partCharges, partRecency, toggleShown, type Catalog, type PartCharge } from "../shared/catalog";
 import { majorLabel, parsePartKey, SHOWN_MAX_PER_PART, type Exercise, type MajorPartId } from "../shared/exercises";
 import type { SelectState } from "../shared/types";
 import { sendCatalogChange, useCatalog } from "./catalog";
@@ -37,7 +37,9 @@ export function ChargeRows({ charges, withAgo = false }: { charges: PartCharge[]
         const [lo, hi] = c.weeklySets;
         const scale = Math.max(hi, c.sets7) * 1.15;
         const pct = (v: number) => `${Math.min(100, (v / scale) * 100)}%`;
-        const status = c.daysSince === null ? "記録なし" : c.due ? "そろそろ" : `あと${c.intervalDays - c.daysSince}日`;
+        const status = chargeStatus(c);
+        // あと1日以下は塗る(そろそろ = 黄緑、あと1日 = 橙。2026-12-19 ユーザー決定)
+        const alert = chargeAlert(c);
         return (
           <li key={c.key} className="training-charge__row">
             {withAgo ? (
@@ -61,7 +63,7 @@ export function ChargeRows({ charges, withAgo = false }: { charges: PartCharge[]
                 /{lo}–{hi}
               </small>
             </span>
-            <span className={c.due ? "training-charge__status training-charge__status--due" : "training-charge__status"}>{status}</span>
+            <span className={alert ? `training-charge__status training-charge__status--${alert}` : "training-charge__status"}>{status}</span>
             <span className="visually-hidden">
               7日間で{c.sets7}セット、目標は{lo}から{hi}セット。{c.daysSince === null ? "記録なし" : `最後から${c.daysSince}日`}。
             </span>
