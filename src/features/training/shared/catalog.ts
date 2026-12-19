@@ -44,7 +44,13 @@ export interface CatalogData {
   shown?: Partial<Record<MajorPartId, string[]>>;
   /** 本人が変えた部位の目標(2026-12-17 PR #93。無ければ初期値) */
   targets?: TargetOverrides;
+  /** iPhone のウィジェットに出す部位(目標のキー。2026-12-19。無ければ自動で8つ) */
+  widgetParts?: string[];
 }
+
+/** ウィジェットに出せる部位の数(2026-12-19 ユーザー決定「最大10、設定で選べる。8つが初期値」) */
+export const WIDGET_PARTS_MAX = 10;
+export const WIDGET_PARTS_AUTO = 8;
 
 export const EMPTY_CATALOG_DATA: CatalogData = { custom: [], overrides: {}, grouped: [], shown: {} };
 
@@ -206,6 +212,26 @@ export interface PartCharge {
   lastDate: string | null;
   /** 間隔の目安を過ぎた(そろそろやる時期) */
   due: boolean;
+}
+
+/** 次にやる時期までの日数(0 以下は過ぎている)。記録が無ければ null */
+export function daysLeft(c: Pick<PartCharge, "daysSince" | "intervalDays">): number | null {
+  return c.daysSince === null ? null : c.intervalDays - c.daysSince;
+}
+
+/** 部位の状況の一言(「記録なし」「そろそろ」「あと2日」) */
+export function chargeStatus(c: Pick<PartCharge, "daysSince" | "intervalDays" | "due">): string {
+  const left = daysLeft(c);
+  return left === null ? "記録なし" : c.due ? "そろそろ" : `あと${left}日`;
+}
+
+/**
+ * 目立たせる度合い(2026-12-19 ユーザー決定「あと1日以下は塗りつぶして目立たせる。あと1日とそろそろは違う色」)。
+ * due: そろそろ(記録なしも、やる時期なので同じ。Claude の判断)、soon: あと1日、null: それ以外
+ */
+export function chargeAlert(c: Pick<PartCharge, "daysSince" | "intervalDays" | "due">): "due" | "soon" | null {
+  if (c.due) return "due";
+  return daysLeft(c) === 1 ? "soon" : null;
 }
 
 /** 部位の名前(「胸」「肩(横)」) */

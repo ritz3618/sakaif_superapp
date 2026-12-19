@@ -249,6 +249,8 @@ class WidgetStack {
   spacing = 0;
   backgroundColor?: AnyColor;
   cornerRadius = 0;
+  borderColor?: AnyColor;
+  borderWidth = 0;
   padding: [number, number, number, number] = [0, 0, 0, 0];
   url?: string;
   addText(text: string) {
@@ -366,6 +368,8 @@ function elementHtml(e: Element, mode: Mode, now: number, accessory: boolean, pa
       e.size.height > 0 ? `height:${e.size.height}px` : "",
       e.backgroundColor ? `background:${css(e.backgroundColor, mode)}` : "",
       e.cornerRadius ? `border-radius:${e.cornerRadius}px` : "",
+      // 枠線は内側に描く(Scriptable と同じく、大きさは変わらない)
+      e.borderColor && e.borderWidth > 0 ? `box-shadow:inset 0 0 0 ${e.borderWidth}px ${css(e.borderColor, mode)}` : "",
       "min-width:0",
       // 伸びる余白を持つスタックは、Scriptable と同じく、置かれた場所いっぱいに広がる
       (() => {

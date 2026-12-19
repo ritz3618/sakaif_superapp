@@ -8,7 +8,7 @@
  *   /<機能ID>/history/?month=YYYY-MM    部位ごとのカレンダー(2026-12-16)
  *   /<機能ID>/analysis/                 分析(期分け・指標・筋力低下・散布図。2026-12-17)
  *   /<機能ID>/photos/                   定点写真(2026-12-17)
- *   /<機能ID>/go/today/・go/last/        ウィジェットのボタン。今日の種目の選択・いちばん最近の種目に置き換える(2026-12-19)
+ *   /<機能ID>/go/today/                  ウィジェットの押し先。今日の種目の選択に置き換える(2026-12-19)
  * 家族が2人以上いれば、上に記録する人のタブを出す(2026-12-19。最初は本人。定点写真は本人だけ)。
  * 設定画面には、部位の表示・自分で足した種目・過去の記録の取り込みを足す(SettingsPanel)。
  */
@@ -75,7 +75,7 @@ function Screen({
   );
 
   // ウィジェットのボタン(2026-12-19): 押したときに行き先を調べて、その画面に置き換える
-  if (subPath === "/go/today/" || subPath === "/go/last/") return <GoView apiFetch={ownFetch} featureId={featureId} to={subPath === "/go/today/" ? "today" : "last"} />;
+  if (subPath === "/go/today/") return <GoView apiFetch={ownFetch} featureId={featureId} />;
   if (subPath === "/analysis/") return <AnalysisView apiFetch={apiFetch} featureId={feature.id} />;
   if (subPath === "/photos/") return <PhotosView apiFetch={ownFetch} featureId={feature.id} today={jstDate(new Date())} />;
 

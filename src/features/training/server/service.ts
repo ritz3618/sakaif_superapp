@@ -9,7 +9,7 @@
  */
 import { addDays, jstDate, nowIso, type FeatureRequestContext } from "../../../core/server/feature-api";
 import { actorContext } from "./person";
-import { ALL_MAJORS, buildCatalog, type Catalog, type CatalogData } from "../shared/catalog";
+import { ALL_MAJORS, buildCatalog, WIDGET_PARTS_MAX, type Catalog, type CatalogData } from "../shared/catalog";
 import { dayEnergy, estimate1RM, liftedWeight, oneRmTrend, RM_MAX_REPS, setLoad, trainingDateFor, type EnergySet } from "../shared/calc";
 import { DEFAULT_TIMER_BUTTONS, isRecordMethod, parsePartKey, parseTargetOverrides, type Exercise, type MajorPartId, type TargetOverrides } from "../shared/exercises";
 import { parseShareAspect, type DayState, type ExerciseState, type HistoryState, type HomeState, type ImportDay, type ImportResult, type MaxRecord, type RestAlert, type SelectState, type SetKind, type TrainingSet } from "../shared/types";
@@ -588,7 +588,27 @@ export async function loadCatalogDataOf(db: D1Database, userId: number): Promise
         .filter(([, ids]) => ids !== null),
     ) as NonNullable<CatalogData["shown"]>,
     ...targetsOf(prefRows.find((r) => r.kind === "meta" && r.key === "targets")?.value),
+    ...widgetPartsOf(prefRows.find((r) => r.kind === "meta" && r.key === "widgetParts")?.value),
   };
+}
+
+function widgetPartsOf(value: string | undefined): Pick<CatalogData, "widgetParts"> {
+  const ids = value ? parseIdList(value) : null;
+  return ids && ids.length > 0 ? { widgetParts: ids.slice(0, WIDGET_PARTS_MAX) } : {};
+}
+
+/** ウィジェットに出す部位を保存する(2026-12-19。null か空なら自動に戻す)。kind 'meta'、key 'widgetParts' */
+export async function setWidgetParts(ctx: FeatureRequestContext, keys: readonly string[] | null): Promise<void> {
+  if (keys === null || keys.length === 0) {
+    await ctx.db.prepare("DELETE FROM training_prefs WHERE user_id = ? AND kind = 'meta' AND key = 'widgetParts'").bind(ctx.user.id).run();
+    return;
+  }
+  await ctx.db
+    .prepare(
+      "INSERT INTO training_prefs (user_id, kind, key, value, updated_at) VALUES (?, 'meta', 'widgetParts', ?, ?) ON CONFLICT (user_id, kind, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(ctx.user.id, JSON.stringify(keys), nowIso())
+    .run();
 }
 
 function targetsOf(value: string | undefined): Pick<CatalogData, "targets"> {
