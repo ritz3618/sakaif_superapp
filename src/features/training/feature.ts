@@ -31,6 +31,10 @@ export default defineFeature({
     },
   ],
   // 休憩の秒数のボタン(timer1〜4)は 2026-12-17 に足した(メモの決定「ボタンの秒数は設定で変えられる」)
+  // iPhone のウィジェットの「筋トレ」パネル(2026-12-19 ユーザー決定。中サイズ。server/widget.ts)
+  widget: {
+    panels: [{ key: "week", label: "筋トレ" }],
+  },
   settings: [
     {
       key: "restAlert",

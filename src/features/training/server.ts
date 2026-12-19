@@ -6,6 +6,7 @@
  *   POST /rest(休憩の終わりの通知を予約)、DELETE /rest(取り消す)
  *   GET /catalog(本人の種目の一覧)、POST /exercises・PATCH /exercises/:id・DELETE /exercises/:id(本人が足す種目)、
  *   PUT /note(種目の共通のメモ。PR #98)、PUT /parts/:exerciseId(種目の部位を変える)、PUT /grouped(下の部位で区切って出す上の部位)、PUT /targets(部位の目標)
+ *   GET /latest(いちばん最近の日と種目。ウィジェットの「続き」)
  *   GET /family(切り替えられる家族)。ヘッダー X-Training-Person で、家族の分を記録できる(server/person.ts。定点写真と休憩の通知は本人だけ)
  *   POST /import(今のアプリの過去の記録の取り込み。reset: true で、前に取り込んだ分を消してから)
  * セットを足す・直す・消すと、その日の時間とメッツを共通データに書く(サカミルが消費カロリーに使う)。
@@ -13,6 +14,7 @@
  */
 import { runDueReminder } from "./server/due";
 import { actorContext, familyList, isProxy, switchPerson } from "./server/person";
+import { latestExercise, widgetPanel } from "./server/widgetData";
 import {
   addPhoto,
   base64ToBytes,
@@ -178,6 +180,10 @@ function readImportDays(v: unknown, known: (id: string) => boolean): ImportDay[]
 
 export default defineFeatureServer({
   messages,
+  /** iPhone のウィジェットの「筋トレ」パネル(Parameter に「筋トレ」。使っている本人の分。2026-12-19。server/widget.ts) */
+  async widget(ctx, now) {
+    return { panels: [await widgetPanel(ctx, jstDate(now))] };
+  },
   // 「そろそろ」の通知(1日1回。server/due.ts)
   scheduled: {
     async run(ctx) {
@@ -196,6 +202,9 @@ export default defineFeatureServer({
 
     // 定点写真は本人だけ(ほかの家族の分は見ない・撮らない)
     app.use("*", async (c, next) => (isProxy(featureContext(c)) && /\/photos(\/|$)/.test(c.req.path) ? c.json({ error: "定点写真は本人だけです" }, 403) : next()));
+
+    // ウィジェットの「続き」: いちばん最近に記録した日と種目(押したときに画面が調べて開く)
+    app.get("/latest", async (c) => c.json(await latestExercise(featureContext(c))));
 
     app.get("/home", async (c) => {
       const today = jstDate(new Date());
