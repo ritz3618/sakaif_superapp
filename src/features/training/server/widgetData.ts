@@ -1,36 +1,21 @@
 /**
  * ウィジェットの「筋トレ」パネルの値を読む(計算は server/widget.ts)。
  */
-import { addDays, type FeatureRequestContext } from "../../../core/server/feature-api";
+import { type FeatureRequestContext } from "../../../core/server/feature-api";
 import { partCharges } from "../shared/catalog";
 import { exerciseActivity, loadCatalog } from "./service";
 import { trainingPanel } from "./widget";
 import type { WidgetPanelValue } from "../../../core/shared/widget";
 
 export async function widgetPanel(ctx: FeatureRequestContext, today: string): Promise<WidgetPanelValue> {
-  const uid = ctx.user.id;
-  const [loads, activity, catalog, photo] = await Promise.all([
-    ctx.db
-      .prepare("SELECT date, SUM(load) AS load FROM training_sets WHERE user_id = ? AND date >= ? AND date <= ? AND reps IS NOT NULL GROUP BY date")
-      .bind(uid, addDays(today, -34), today)
-      .all<{ date: string; load: number | null }>(),
-    exerciseActivity(ctx.db, uid, today),
+  const [activity, catalog, todaySet] = await Promise.all([
+    exerciseActivity(ctx.db, ctx.user.id, today),
     loadCatalog(ctx),
-    ctx.db.prepare("SELECT 1 AS x FROM training_photos WHERE user_id = ? AND date = ? LIMIT 1").bind(uid, today).first<{ x: number }>(),
+    ctx.db.prepare("SELECT 1 AS x FROM training_sets WHERE user_id = ? AND date = ? AND reps IS NOT NULL LIMIT 1").bind(ctx.user.id, today).first<{ x: number }>(),
   ]);
-  const from7 = addDays(today, -6);
-  let load7 = 0;
-  let loadPrev28 = 0;
-  for (const r of loads.results) {
-    if (r.date >= from7) load7 += r.load ?? 0;
-    else loadPrev28 += r.load ?? 0;
-  }
   return trainingPanel({
-    load7,
-    loadPrev28,
     charges: partCharges(catalog, today, activity.weekSets, activity.lastDates),
-    trainedToday: loads.results.some((r) => r.date === today),
-    photoToday: photo !== null,
+    trainedToday: todaySet !== null,
   });
 }
 

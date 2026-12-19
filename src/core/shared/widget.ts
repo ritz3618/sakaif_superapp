@@ -68,6 +68,11 @@ export interface WidgetGauge {
   tone: "normal" | "ok" | "warn";
   /** 棒の色(#rrggbb。明るい背景でも暗い背景でも読める色) */
   color: string;
+  /**
+   * 押したときに開く画面(機能の中のパス。2026-12-19)。棒を4本以上並べる小さな枠(中・大サイズ)のときだけ使う。
+   * 無ければパネルの画面
+   */
+  subPath?: string | null;
 }
 
 /** パネルのボタン(押すと、機能の中の画面を開く) */
@@ -90,7 +95,10 @@ export interface WidgetPanelValue {
   title?: string | null;
   /** 大きく出す合計(例: カロリー)。中サイズでは上の段、ロック画面では1行目 */
   total?: WidgetGauge | null;
-  /** 横に並べる棒(3本まで。例: P・F・C) */
+  /**
+   * 横に並べる棒(例: P・F・C)。3本までは大きな枠に横一列。
+   * 4本以上(8本まで)は、中・大サイズで小さな枠を4列に並べる(2026-12-19。筋トレの部位)。小サイズとロック画面は上の3本だけ
+   */
   gauges: WidgetGauge[];
   /** 下の段に並べるボタン(6つまで。中・大サイズだけ) */
   buttons?: WidgetPanelButton[];
@@ -353,7 +361,13 @@ export interface WidgetResponse {
   charts: (WidgetChartValue & { id: string; label: string; path: string })[];
   forecasts: (WidgetForecast & { id: string; path: string })[];
   /** パネル。path は押したときに開く画面、ボタンの path も同じ形(古い Scriptable の本体は読まないので、版は上げない) */
-  panels?: (Omit<WidgetPanelValue, "buttons"> & { id: string; label: string; path: string; buttons: (WidgetPanelButton & { path: string })[] })[];
+  panels?: (Omit<WidgetPanelValue, "buttons" | "gauges"> & {
+    id: string;
+    label: string;
+    path: string;
+    gauges: (WidgetGauge & { path: string })[];
+    buttons: (WidgetPanelButton & { path: string })[];
+  })[];
   alerts: { text: string; path: string }[];
   line: string | null;
   /** キャラクターの画像(登録が無ければ null)。version が変わったときだけ取り直す */

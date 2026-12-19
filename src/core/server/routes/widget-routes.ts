@@ -211,6 +211,7 @@ export async function buildWidgetResponse(
         id: `${meta.id}.${value.key}`,
         label: def.label,
         path: `${path}${value.subPath ?? ""}`,
+        gauges: value.gauges.slice(0, 8).map((g) => ({ ...g, path: `${path}${g.subPath ?? value.subPath ?? ""}` })),
         buttons: (value.buttons ?? []).slice(0, 6).map((b) => ({ ...b, path: `${path}${b.subPath}` })),
       });
     }
