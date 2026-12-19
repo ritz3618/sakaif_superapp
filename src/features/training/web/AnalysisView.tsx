@@ -20,6 +20,7 @@ import { DEFAULT_CATALOG, type Catalog } from "../shared/catalog";
 import type { AnalysisState, PhaseInfo } from "../shared/types";
 import { useCatalog } from "./catalog";
 import { dateLabel, tons } from "./format";
+import { isSelfSelected } from "./person";
 
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -411,9 +412,11 @@ export function AnalysisView({ apiFetch, featureId }: { apiFetch: ApiFetch; feat
       <Drops state={state} catalog={catalog} />
       <Metrics state={state} />
       <Scatter state={state} catalog={catalog} />
-      <Link href={`/${featureId}/photos/`} className="training-home__history">
-        定点写真 ›
-      </Link>
+      {isSelfSelected() && (
+        <Link href={`/${featureId}/photos/`} className="training-home__history">
+          定点写真 ›
+        </Link>
+      )}
     </div>
   );
 }

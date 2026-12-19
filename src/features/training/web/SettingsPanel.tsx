@@ -28,6 +28,7 @@ import {
 import { ExerciseForm } from "./AddExerciseView";
 import { sendCatalogChange, useCatalog } from "./catalog";
 import { ImportPanel } from "./ImportPanel";
+import { selectSelf } from "./person";
 
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -250,6 +251,8 @@ function CustomExercises({ apiFetch, catalog }: { apiFetch: ApiFetch; catalog: C
 }
 
 export function SettingsPanel({ apiFetch }: FeatureScreenProps) {
+  // 設定は本人の分。家族の記録を開いていたら、本人に戻してから種目の一覧を読む(一覧の入れ物は1つなので)
+  useState(() => selectSelf());
   const { catalog, error } = useCatalog(apiFetch);
   if (!catalog) return error ? <p className="message message--error">{error}</p> : null;
   return (

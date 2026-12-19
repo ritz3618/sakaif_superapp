@@ -15,7 +15,7 @@
 import { setOneRm } from "../shared/calc";
 import type { Catalog } from "../shared/catalog";
 import { majorLabel, MAJOR_PARTS, parsePartKey, partLabel, type Exercise, type MajorPartId } from "../shared/exercises";
-import type { DayState, TrainingSet } from "../shared/types";
+import { SHARE_ASPECT_HEIGHT, type DayState, type ShareAspect, type TrainingSet } from "../shared/types";
 import { kg } from "./format";
 
 const W = 1080;
@@ -177,24 +177,172 @@ function partShares(ms: readonly ExModel[]): { major: MajorPartId; load: number;
     .sort((a, b) => b.load - a.load);
 }
 
-function layout(day: DayState, ms: readonly ExModel[]) {
+/**
+ * 縦横比が決まっているとき(Instagram のサイズ。2026-12-19)の収め方(Claude の判断):
+ *   1. そのままで入れば、そのまま(上下の空きは、中身を真ん中に寄せる)
+ *   2. 入らなければ、種目を2列にする(棒を低く、文字を小さく)
+ *   3. それでも入らなければ、全体を小さくする
+ *   4. 小さくしすぎると読めないので、MIN_SCALE より小さくなるなら、種目を1行ずつの一覧にする(名前・いちばんのセット・セット数)
+ *   5. それでも入らなければ、後ろの種目を「ほか N種目」にまとめる
+ */
+const MIN_SCALE = 0.62;
+const EX2_HEAD_H = 104;
+const EX2_BARS_H = 196;
+const COL_GAP = 20;
+const MORE_H = 64;
+const LIST_ROW_H = 66;
+const LIST_PAD = 18;
+
+type ExMode = "wide" | "grid" | "list";
+
+function exercisesHeight(count: number, mode: ExMode, more: boolean): number {
+  if (count === 0) return more ? MORE_H : 0;
+  const body =
+    mode === "wide"
+      ? count * (EX_HEAD_H + BARS_H + 30 + GAP)
+      : mode === "grid"
+        ? Math.ceil(count / 2) * (EX2_HEAD_H + EX2_BARS_H + GAP)
+        : count * LIST_ROW_H + LIST_PAD * 2 + GAP;
+  return body + (more ? MORE_H : 0);
+}
+
+interface Plan {
+  height: number;
+  /** 中身(見出しから種目まで。下の「SABU6」は除く)の高さ */
+  bodyH: number;
+  scale: number;
+  mode: ExMode;
+  shown: number;
+  offsetY: number;
+}
+
+function topHeight(records: number, shares: number): number {
+  const prH = records > 0 ? PR_HEAD_H + records * PR_ROW_H + 28 + GAP : 0;
+  const partsH = shares > 0 ? PARTS_H + GAP : 0;
+  return HEAD_H + HERO_H + STATS_H + GAP + partsH + prH;
+}
+
+function plan(ms: readonly ExModel[], aspect: ShareAspect): Plan & { records: ExModel[]; shares: ReturnType<typeof partShares> } {
   const records = ms.filter((m) => m.record);
   const shares = partShares(ms);
-  const prH = records.length > 0 ? PR_HEAD_H + records.length * PR_ROW_H + 28 + GAP : 0;
-  const partsH = shares.length > 0 ? PARTS_H + GAP : 0;
-  const exH = ms.reduce((sum) => sum + EX_HEAD_H + BARS_H + 30 + GAP, 0);
-  const height = HEAD_H + HERO_H + STATS_H + GAP + partsH + prH + exH + FOOTER_H;
-  return { records, shares, height, day };
+  const top = topHeight(records.length, shares.length);
+  const n = ms.length;
+  const fixed = SHARE_ASPECT_HEIGHT[aspect];
+  const natural = top + exercisesHeight(n, "wide", false);
+  if (fixed === null) return { records, shares, height: natural + FOOTER_H, bodyH: natural, scale: 1, mode: "wide", shown: n, offsetY: 0 };
+  const room = fixed - FOOTER_H;
+  const centered = (bodyH: number, scale: number) => Math.max(0, (room - bodyH * scale) / 2);
+  if (natural <= room) return { records, shares, height: fixed, bodyH: natural, scale: 1, mode: "wide", shown: n, offsetY: centered(natural, 1) };
+  const grid = top + exercisesHeight(n, "grid", false);
+  if (grid <= room) return { records, shares, height: fixed, bodyH: grid, scale: 1, mode: "grid", shown: n, offsetY: centered(grid, 1) };
+  if (room / grid >= MIN_SCALE) return { records, shares, height: fixed, bodyH: grid, scale: room / grid, mode: "grid", shown: n, offsetY: 0 };
+  // 1行ずつの一覧にする。それでも入らなければ、入る数まで減らして、残りを「ほか N種目」に
+  let shown = n;
+  while (shown > 0 && room / (top + exercisesHeight(shown, "list", shown < n)) < MIN_SCALE) shown -= 1;
+  const bodyH = top + exercisesHeight(shown, "list", shown < n);
+  const scale = Math.min(1, room / bodyH);
+  return { records, shares, height: fixed, bodyH, scale, mode: "list", shown, offsetY: centered(bodyH, scale) };
 }
 
 /** 画像の高さ(描く前に決める) */
-export function shareImageHeight(day: DayState, catalog: Catalog): number {
-  return layout(day, models(day, catalog)).height;
+export function shareImageHeight(day: DayState, catalog: Catalog, aspect: ShareAspect = day.shareAspect): number {
+  return plan(models(day, catalog), aspect).height;
 }
 
-export function drawShareImage(canvas: HTMLCanvasElement, day: DayState, catalog: Catalog): void {
+/** 種目のカード(wide は1列、grid は2列の1枚) */
+function drawExercise(ctx: CanvasRenderingContext2D, m: ExModel, x: number, y: number, w: number, mode: ExMode): number {
+  const grid = mode === "grid";
+  const headH = grid ? EX2_HEAD_H : EX_HEAD_H;
+  const barsH = grid ? EX2_BARS_H - 30 : BARS_H;
+  const h = headH + barsH + 30;
+  ctx.fillStyle = C.card;
+  roundRect(ctx, x, y, w, h, grid ? 26 : 32);
+  ctx.fill();
+  const inset = grid ? 24 : 36;
+  const left = x + inset;
+  const right = x + w - inset;
+
+  // 見出し: 部位の点・名前、いちばんのセット(1列は右に、2列は名前の下に)
+  const top = topText(m);
+  if (grid) {
+    ctx.fillStyle = m.color;
+    ctx.beginPath();
+    ctx.arc(left + 8, y + 38, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = C.text;
+    font(ctx, 30, 800);
+    ctx.fillText(fit(ctx, m.name, right - left - 26), left + 24, y + 50);
+    ctx.fillStyle = C.lime;
+    font(ctx, 26, 800);
+    const tw = ctx.measureText(top).width;
+    ctx.fillText(top, left, y + 88);
+    if (m.record) {
+      ctx.fillText(" 🏆", left + tw, y + 88);
+    }
+  } else {
+    font(ctx, 36, 800);
+    const tw = ctx.measureText(top).width;
+    ctx.textAlign = "right";
+    ctx.fillStyle = C.lime;
+    ctx.fillText(top, right, y + 62);
+    ctx.textAlign = "left";
+    ctx.fillStyle = m.color;
+    ctx.beginPath();
+    ctx.arc(left + 10, y + 50, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = C.text;
+    font(ctx, 40, 800);
+    ctx.fillText(fit(ctx, m.name, right - left - tw - 60), left + 32, y + 64);
+    ctx.fillStyle = C.muted;
+    font(ctx, 26, 600);
+    const sub = [m.exercise ? partLabel(m.exercise.part) : null, m.record ? "🏆 自己ベスト" : null, m.load > 0 ? `${(m.load / 1000).toFixed(2)} t` : null]
+      .filter(Boolean)
+      .join("  ·  ");
+    ctx.fillText(sub, left + 32, y + 104);
+  }
+
+  // 棒
+  // 高さは「その日のいちばん軽いセットの 6 割」を底にして、重さの差(ピラミッドなど)が見えるようにする
+  const n = m.sets.length;
+  const areaTop = y + headH + (grid ? 34 : 40);
+  const areaH = barsH - (grid ? 74 : 90);
+  const base = areaTop + areaH;
+  const slot = (right - left) / Math.max(n, 5);
+  const barW = Math.min(grid ? 60 : 96, slot * 0.7);
+  const startX = left + (right - left - slot * n) / 2;
+  const values = m.sets.map((s) => barValue(s, m.exercise));
+  const max = Math.max(1, ...values);
+  const floor = Math.min(...values) * 0.6;
+  const best = topIndex(m);
+  const labelSize = grid ? (n > 6 ? 16 : 20) : n > 10 ? 22 : 26;
+  m.sets.forEach((s, i) => {
+    const cx = startX + slot * i + slot / 2;
+    const v = values[i]!;
+    const bh = max - floor > 1e-9 ? Math.max(10, ((v - floor) / (max - floor)) * areaH) : areaH;
+    const isBest = i === best;
+    ctx.fillStyle = isBest ? C.lime : m.color;
+    ctx.globalAlpha = isBest ? 1 : 0.6;
+    roundRect(ctx, cx - barW / 2, base - bh, barW, bh, grid ? 8 : 12);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.textAlign = "center";
+    ctx.fillStyle = isBest ? C.lime : C.text;
+    font(ctx, labelSize, isBest ? 900 : 700);
+    ctx.fillText(barTop(s, m.exercise), cx, base - bh - 10);
+    if (m.exercise?.method !== "time") {
+      ctx.fillStyle = isBest ? C.lime : C.muted;
+      font(ctx, labelSize, isBest ? 900 : 600);
+      ctx.fillText(`×${s.reps}`, cx, base + (grid ? 30 : 38));
+    }
+    ctx.textAlign = "left";
+  });
+  return h;
+}
+
+export function drawShareImage(canvas: HTMLCanvasElement, day: DayState, catalog: Catalog, aspect: ShareAspect = day.shareAspect): void {
   const ms = models(day, catalog);
-  const { records, shares, height: H } = layout(day, ms);
+  const p = plan(ms, aspect);
+  const { records, shares, height: H } = p;
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d");
@@ -210,6 +358,11 @@ export function drawShareImage(canvas: HTMLCanvasElement, day: DayState, catalog
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, W, 800);
 
+  // 中身は、決まった大きさに収めるため、真ん中に寄せて縮めることがある(下の「SABU6」は縮めない)
+  ctx.save();
+  ctx.translate((W - W * p.scale) / 2, p.offsetY);
+  ctx.scale(p.scale, p.scale);
+
   // 見出し: 日付と、その月の何回目か
   ctx.fillStyle = C.text;
   font(ctx, 60, 800);
@@ -218,7 +371,6 @@ export function drawShareImage(canvas: HTMLCanvasElement, day: DayState, catalog
   font(ctx, 30, 700);
   const month = Number(day.date.slice(5, 7));
   ctx.fillText(day.monthCount > 0 ? `${month}月 ${day.monthCount}回目のトレーニング` : "筋トレ記録", PAD, 162);
-
   // いちばん大きく: 総負荷量
   let y = HEAD_H;
   ctx.fillStyle = C.muted;
@@ -329,73 +481,60 @@ export function drawShareImage(canvas: HTMLCanvasElement, day: DayState, catalog
   }
 
   // 種目ごと: セットの棒
-  for (const m of ms) {
-    const h = EX_HEAD_H + BARS_H + 30;
+  const shown = ms.slice(0, p.shown);
+  if (p.mode === "wide") {
+    for (const m of shown) y += drawExercise(ctx, m, PAD, y, W - PAD * 2, "wide") + GAP;
+  } else if (p.mode === "list") {
+    // 1行ずつ: 部位の点・名前 … いちばんのセット・セット数
+    const h = shown.length * LIST_ROW_H + LIST_PAD * 2;
     ctx.fillStyle = C.card;
     roundRect(ctx, PAD, y, W - PAD * 2, h, 32);
     ctx.fill();
     const left = PAD + 36;
     const right = W - PAD - 36;
-
-    // 見出し: 部位の点・名前、右にその日いちばんのセット
-    const top = topText(m);
-    font(ctx, 36, 800);
-    const tw = ctx.measureText(top).width;
-    ctx.textAlign = "right";
-    ctx.fillStyle = C.lime;
-    ctx.fillText(top, right, y + 62);
-    ctx.textAlign = "left";
-    ctx.fillStyle = m.color;
-    ctx.beginPath();
-    ctx.arc(left + 10, y + 50, 10, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = C.text;
-    font(ctx, 40, 800);
-    ctx.fillText(fit(ctx, m.name, right - left - tw - 60), left + 32, y + 64);
-    ctx.fillStyle = C.muted;
-    font(ctx, 26, 600);
-    const sub = [m.exercise ? partLabel(m.exercise.part) : null, m.record ? "🏆 自己ベスト" : null, m.load > 0 ? `${(m.load / 1000).toFixed(2)} t` : null]
-      .filter(Boolean)
-      .join("  ·  ");
-    ctx.fillText(sub, left + 32, y + 104);
-
-    // 棒
-    // 高さは「その日のいちばん軽いセットの 6 割」を底にして、重さの差(ピラミッドなど)が見えるようにする
-    const n = m.sets.length;
-    const areaTop = y + EX_HEAD_H + 40;
-    const areaH = BARS_H - 90;
-    const base = areaTop + areaH;
-    const slot = (right - left) / Math.max(n, 5);
-    const barW = Math.min(96, slot * 0.7);
-    const startX = left + (right - left - slot * n) / 2;
-    const values = m.sets.map((s) => barValue(s, m.exercise));
-    const max = Math.max(1, ...values);
-    const floor = Math.min(...values) * 0.6;
-    const best = topIndex(m);
-    const labelSize = n > 10 ? 22 : 26;
-    m.sets.forEach((s, i) => {
-      const cx = startX + slot * i + slot / 2;
-      const v = values[i]!;
-      const bh = max - floor > 1e-9 ? Math.max(12, ((v - floor) / (max - floor)) * areaH) : areaH;
-      const isBest = i === best;
-      ctx.fillStyle = isBest ? C.lime : m.color;
-      ctx.globalAlpha = isBest ? 1 : 0.6;
-      roundRect(ctx, cx - barW / 2, base - bh, barW, bh, 12);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.textAlign = "center";
-      ctx.fillStyle = isBest ? C.lime : C.text;
-      font(ctx, labelSize, isBest ? 900 : 700);
-      ctx.fillText(barTop(s, m.exercise), cx, base - bh - 12);
-      if (m.exercise?.method !== "time") {
-        ctx.fillStyle = isBest ? C.lime : C.muted;
-        font(ctx, labelSize, isBest ? 900 : 600);
-        ctx.fillText(`×${s.reps}`, cx, base + 38);
+    shown.forEach((m, i) => {
+      const ry = y + LIST_PAD + i * LIST_ROW_H;
+      if (i > 0) {
+        ctx.fillStyle = C.line;
+        ctx.fillRect(left, ry, right - left, 2);
       }
+      const base = ry + 44;
+      font(ctx, 26, 600);
+      ctx.textAlign = "right";
+      ctx.fillStyle = C.muted;
+      const count = `${m.sets.filter((x) => !x.kind).length}セット`;
+      ctx.fillText(count, right, base);
+      const cw = ctx.measureText(count).width;
+      font(ctx, 32, 800);
+      ctx.fillStyle = C.lime;
+      const top = `${topText(m)}${m.record ? " 🏆" : ""}`;
+      ctx.fillText(top, right - cw - 24, base);
+      const tw = ctx.measureText(top).width;
       ctx.textAlign = "left";
+      ctx.fillStyle = m.color;
+      ctx.beginPath();
+      ctx.arc(left + 9, base - 11, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = C.text;
+      font(ctx, 32, 700);
+      ctx.fillText(fit(ctx, m.name, right - left - 30 - tw - cw - 48), left + 30, base);
     });
     y += h + GAP;
+  } else {
+    const colW = (W - PAD * 2 - COL_GAP) / 2;
+    for (let i = 0; i < shown.length; i += 2) {
+      drawExercise(ctx, shown[i]!, PAD, y, colW, "grid");
+      if (shown[i + 1]) drawExercise(ctx, shown[i + 1]!, PAD + colW + COL_GAP, y, colW, "grid");
+      y += EX2_HEAD_H + EX2_BARS_H + GAP;
+    }
   }
+  if (p.shown < ms.length) {
+    const rest = ms.slice(p.shown);
+    ctx.fillStyle = C.muted;
+    font(ctx, 32, 700);
+    ctx.fillText(fit(ctx, `ほか ${rest.length}種目: ${rest.map((m) => m.name).join("・")}`, W - PAD * 2), PAD, y + 40);
+  }
+  ctx.restore();
 
   // 下
   ctx.fillStyle = C.lime;
@@ -408,9 +547,9 @@ export function drawShareImage(canvas: HTMLCanvasElement, day: DayState, catalog
 }
 
 /** 画像を作って、PNG のファイルにする */
-export async function shareImageFile(day: DayState, catalog: Catalog): Promise<File> {
+export async function shareImageFile(day: DayState, catalog: Catalog, aspect: ShareAspect = day.shareAspect): Promise<File> {
   const canvas = document.createElement("canvas");
-  drawShareImage(canvas, day, catalog);
+  drawShareImage(canvas, day, catalog, aspect);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   if (!blob) throw new Error("画像を作れませんでした");
   return new File([blob], `training-${day.date}.png`, { type: "image/png" });

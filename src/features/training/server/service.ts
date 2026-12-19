@@ -8,10 +8,11 @@
  *   (その日のセット数・部位の7日間・週ごとのセット数・サカミルに渡すセット数)。負荷量と時間には入れる(Claude の判断)。
  */
 import { addDays, jstDate, nowIso, type FeatureRequestContext } from "../../../core/server/feature-api";
+import { actorContext } from "./person";
 import { ALL_MAJORS, buildCatalog, type Catalog, type CatalogData } from "../shared/catalog";
 import { dayEnergy, estimate1RM, liftedWeight, oneRmTrend, RM_MAX_REPS, setLoad, trainingDateFor, type EnergySet } from "../shared/calc";
 import { DEFAULT_TIMER_BUTTONS, isRecordMethod, parsePartKey, parseTargetOverrides, type Exercise, type MajorPartId, type TargetOverrides } from "../shared/exercises";
-import type { DayState, ExerciseState, HistoryState, HomeState, ImportDay, ImportResult, MaxRecord, RestAlert, SelectState, SetKind, TrainingSet } from "../shared/types";
+import { parseShareAspect, type DayState, type ExerciseState, type HistoryState, type HomeState, type ImportDay, type ImportResult, type MaxRecord, type RestAlert, type SelectState, type SetKind, type TrainingSet } from "../shared/types";
 
 /** サカミルの体重の出どころと種類(共通メモの取り決め。サカミルのコードは読み込めないので、ここに書く) */
 const WEIGHT_SOURCE = "meal_weight";
@@ -123,7 +124,8 @@ const TIMER_KEYS = ["timer1", "timer2", "timer3", "timer4"] as const;
 
 /** 休憩の知らせ方と、休憩の秒数のボタン(設定。1回の問い合わせで読む) */
 async function restSettingsOf(ctx: FeatureRequestContext): Promise<{ restAlert: RestAlert; timerButtons: number[] }> {
-  const v = await ctx.settings.getMany(["restAlert", ...TIMER_KEYS], ctx.user.id);
+  // 休憩の音とタイマーのボタンは、使っている本人の設定(家族の分を記録していても)
+  const v = await ctx.settings.getMany(["restAlert", ...TIMER_KEYS], actorContext(ctx).user.id);
   const timerButtons = TIMER_KEYS.map((k, i) => {
     const n = v[k];
     return typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.round(n) : DEFAULT_TIMER_BUTTONS[i]!;
@@ -242,7 +244,12 @@ async function neighborDates(
 }
 
 export async function buildDay(ctx: FeatureRequestContext, cat: Catalog, date: string, today: string): Promise<DayState> {
-  const [rows, neighbors] = await Promise.all([setsOfDay(ctx, cat, date), neighborDates(ctx, date, today)]);
+  const [rows, neighbors, aspect] = await Promise.all([
+    setsOfDay(ctx, cat, date),
+    neighborDates(ctx, date, today),
+    // 共有の画像の縦横比は、使っている本人の設定(家族の分を開いていても)
+    ctx.settings.get("shareAspect", actorContext(ctx).user.id),
+  ]);
   const order: string[] = [];
   const byExercise = new Map<string, TrainingSet[]>();
   for (const r of rows) {
@@ -270,6 +277,7 @@ export async function buildDay(ctx: FeatureRequestContext, cat: Catalog, date: s
       minutes: energy.minutes,
       mets: energy.mets,
     },
+    shareAspect: parseShareAspect(aspect),
   };
 }
 

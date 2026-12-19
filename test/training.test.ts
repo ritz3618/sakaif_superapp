@@ -32,11 +32,11 @@ async function setup() {
     AUTH_MODE: "dev",
     DEV_USER_EMAIL: `training-${setupCount}@example.invalid`,
   } as Env;
-  const api = async <T>(path: string, method = "GET", body?: unknown): Promise<T> => {
+  const api = async <T>(path: string, method = "GET", body?: unknown, headers: Record<string, string> = {}): Promise<T> => {
     const response = (await core.fetch!(
       new Request(`http://localhost/api/f/training${path}`, {
         method,
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...headers },
         body: body === undefined ? undefined : JSON.stringify(body),
       }) as never,
       env,
@@ -561,6 +561,55 @@ describe("筋トレ記録", () => {
     await expect(api(`/photos/${other}`)).rejects.toThrow("404");
     list = await api<PhotoInfo[]>(`/photos/${list[0]!.id}`, "DELETE");
     expect(list).toEqual([]);
+  });
+
+  it("家族の分: ヘッダーで記録する人を切り替えられ、休憩の設定・定点写真は本人のまま", async () => {
+    const { api, db, userId } = await setup();
+    await db.prepare("INSERT INTO core_users (id, email, display_name, created_at, last_seen_at) VALUES (900, 'kid@example.invalid', NULL, 'x', 'x')").run();
+    const kid = { "X-Training-Person": "900" };
+    // 家族の一覧(名前が無ければメールアドレスの頭4文字)。本人に self
+    const fam = await api<{ people: { id: number; name: string; self: boolean }[] }>("/family", "GET", undefined, kid);
+    expect(fam.people).toEqual(expect.arrayContaining([{ id: userId, name: expect.any(String), self: true }, { id: 900, name: "kid@", self: false }]));
+
+    // 家族の分を記録すると、その人の記録になり、本人の記録には出ない
+    await api("/sets", "POST", { date: "2026-12-10", exerciseId: "bench_press", weight: 40, reps: 10 }, kid);
+    const own = await db.prepare("SELECT user_id FROM training_sets").all<{ user_id: number }>();
+    expect(own.results.map((r) => r.user_id)).toEqual([900]);
+    expect((await api<DayState>("/day/2026-12-10")).exercises).toEqual([]);
+    const kidDay = await api<DayState>("/day/2026-12-10", "GET", undefined, kid);
+    expect(kidDay.exercises.map((e) => e.exerciseId)).toEqual(["bench_press"]);
+    // サカミルへの時間とメッツも、その人の分に書く
+    const [summary] = await sharedData(db, []).query("training_day", { kinds: ["training:900"] });
+    expect(summary).toBeDefined();
+    // 自分で足す種目も、その人の分
+    await api("/exercises", "POST", { name: "架空の種目", part: "c:legs:内もも", method: "weight" }, kid);
+    const custom = await db.prepare("SELECT user_id FROM training_custom_exercises").all<{ user_id: number }>();
+    expect(custom.results.map((r) => r.user_id)).toEqual([900]);
+
+    // 休憩のタイマーのボタン・共有の画像の縦横比は、使っている本人の設定
+    await db
+      .prepare("INSERT INTO core_settings (namespace, key, user_id, value, updated_at) VALUES ('training', 'timer1', ?, '45', 'x'), ('training', 'shareAspect', ?, '\"9:16\"', 'x')")
+      .bind(userId, userId)
+      .run();
+    const ex = await api<ExerciseState>("/exercise/2026-12-10/bench_press", "GET", undefined, kid);
+    expect(ex.timerButtons[0]).toBe(45);
+    expect((await api<DayState>("/day/2026-12-10", "GET", undefined, kid)).shareAspect).toBe("9:16");
+    expect((await api<DayState>("/day/2026-12-10")).shareAspect).toBe("9:16");
+
+    // 定点写真は本人だけ。家族でない人・形の違う ID は 400
+    await expect(api("/photos", "GET", undefined, kid)).rejects.toThrow("403");
+    await expect(api("/photos/1", "GET", undefined, kid)).rejects.toThrow("403");
+    await expect(api("/home", "GET", undefined, { "X-Training-Person": "12345" })).rejects.toThrow("400");
+    await expect(api("/home", "GET", undefined, { "X-Training-Person": "abc" })).rejects.toThrow("400");
+    // 本人の ID を付けても、本人のまま
+    expect((await api<PhotoInfo[]>("/photos", "GET", undefined, { "X-Training-Person": String(userId) }))).toEqual([]);
+  });
+
+  it("共有の画像の縦横比: 既定は 4:5、知らない値も 4:5", async () => {
+    const { api, db, userId } = await setup();
+    expect((await api<DayState>("/day/2026-12-10")).shareAspect).toBe("4:5");
+    await db.prepare("INSERT INTO core_settings (namespace, key, user_id, value, updated_at) VALUES ('training', 'shareAspect', ?, '\"2:1\"', 'x')").bind(userId).run();
+    expect((await api<DayState>("/day/2026-12-10")).shareAspect).toBe("4:5");
   });
 
   it("過去の記録の取り込み: 入れ直し・手で入れた日は取り込まない・自重は体重から・時間は休憩の目安から", async () => {

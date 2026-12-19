@@ -18,6 +18,7 @@
  * 2026-12-18(PR #95。ユーザー依頼): 月の負荷量は今週の枠の一番下に小さく(さぶろー換算なし)。月とこれまでの日数は右側へ移し、
  *   「12月は 13日間」の書き方に。左はカレンダーだけにして、帯の高さを詰めた
  */
+import { isSelfSelected } from "./person";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "../../../core/web/feature-api";
 import { DEFAULT_CATALOG, partCharges, type Catalog } from "../shared/catalog";
@@ -292,9 +293,12 @@ export function HomeView({ apiFetch, featureId }: { apiFetch: ApiFetch; featureI
           <Link href={`/${featureId}/analysis/`} className="training-home__history">
             分析 ›
           </Link>
-          <Link href={`/${featureId}/photos/`} className="training-home__history">
-            写真 ›
-          </Link>
+          {/* 定点写真は本人だけ(2026-12-19) */}
+          {isSelfSelected() && (
+            <Link href={`/${featureId}/photos/`} className="training-home__history">
+              写真 ›
+            </Link>
+          )}
           <Link href={`/${featureId}/history/?month=${state.month}`} className="training-home__history">
             部位ごと ›
           </Link>
