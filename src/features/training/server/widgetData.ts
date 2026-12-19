@@ -16,20 +16,6 @@ export async function widgetPanel(ctx: FeatureRequestContext, today: string): Pr
   return trainingPanel({
     charges: partCharges(catalog, today, activity.weekSets, activity.lastDates),
     trainedToday: todaySet !== null,
+    widgetParts: catalog.data.widgetParts,
   });
-}
-
-/** いちばん最近に記録した日と、その日の最後に記録した種目(記録が無ければ null) */
-export async function latestExercise(ctx: FeatureRequestContext): Promise<{ date: string; exerciseId: string } | null> {
-  const last = await ctx.db
-    .prepare("SELECT date FROM training_sets WHERE user_id = ? ORDER BY date DESC LIMIT 1")
-    .bind(ctx.user.id)
-    .first<{ date: string }>();
-  if (!last) return null;
-  // その日の中で、最後に回数を入れたセットの種目(まだ回数が無ければ、最後に足したセット)
-  const row = await ctx.db
-    .prepare("SELECT exercise_id FROM training_sets WHERE user_id = ? AND date = ? ORDER BY done_at IS NULL, done_at DESC, id DESC LIMIT 1")
-    .bind(ctx.user.id, last.date)
-    .first<{ exercise_id: string }>();
-  return row ? { date: last.date, exerciseId: row.exercise_id } : null;
 }

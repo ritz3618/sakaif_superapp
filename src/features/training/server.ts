@@ -14,7 +14,7 @@
  */
 import { runDueReminder } from "./server/due";
 import { actorContext, familyList, isProxy, switchPerson } from "./server/person";
-import { latestExercise, widgetPanel } from "./server/widgetData";
+import { widgetPanel } from "./server/widgetData";
 import {
   addPhoto,
   base64ToBytes,
@@ -34,6 +34,7 @@ import { isPhaseKind } from "./shared/analysis";
 import { cancelFeatureTimer, defineFeatureServer, featureContext, jstDate, listFamilyUsers, scheduleFeatureTimer } from "../../core/server/feature-api";
 import { messages } from "./messages";
 import { CUSTOM_NAME_MAX, findBuiltinExercise, isMajorPart, isRecordMethod, parsePartKey, parseTargetOverrides, SHOWN_MAX_PER_PART, type MajorPartId } from "./shared/exercises";
+import { WIDGET_PARTS_MAX } from "./shared/catalog";
 import { EXERCISE_NOTE_MAX, SET_KINDS, SET_MEMO_MAX, type ImportDay, type SetKind } from "./shared/types";
 import {
   addCustomExercise,
@@ -57,6 +58,7 @@ import {
   setPartOverride,
   setShownExercises,
   setTargets,
+  setWidgetParts,
   refreshDaySummariesIfOld,
   rewriteDaySummariesOf,
   updateCustomExercise,
@@ -202,9 +204,6 @@ export default defineFeatureServer({
 
     // 定点写真は本人だけ(ほかの家族の分は見ない・撮らない)
     app.use("*", async (c, next) => (isProxy(featureContext(c)) && /\/photos(\/|$)/.test(c.req.path) ? c.json({ error: "定点写真は本人だけです" }, 403) : next()));
-
-    // ウィジェットの「続き」: いちばん最近に記録した日と種目(押したときに画面が調べて開く)
-    app.get("/latest", async (c) => c.json(await latestExercise(featureContext(c))));
 
     app.get("/home", async (c) => {
       const today = jstDate(new Date());
@@ -541,6 +540,27 @@ export default defineFeatureServer({
       const t = parseTargetOverrides(b.targets);
       if (!t) return c.json({ error: "目標の値が違います(間隔は1〜30日、セット数は0〜60で、下限は上限以下)" }, 400);
       await setTargets(ctx, t);
+      return c.json({ catalog: await loadCatalogData(ctx) });
+    });
+
+    // iPhone のウィジェットに出す部位(目標のキー、10まで。2026-12-19)。parts が null か空なら自動(8つ)に戻す。
+    // 目標のキーかどうかは見る(あとで目標を変えて無くなったキーは、出すときに飛ばす)
+    app.put("/widget-parts", async (c) => {
+      const ctx = featureContext(c);
+      const b = await body(c);
+      if (b.parts === null) {
+        await setWidgetParts(ctx, null);
+        return c.json({ catalog: await loadCatalogData(ctx) });
+      }
+      const list = Array.isArray(b.parts) ? (b.parts as unknown[]) : null;
+      if (!list || list.length > WIDGET_PARTS_MAX) return c.json({ error: `ウィジェットに出す部位は${WIDGET_PARTS_MAX}までです` }, 400);
+      const known = new Set((await loadCatalog(ctx)).targets.map((t) => t.key));
+      const keys: string[] = [];
+      for (const v of list) {
+        if (typeof v !== "string" || !known.has(v)) return c.json({ error: "部位が違います" }, 400);
+        if (!keys.includes(v)) keys.push(v);
+      }
+      await setWidgetParts(ctx, keys);
       return c.json({ catalog: await loadCatalogData(ctx) });
     });
 

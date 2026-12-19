@@ -8,11 +8,19 @@
  *     枠は、7日間のセット数・棒(区切りは目標の上限)・「そろそろ」か「〇日前」と目標の幅。
  *   - 部位の枠を押すと、その日の種目の選択を、その部位の所で開く(記録への動線。Claude の判断)。
  *   - ボタンは「記録する」(今日の種目の選択)と「続き」(いちばん最近の種目)の2つだけ。
- *   - 押し先は、押したときに画面が調べて開く(/go/today/・/go/last/)。ウィジェットの更新は遅れるので、日付や種目を埋め込まない。
- * - ウィジェットは、使っている本人の記録だけ(家族のタブとは関係ない)。
+ *   - 押し先は、押したときに画面が調べて開く(/go/today/)。ウィジェットの更新は遅れるので、日付や種目を埋め込まない。
+ * - 2026-12-19 3つめの形(ユーザー決定「続きボタンも不要。記録ボタンはもう少し小さく。空いた枠も使って各情報を大きく。
+ *   肩横・肩後は 肩・横、肩・後。分かれている部位は枠線の色をそろえる。最大10、何を出すかは設定で。8つが初期値。
+ *   何日前・あと何日の表記。あと1日以下は塗りつぶし、あと1日とそろそろは違う色」):
+ *   - ボタンは「記録する」だけ。上の段の右に小さく(左は「7日間のセット数」。枠の数字が何かの説明)。
+ *   - 枠は4段: 名前と7日間のセット数、棒、「あと2日」「そろそろ」「記録なし」、「2日前」と目標の幅。
+ *   - 枠線は上の部位の色(棒と同じ色)。そろそろ(記録なしも)は黄緑、あと1日は橙で塗る(アプリの「そろそろ」と同じ黄緑。Claude の判断)。
+ *   - 出す部位は、設定の「ウィジェットに出す部位」で選ぶ(10まで)。選んでいなければ自動(下の widgetCharges)。
+ *   - 列と段は、数に合わせて文字がいちばん大きくなる形(中サイズは 8 → 4×2、10 → 5×2、6 → 3×2、4 → 2×2)。
+ * - ウィジェットは、使っている本人の記録と設定だけ(家族のタブとは関係ない)。
  */
 import type { WidgetGauge, WidgetPanelValue } from "../../../core/shared/widget";
-import { chargeLabel, type PartCharge } from "../shared/catalog";
+import { chargeAlert, chargeLabel, chargeStatus, WIDGET_PARTS_AUTO, WIDGET_PARTS_MAX, type PartCharge } from "../shared/catalog";
 import { majorLabel } from "../shared/exercises";
 
 export const TRAINING_PANEL_KEY = "week";
@@ -27,11 +35,14 @@ const PART_COLORS: Record<PartCharge["major"], string> = {
   abs: "#c9a400",
 };
 
-/** 中サイズの1列(幅 90px ほど)に入る短い名前。肩は「肩横」のように、ほかは下の部位の名前だけ。4文字まで */
+/** 塗りの色(そろそろ = アプリの「そろそろ」と同じ黄緑、あと1日 = 橙。どちらも上に黒っぽい文字) */
+export const ALERT_FILL = { due: "#c6f432", soon: "#ffa94d" } as const;
+
+/** 枠に入る短い名前。肩は「肩・横」のように、ほかは下の部位の名前だけ(上の部位は枠線の色で分かる)。5文字まで */
 export function shortPartLabel(c: Pick<PartCharge, "major" | "subLabel">): string {
   if (!c.subLabel) return majorLabel(c.major);
-  const name = c.major === "shoulders" ? `肩${c.subLabel.replace(/ろ$/, "")}` : c.subLabel;
-  return [...name].slice(0, 4).join("");
+  const name = c.major === "shoulders" ? `肩・${c.subLabel.replace(/ろ$/, "")}` : c.subLabel;
+  return [...name].slice(0, 5).join("");
 }
 
 /** いまやるとよい順に並べる(上のコメントの順) */
@@ -50,22 +61,24 @@ export function rankCharges(charges: readonly PartCharge[]): PartCharge[] {
 
 /**
  * 部位の枠。値は7日間のセット数。棒の区切りは目標の上限(上限を超えた分は赤くなる = やりすぎ。Claude の判断)。
- * 目標の幅(「10–14」)は2段目の右に小さく出す。一言は「そろそろ」(赤)か「〇日前」(下限に届いていれば緑)
+ * 一言は「あと2日」「そろそろ」「記録なし」(下限に届いていれば緑)、その下に「2日前」と目標の幅
  */
 function partGauge(c: PartCharge): WidgetGauge {
   const [lo, hi] = c.weeklySets;
-  const due = c.due && c.daysSince !== null;
-  const note = c.daysSince === null ? "記録なし" : due ? "そろそろ" : c.daysSince === 0 ? "今日" : `${c.daysSince}日前`;
+  const alert = chargeAlert(c);
   return {
     label: shortPartLabel(c),
     value: c.sets7,
     goal: hi > 0 ? hi : null,
     valueText: String(c.sets7),
     goalText: `${lo}–${hi}`,
-    note,
-    shortNote: due ? "そろそろ" : null,
-    tone: due ? "warn" : c.sets7 >= lo && lo > 0 ? "ok" : "normal",
+    note: chargeStatus(c),
+    note2: c.daysSince === null ? null : c.daysSince === 0 ? "今日" : `${c.daysSince}日前`,
+    shortNote: alert === "due" ? "そろそろ" : alert === "soon" ? "あと1日" : null,
+    tone: alert === "due" ? "warn" : c.sets7 >= lo && lo > 0 ? "ok" : "normal",
     color: PART_COLORS[c.major],
+    border: PART_COLORS[c.major],
+    fill: alert ? ALERT_FILL[alert] : null,
     // 押すと、その日の種目の選択を、この部位の所で開く
     subPath: `go/today/?part=${c.major}`,
   };
@@ -76,12 +89,21 @@ export interface TrainingPanelInput {
   charges: readonly PartCharge[];
   /** 今日の記録があるか */
   trainedToday: boolean;
+  /** 設定で選んだ、出す部位(目標のキー)。無いか空なら自動 */
+  widgetParts?: readonly string[];
 }
 
-/** 出す部位(8つまで。多ければ、いまやるとよい順の上から8つを、元の並びで) */
-export function widgetCharges(charges: readonly PartCharge[]): PartCharge[] {
-  if (charges.length <= 8) return [...charges];
-  const keep = new Set(rankCharges(charges).slice(0, 8).map((c) => c.key));
+/**
+ * 出す部位。設定で選んでいれば、その部位をホームの並びで(10まで。目標を変えて無くなったものは飛ばす。全部無ければ自動)。
+ * 自動は8つまで。多ければ、いまやるとよい順の上から8つを、元の並びで
+ */
+export function widgetCharges(charges: readonly PartCharge[], chosen?: readonly string[]): PartCharge[] {
+  if (chosen && chosen.length > 0) {
+    const picked = charges.filter((c) => chosen.includes(c.key)).slice(0, WIDGET_PARTS_MAX);
+    if (picked.length > 0) return picked;
+  }
+  if (charges.length <= WIDGET_PARTS_AUTO) return [...charges];
+  const keep = new Set(rankCharges(charges).slice(0, WIDGET_PARTS_AUTO).map((c) => c.key));
   return charges.filter((c) => keep.has(c.key));
 }
 
@@ -90,13 +112,11 @@ export function trainingPanel(input: TrainingPanelInput): WidgetPanelValue {
   const due = rankCharges(input.charges).filter((c) => c.due && c.daysSince !== null);
   return {
     key: TRAINING_PANEL_KEY,
-    title: null,
+    title: "7日間のセット数",
     total: null,
-    gauges: widgetCharges(input.charges).map(partGauge),
-    buttons: [
-      { icon: "plus.circle.fill", label: "記録する", caption: "記録する", subPath: "go/today/", done: input.trainedToday },
-      { icon: "arrow.uturn.forward.circle.fill", label: "続き", caption: "続き", subPath: "go/last/" },
-    ],
+    gauges: widgetCharges(input.charges, input.widgetParts).map(partGauge),
+    buttons: [{ icon: "plus.circle.fill", label: "記録する", caption: "記録する", subPath: "go/today/", done: input.trainedToday }],
+    buttonStyle: "header",
     inline: due.length > 0 ? `${due.slice(0, 3).map((c) => chargeLabel(c)).join("・")}そろそろ` : "そろそろの部位なし",
     subPath: null,
     message: input.charges.length === 0 ? "設定の「部位の目標」で目標を決めると、部位の進み具合が出ます" : null,

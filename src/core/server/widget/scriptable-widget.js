@@ -1354,8 +1354,9 @@ function toneColor(tone, c) {
 /**
  * 棒の絵(目標の位置に区切り、目標を超えた分は赤)。accessory なら白だけで描く(ロック画面は色が付かないため)。
  * 絵の中ではダーク・ライトで変わる色が使えないので、どちらの背景でも読める色にする(imagePalette と同じ考え)。
+ * ink なら黒っぽい色だけで描く(明るい色で塗った枠の中。2026-12-19)。
  */
-function drawGauge(gauge, width, height, accessory) {
+function drawGauge(gauge, width, height, accessory, ink) {
   const scale = 3;
   const W = Math.max(1, Math.round(width * scale));
   const H = Math.max(1, Math.round(height * scale));
@@ -1372,23 +1373,23 @@ function drawGauge(gauge, width, height, accessory) {
     ctx.setFillColor(color);
     ctx.fillPath();
   };
-  rounded(0, W, accessory ? new Color("#ffffff", 0.25) : new Color("#8e8e93", 0.25));
+  rounded(0, W, accessory ? new Color("#ffffff", 0.25) : ink ? new Color("#000000", 0.14) : new Color("#8e8e93", 0.25));
   const g = gaugeLayout(gauge.value, gauge.goal);
   if (g) {
-    rounded(0, Math.max(H, W * g.fill), accessory ? Color.white() : new Color(gauge.color || "#8e8e93"));
+    rounded(0, Math.max(H, W * g.fill), accessory ? Color.white() : ink ? new Color("#1a1a1a", 0.8) : new Color(gauge.color || "#8e8e93"));
     if (g.fill > g.normal) {
       // 目標を超えた分(ロック画面は白のまま。区切りで分かる)
       ctx.setFillColor(accessory ? Color.white() : new Color("#e03131"));
       ctx.fillRect(new Rect(W * g.normal, 0, W * (g.fill - g.normal), H));
     }
-    ctx.setFillColor(accessory ? new Color("#000000", 0.6) : new Color("#8e8e93", 0.9));
+    ctx.setFillColor(accessory || ink ? new Color("#000000", 0.6) : new Color("#8e8e93", 0.9));
     ctx.fillRect(new Rect(W * g.goalAt - scale / 2, 0, scale, H));
   }
   return ctx.getImage();
 }
 
-function addGaugeImage(stack, gauge, width, height, accessory) {
-  const img = stack.addImage(drawGauge(gauge, width, height, accessory));
+function addGaugeImage(stack, gauge, width, height, accessory, ink) {
+  const img = stack.addImage(drawGauge(gauge, width, height, accessory, ink));
   img.resizable = true;
   img.imageSize = new Size(width, height);
   return img;
@@ -1418,6 +1419,14 @@ function renderPanel(w, panel, data, family) {
   const inner = widgetSize(family) || { width: 310, height: family === "large" ? 330 : 134 };
   const large = family === "large" || family === "extraLarge";
   w.url = itemUrl(data, panel.path);
+  const headerButtons = panel.buttonStyle === "header" ? (panel.buttons || []).slice(0, 3) : [];
+  // 残りの高さ(小さな枠の大きさを決めるのに使う)
+  let rest = inner.height;
+  if (headerButtons.length > 0) {
+    renderHeaderButtons(w, panel, data, headerButtons, inner.width, large, c);
+    w.addSpacer(HEADER_GAP);
+    rest -= HEADER_H + HEADER_GAP;
+  }
   const total = panel.total;
   if (total) {
     const head = w.addStack();
@@ -1439,7 +1448,10 @@ function renderPanel(w, panel, data, family) {
   }
   // 棒が4本以上なら、小さな枠を4列に並べる(2026-12-19。筋トレの部位)。枠ごとに押し先を持てる
   if ((panel.gauges || []).length > 3) {
-    renderGaugeGrid(w, panel, data, inner.width, large, c);
+    // 下の段のボタン(高さ 44 ほど)や合計の段があれば、その分を引く
+    const rowButtons = headerButtons.length === 0 && (panel.buttons || []).length > 0;
+    const height = rest - (rowButtons ? (large ? 64 : 44) + 5 : 0) - (total ? (large ? 54 : 40) : 0);
+    renderGaugeGrid(w, panel, data, inner.width, height, c);
   }
   // 棒を並べた枠。1段目に見出しと値(大きく)、棒、2段目に目標(小さく)と一言
   const gauges = (panel.gauges || []).length > 3 ? [] : (panel.gauges || []).slice(0, 3);
@@ -1480,7 +1492,7 @@ function renderPanel(w, panel, data, family) {
     addLabel(w, panel.message, Font.systemFont(10), c.sub, 2);
   }
   // ボタン(6つまで。横一列)。中サイズは、残りの高さいっぱいに広げる(高さを決めず、中の伸びる余白で広がる)
-  const buttons = (panel.buttons || []).slice(0, 6);
+  const buttons = headerButtons.length > 0 ? [] : (panel.buttons || []).slice(0, 6);
   if (buttons.length > 0) {
     if (large) w.addSpacer();
     else w.addSpacer(5);
@@ -1529,19 +1541,84 @@ function renderPanel(w, panel, data, family) {
   }
 }
 
+/** 上の段(ボタンを小さく出すとき)の高さと、その下の余白 */
+const HEADER_H = 18;
+const HEADER_GAP = 4;
+
 /**
- * 棒を4本以上並べる枠(中・大サイズ。2026-12-19)。4列で2段(8本まで)。1つの枠は
- * 1段目に見出しと値、棒、2段目に一言(「そろそろ」「2日前」)と目標(小さく)。押すと、その棒の画面を開く。
+ * 上の段: 左に見出し(panel.title)、右にボタンを小さく(絵と名前の小さなカプセル。2026-12-19)。
+ * 済んだボタン(done)は緑の文字。
+ */
+function renderHeaderButtons(w, panel, data, buttons, width, large, c) {
+  const row = w.addStack();
+  row.layoutHorizontally();
+  row.centerAlignContent();
+  row.size = new Size(width, HEADER_H);
+  if (panel.title) addLabel(row, panel.title, Font.semiboldSystemFont(large ? 12 : 11), c.sub);
+  row.addSpacer();
+  const done = Color.dynamic(new Color("#2f9e44"), new Color("#69db7c"));
+  buttons.forEach((b, i) => {
+    if (i > 0) row.addSpacer(6);
+    const pill = row.addStack();
+    pill.layoutHorizontally();
+    pill.centerAlignContent();
+    pill.backgroundColor = c.chip;
+    pill.cornerRadius = HEADER_H / 2;
+    pill.size = new Size(0, HEADER_H);
+    pill.setPadding(0, 8, 0, 9);
+    pill.url = itemUrl(data, b.path);
+    const color = b.done ? done : c.text;
+    const image = symbolImage(b.icon, 11);
+    if (image) {
+      const img = pill.addImage(image);
+      img.imageSize = new Size(12, 12);
+      img.tintColor = b.done ? done : c.sub;
+      pill.addSpacer(3);
+    }
+    addLabel(pill, b.caption || b.label, Font.semiboldSystemFont(large ? 13 : 12), color);
+  });
+}
+
+/** 小さな枠の中身の高さ(文字の大きさ 1 倍のとき)。見出しと値・棒・一言・日数と目標の4段 */
+const GRID_BASE_W = 73;
+const GRID_BASE_H = 50;
+
+/**
+ * 小さな枠の列と段(2026-12-19)。段の数を変えて、文字の倍率(幅と高さの両方で収まる大きさ)がいちばん大きい形を選ぶ。
+ * 同じなら段の多い方(枠が横に広くなる)。中サイズなら 4 → 2×2、6 → 3×2、8 → 4×2、10 → 5×2。
+ */
+function gaugeGridShape(n, width, height, gap) {
+  let best = null;
+  const maxRows = Math.max(1, Math.min(n, Math.floor((height + gap) / 40)));
+  for (let rows = 1; rows <= maxRows; rows++) {
+    const cols = Math.ceil(n / rows);
+    if ((rows - 1) * cols >= n) continue;
+    const cellW = Math.floor((width - gap * (cols - 1)) / cols);
+    const cellH = Math.floor((height - gap * (rows - 1)) / rows);
+    const fit = Math.min(cellW / GRID_BASE_W, cellH / GRID_BASE_H);
+    if (!best || fit >= best.fit) best = { rows, cols, cellW, cellH, fit };
+  }
+  return { ...best, scale: Math.max(0.7, Math.min(1.5, best.fit)) };
+}
+
+/**
+ * 棒を4本以上並べる枠(中・大サイズ。2026-12-19。10本まで)。1つの枠は
+ * 1段目に見出しと値、棒、2段目に一言(「あと2日」「そろそろ」)、3段目に note2(「2日前」)と目標(小さく)。
+ * 押すと、その棒の画面を開く。border があれば枠線、fill があれば枠を塗る(中は黒っぽい文字)。
  * 枠の内側の余白は、空きの部品で作る(枠の大きさ = 列の幅にそろえるため)。
  */
-function renderGaugeGrid(w, panel, data, width, large, c) {
-  const gauges = (panel.gauges || []).slice(0, 8);
-  const cols = 4;
-  const gap = 6;
-  const padX = 6;
-  const cellW = Math.floor((width - gap * (cols - 1)) / cols);
+function renderGaugeGrid(w, panel, data, width, height, c) {
+  const gauges = (panel.gauges || []).slice(0, 10);
+  const gap = 5;
+  const shape = gaugeGridShape(gauges.length, width, Math.max(height, 60), gap);
+  const { rows, cols, cellW, cellH, scale } = shape;
+  // 文字の大きさは 0.5pt 刻み
+  const f = (n) => Math.round(n * scale * 2) / 2;
+  const padX = scale < 0.9 ? 4 : 5;
   const innerW = cellW - padX * 2;
-  for (let r = 0; r * cols < gauges.length; r++) {
+  const inkText = new Color("#141a0a");
+  const inkSub = new Color("#141a0a", 0.72);
+  for (let r = 0; r < rows; r++) {
     if (r > 0) w.addSpacer(gap);
     const row = w.addStack();
     row.layoutHorizontally();
@@ -1549,32 +1626,46 @@ function renderGaugeGrid(w, panel, data, width, large, c) {
       if (i > 0) row.addSpacer(gap);
       const g = gauges[r * cols + i];
       const cell = row.addStack();
-      cell.size = new Size(cellW, 0);
+      cell.size = new Size(cellW, cellH);
       if (!g) continue;
+      const filled = !!g.fill;
+      const text = filled ? inkText : c.text;
+      const sub = filled ? inkSub : c.sub;
       cell.layoutHorizontally();
-      cell.backgroundColor = c.chip;
+      cell.backgroundColor = filled ? new Color(g.fill) : c.chip;
       cell.cornerRadius = 9;
+      if (g.border) {
+        cell.borderColor = new Color(g.border);
+        cell.borderWidth = 2;
+      }
       if (g.path) cell.url = itemUrl(data, g.path);
       cell.addSpacer(padX);
       const col = cell.addStack();
       col.layoutVertically();
-      col.size = new Size(innerW, 0);
-      col.addSpacer(large ? 7 : 4);
+      col.size = new Size(innerW, cellH);
+      col.addSpacer();
       const top = col.addStack();
       top.layoutHorizontally();
       top.bottomAlignContent();
-      addLabel(top, g.label, Font.heavySystemFont(large ? 14 : 12), c.text);
+      addLabel(top, g.label, Font.heavySystemFont(f(13)), text);
+      top.addSpacer(2);
       top.addSpacer();
-      addLabel(top, g.valueText, Font.boldRoundedSystemFont(large ? 15 : 13), c.text);
+      addLabel(top, g.valueText, Font.boldRoundedSystemFont(f(14.5)), text);
       col.addSpacer(2);
-      addGaugeImage(col, g, innerW, 4, false);
-      col.addSpacer(2);
-      const bottom = col.addStack();
-      bottom.layoutHorizontally();
-      if (g.note) addLabel(bottom, g.note, Font.semiboldSystemFont(large ? 11 : 9), toneColor(g.tone, c));
-      bottom.addSpacer();
-      if (g.goalText) addLabel(bottom, g.goalText, Font.systemFont(large ? 10 : 8), c.sub);
-      col.addSpacer(large ? 7 : 4);
+      addGaugeImage(col, g, innerW, Math.max(3, f(4)), false, filled);
+      if (g.note) {
+        col.addSpacer(1);
+        addLabel(col, g.note, Font.boldSystemFont(f(11.5)), filled ? inkText : toneColor(g.tone, c));
+      }
+      if (g.note2 || g.goalText) {
+        const bottom = col.addStack();
+        bottom.layoutHorizontally();
+        bottom.bottomAlignContent();
+        if (g.note2) addLabel(bottom, g.note2, Font.mediumSystemFont(f(9.5)), sub);
+        bottom.addSpacer();
+        if (g.goalText) addLabel(bottom, g.goalText, Font.systemFont(f(9)), sub);
+      }
+      col.addSpacer();
       cell.addSpacer(padX);
     }
   }
