@@ -158,6 +158,13 @@ export function SelectView({
     };
   }, [apiFetch, date]);
 
+  // ウィジェットの部位の枠から来たとき(?part=<上の部位>)は、その部位の所まで動かす(2026-12-19)
+  const focus = new URLSearchParams(window.location.search).get("part");
+  useEffect(() => {
+    if (!catalog || !state || !focus) return;
+    document.getElementById(`training-part-${focus}`)?.scrollIntoView({ block: "start" });
+  }, [catalog, state, focus]);
+
   if (!catalog) return error ? <p className="message message--error">{error}</p> : <p className="message">読み込み中…</p>;
   const charges = state ? partCharges(catalog, date, state.weekSets, state.lastDates) : [];
 
@@ -179,7 +186,7 @@ export function SelectView({
           .sort()
           .at(-1);
         return (
-          <section key={major} className="training-part">
+          <section key={major} id={`training-part-${major}`} className={major === focus ? "training-part training-part--focus" : "training-part"}>
             <h3 className="training-part__head">
               {majorLabel(major)}
               <span> - {state ? (last ? daysAgoLabel(daysBetween(last, date)) : "記録なし") : "…"}</span>

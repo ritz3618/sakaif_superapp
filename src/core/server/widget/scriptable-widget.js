@@ -1437,8 +1437,12 @@ function renderPanel(w, panel, data, family) {
     }
     w.addSpacer(large ? 10 : 5);
   }
+  // 棒が4本以上なら、小さな枠を4列に並べる(2026-12-19。筋トレの部位)。枠ごとに押し先を持てる
+  if ((panel.gauges || []).length > 3) {
+    renderGaugeGrid(w, panel, data, inner.width, large, c);
+  }
   // 棒を並べた枠。1段目に見出しと値(大きく)、棒、2段目に目標(小さく)と一言
-  const gauges = (panel.gauges || []).slice(0, 3);
+  const gauges = (panel.gauges || []).length > 3 ? [] : (panel.gauges || []).slice(0, 3);
   if (gauges.length > 0) {
     const card = w.addStack();
     card.layoutHorizontally();
@@ -1522,6 +1526,57 @@ function renderPanel(w, panel, data, family) {
     });
   } else {
     w.addSpacer();
+  }
+}
+
+/**
+ * 棒を4本以上並べる枠(中・大サイズ。2026-12-19)。4列で2段(8本まで)。1つの枠は
+ * 1段目に見出しと値、棒、2段目に一言(「そろそろ」「2日前」)と目標(小さく)。押すと、その棒の画面を開く。
+ * 枠の内側の余白は、空きの部品で作る(枠の大きさ = 列の幅にそろえるため)。
+ */
+function renderGaugeGrid(w, panel, data, width, large, c) {
+  const gauges = (panel.gauges || []).slice(0, 8);
+  const cols = 4;
+  const gap = 6;
+  const padX = 6;
+  const cellW = Math.floor((width - gap * (cols - 1)) / cols);
+  const innerW = cellW - padX * 2;
+  for (let r = 0; r * cols < gauges.length; r++) {
+    if (r > 0) w.addSpacer(gap);
+    const row = w.addStack();
+    row.layoutHorizontally();
+    for (let i = 0; i < cols; i++) {
+      if (i > 0) row.addSpacer(gap);
+      const g = gauges[r * cols + i];
+      const cell = row.addStack();
+      cell.size = new Size(cellW, 0);
+      if (!g) continue;
+      cell.layoutHorizontally();
+      cell.backgroundColor = c.chip;
+      cell.cornerRadius = 9;
+      if (g.path) cell.url = itemUrl(data, g.path);
+      cell.addSpacer(padX);
+      const col = cell.addStack();
+      col.layoutVertically();
+      col.size = new Size(innerW, 0);
+      col.addSpacer(large ? 7 : 4);
+      const top = col.addStack();
+      top.layoutHorizontally();
+      top.bottomAlignContent();
+      addLabel(top, g.label, Font.heavySystemFont(large ? 14 : 12), c.text);
+      top.addSpacer();
+      addLabel(top, g.valueText, Font.boldRoundedSystemFont(large ? 15 : 13), c.text);
+      col.addSpacer(2);
+      addGaugeImage(col, g, innerW, 4, false);
+      col.addSpacer(2);
+      const bottom = col.addStack();
+      bottom.layoutHorizontally();
+      if (g.note) addLabel(bottom, g.note, Font.semiboldSystemFont(large ? 11 : 9), toneColor(g.tone, c));
+      bottom.addSpacer();
+      if (g.goalText) addLabel(bottom, g.goalText, Font.systemFont(large ? 10 : 8), c.sub);
+      col.addSpacer(large ? 7 : 4);
+      cell.addSpacer(padX);
+    }
   }
 }
 

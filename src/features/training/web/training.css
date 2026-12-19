@@ -2449,3 +2449,13 @@
   font-size: var(--font-xs);
   color: var(--muted);
 }
+
+/* ウィジェットの部位の枠から来たとき(2026-12-19): 共通ヘッダーと人のタブの下に見出しが来るように止め、枠で目立たせる */
+.training-part {
+  scroll-margin-top: calc(var(--header-h) + var(--training-tabs-h, 0px) + 8px);
+}
+
+.training-part.training-part--focus {
+  box-shadow: 0 0 0 2px var(--training-accent-ink);
+  border-radius: var(--radius-lg);
+}
