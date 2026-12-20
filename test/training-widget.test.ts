@@ -213,7 +213,7 @@ describe("Scriptable の本体: 棒が4本以上のパネル", () => {
     expect((await renderTraining(4)).json).toContain('"size":{"width":152,"height":50}');
   });
 
-  it("大サイズの「食事+筋トレ」: 食事と筋トレの中サイズを上下に並べ、「記録する」は横いっぱいで高い(34pt)。中サイズでは最初の1つだけ", async () => {
+  it("大サイズの「筋トレ+食事」: 書いた順に上下に並べる。「記録する」は出さず、部位の枠は低めで名前の大きさをそろえ、絵を付ける", async () => {
     const meal = {
       key: "today",
       id: "meal.today",
@@ -228,16 +228,23 @@ describe("Scriptable の本体: 棒が4本以上のパネル", () => {
       ],
       buttons: ["朝", "昼", "夕", "間"].map((caption, i) => ({ icon: "sunrise.fill", label: caption, caption, subPath: `add/?slot=${i}`, path: `/meal/add/?slot=${i}` })),
     };
-    const large = await renderTraining(8, "large", [meal], "食事+筋トレ");
-    for (const text of ["1,234", "2,000kcal", "朝", "記録する", "胸", "そろそろ"]) expect(large.html).toContain(text);
-    // 大サイズ(310×330): 食事は中サイズの高さ 134 + 6 = 140、間 10、筋トレは 180
-    expect(large.json).toContain('"size":{"width":310,"height":140}');
+    const large = await renderTraining(8, "large", [meal], "筋トレ+食事");
+    for (const text of ["1,234", "2,000kcal", "朝", "胸", "そろそろ", "あと1日"]) expect(large.html).toContain(text);
+    expect(large.html).not.toContain("記録する");
+    // 筋トレが上: 筋トレの部位が、食事の合計より先に出る
+    expect(large.html.indexOf("胸")).toBeLessThan(large.html.indexOf("1,234"));
+    // 大サイズ(310×330): 筋トレは 330 - 140 - 10 = 180、食事は中サイズの高さ 134 + 6 = 140
     expect(large.json).toContain('"size":{"width":310,"height":180}');
-    // 「記録する」は横いっぱい(見出しが無いため)で、高さ 34pt
-    expect(large.json).toContain('"size":{"width":310,"height":34}');
-    // 中サイズでは、最初に書いた食事だけ
-    const medium = await renderTraining(8, "medium", [meal], "食事+筋トレ");
-    expect(medium.html).toContain("1,234");
-    expect(medium.html).not.toContain("記録する");
+    expect(large.json).toContain('"size":{"width":310,"height":140}');
+    // 部位の枠は 73×60(残りの高さいっぱいには広げない)。部位の絵が付く
+    expect(large.json).toContain('"size":{"width":73,"height":60}');
+    expect(large.json).toContain("figure.strengthtraining.traditional");
+    // 領域ごとの押し先: 筋トレの領域はホーム、部位の枠は今日の記録、食事の領域は食事の画面
+    for (const path of ["/training/", "/training/go/today/?part=chest", "/meal/"]) expect(large.json).toContain(`sabu6open=${encodeURIComponent(path)}"`);
+    // 中サイズでは、最初に書いた筋トレだけ(「記録する」もそのまま)
+    const medium = await renderTraining(8, "medium", [meal], "筋トレ+食事");
+    expect(medium.html).toContain("記録する");
+    expect(medium.html).not.toContain("1,234");
+    expect(medium.json).not.toContain("figure.strengthtraining.traditional");
   });
 });
