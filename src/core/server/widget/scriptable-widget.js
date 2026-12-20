@@ -141,9 +141,20 @@ function pickChart(charts, parameter) {
  * パネルは機能専用の見た目(合計・棒・ボタン)で、ほかの項目は出さない。
  */
 function pickPanel(panels, parameter) {
-  const p = (parameter || "").trim();
-  if (!p || !panels || panels.length === 0) return null;
-  return panels.find((x) => x.label === p) || null;
+  return pickPanels(panels, parameter)[0] || null;
+}
+
+/**
+ * Parameter に「+」でつないだパネルの名前(例: 「食事+筋トレ」)。書いた順に、見つかったものだけ(2026-12-20)。
+ * 大・特大サイズでは上から順に並べる。ほかの大きさでは最初の1つだけ出す。
+ */
+function pickPanels(panels, parameter) {
+  const names = (parameter || "")
+    .split(/[+＋]/)
+    .map((x) => x.trim())
+    .filter((x) => x);
+  if (names.length === 0 || !panels || panels.length === 0) return [];
+  return names.map((name) => panels.find((x) => x.label === name)).filter((x) => x);
 }
 
 /** 棒の右端は目標の 125%(目標の位置に区切りを入れる。SABU6 の栄養サマリーと同じ) */
@@ -1307,9 +1318,12 @@ async function buildWidget(origin, family, parameter) {
     w.refreshAfterDate = new Date(now + HOUR);
     return w;
   }
-  const panel = pickPanel(data.panels, parameter);
+  const picked = pickPanels(data.panels, parameter);
+  const panel = picked[0] || null;
   const chart = panel ? null : pickChart(data.charts, parameter);
-  if (panel) {
+  if (picked.length > 1 && (family === "large" || family === "extraLarge")) {
+    renderPanelStack(w, picked, data, family);
+  } else if (panel) {
     renderPanelFor(w, panel, data, family || "medium");
   } else if (chart) {
     renderChart(w, chart, data, now, family || "medium", true);
@@ -1413,18 +1427,21 @@ function symbolImage(name, size) {
  * パネル(中・大): 上の段に合計(「1,234 / 2,100kcal」と一言)、その下に棒を横に並べた枠(カロミルのウィジェットと同じ形)、
  * 下の段にボタン。押すと、枠と上の段はパネルの画面、ボタンはそのボタンの画面を開く。
  */
-function renderPanel(w, panel, data, family) {
+function renderPanel(w, panel, data, family, box) {
   const c = palette(false);
-  const inner = widgetSize(family) || { width: 310, height: family === "large" ? 330 : 134 };
-  const large = family === "large" || family === "extraLarge";
+  // box: 大サイズにパネルを重ねるときの、1つ分の大きさ(中サイズと同じ見た目で描く。tall ならボタンを高く)
+  const inner = box || widgetSize(family) || { width: 310, height: family === "large" ? 330 : 134 };
+  const large = !box && (family === "large" || family === "extraLarge");
+  const tall = large || !!(box && box.tall);
   w.url = itemUrl(data, panel.path);
   const headerButtons = panel.buttonStyle === "header" ? (panel.buttons || []).slice(0, 3) : [];
   // 残りの高さ(小さな枠の大きさを決めるのに使う)
   let rest = inner.height;
   if (headerButtons.length > 0) {
-    renderHeaderButtons(w, panel, data, headerButtons, inner.width, large, c);
+    const headerH = tall ? HEADER_H_TALL : HEADER_H;
+    renderHeaderButtons(w, panel, data, headerButtons, inner.width, headerH, c);
     w.addSpacer(HEADER_GAP);
-    rest -= HEADER_H + HEADER_GAP;
+    rest -= headerH + HEADER_GAP;
   }
   const total = panel.total;
   if (total) {
@@ -1540,47 +1557,88 @@ function renderPanel(w, panel, data, family) {
   }
 }
 
-/** 上の段(ボタンを小さく出すとき)の高さと、その下の余白 */
-const HEADER_H = 18;
+/**
+ * 上の段(ボタンを小さく出すとき)の高さと、その下の余白。
+ * 大サイズ(パネルを重ねたときも)はボタンを高くする(2026-12-20 ユーザーの指摘「低くて押しづらい」)
+ */
+const HEADER_H = 24;
+const HEADER_H_TALL = 34;
 const HEADER_GAP = 4;
 
 /**
- * 上の段: 左に見出し(panel.title)、右にボタンを小さく(絵と名前の小さなカプセル。2026-12-19)。
+ * 上の段: 左に見出し(panel.title。無ければ出さない)、右にボタン(絵と名前のカプセル。2026-12-19)。
  * 済んだボタン(done)は緑の文字。
  */
-function renderHeaderButtons(w, panel, data, buttons, width, large, c) {
+function renderHeaderButtons(w, panel, data, buttons, width, height, c) {
+  const tall = height >= HEADER_H_TALL;
   const row = w.addStack();
   row.layoutHorizontally();
   row.centerAlignContent();
-  row.size = new Size(width, HEADER_H);
-  if (panel.title) addLabel(row, panel.title, Font.semiboldSystemFont(large ? 12 : 11), c.sub);
-  row.addSpacer();
+  row.size = new Size(width, height);
+  // 見出しが無ければ、ボタンを横いっぱいに並べる(片側だけ空くと落ち着かないため。2026-12-20)
+  const wide = !panel.title;
+  if (panel.title) {
+    addLabel(row, panel.title, Font.semiboldSystemFont(tall ? 13 : 12), c.sub);
+    row.addSpacer();
+  }
   const done = Color.dynamic(new Color("#2f9e44"), new Color("#69db7c"));
+  const fontSize = tall ? 16 : 14;
+  const gap = 8;
+  const wideW = Math.floor((width - gap * (buttons.length - 1)) / buttons.length);
   buttons.forEach((b, i) => {
-    if (i > 0) row.addSpacer(6);
+    if (i > 0) row.addSpacer(gap);
     const pill = row.addStack();
     pill.layoutHorizontally();
     pill.centerAlignContent();
     pill.backgroundColor = c.chip;
-    pill.cornerRadius = HEADER_H / 2;
-    pill.size = new Size(0, HEADER_H);
-    pill.setPadding(0, 8, 0, 9);
+    pill.cornerRadius = height / 2;
+    pill.size = new Size(wide ? wideW : 0, height);
+    if (wide) pill.addSpacer();
+    else pill.setPadding(0, tall ? 16 : 11, 0, tall ? 18 : 13);
     pill.url = itemUrl(data, b.path);
     const color = b.done ? done : c.text;
-    const image = symbolImage(b.icon, 11);
+    const image = symbolImage(b.icon, fontSize);
     if (image) {
       const img = pill.addImage(image);
-      img.imageSize = new Size(12, 12);
+      img.imageSize = new Size(fontSize + 2, fontSize + 2);
       img.tintColor = b.done ? done : c.sub;
-      pill.addSpacer(3);
+      pill.addSpacer(tall ? 6 : 4);
     }
-    addLabel(pill, b.caption || b.label, Font.semiboldSystemFont(large ? 13 : 12), color);
+    addLabel(pill, b.caption || b.label, Font.semiboldSystemFont(fontSize), color);
+    if (wide) pill.addSpacer();
+  });
+}
+
+/**
+ * 大・特大サイズに、パネルを上から順に重ねる(Parameter「食事+筋トレ」。2026-12-20 ユーザー依頼「中サイズの2つを単純に足し合わせる」)。
+ * 小さな枠のパネル(棒が4本以上)は残りの高さを分け合い、ほかのパネルは中サイズと同じ高さ(少し余裕を足す)。
+ * 中身は中サイズと同じ見た目で、ボタンだけ高くする。
+ */
+function renderPanelStack(w, panels, data, family) {
+  const list = panels.slice(0, 3);
+  const inner = widgetSize(family) || { width: 310, height: 330 };
+  const medium = widgetSize("medium") || { width: 310, height: 134 };
+  const gap = 10;
+  const isGrid = (p) => (p.gauges || []).length > 3;
+  const grids = list.filter(isGrid).length;
+  const fixedH = medium.height + 6;
+  const free = inner.height - gap * (list.length - 1);
+  const heights = list.map((p) =>
+    grids === 0 ? Math.floor(free / list.length) : isGrid(p) ? Math.floor((free - fixedH * (list.length - grids)) / grids) : fixedH,
+  );
+  list.forEach((p, i) => {
+    if (i > 0) w.addSpacer(gap);
+    const section = w.addStack();
+    section.layoutVertically();
+    section.size = new Size(inner.width, heights[i]);
+    renderPanel(section, p, data, family, { width: inner.width, height: heights[i], tall: true });
   });
 }
 
 /** 小さな枠の中身の高さ(文字の大きさ 1 倍のとき)。見出しと値・棒・一言・日数と目標の4段 */
 const GRID_BASE_W = 73;
 const GRID_BASE_H = 50;
+// (2026-12-20 ユーザー依頼「部位の名前をもっと大きく。そろそろ・あと1日は文字も強調」: 名前 13 → 15、塗った枠の一言は太く大きく)
 
 /**
  * 小さな枠の列と段(2026-12-19)。段の数を変えて、文字の倍率(幅と高さの両方で収まる大きさ)がいちばん大きい形を選ぶ。
@@ -1649,7 +1707,7 @@ function renderGaugeGrid(w, panel, data, width, height, c) {
   // 文字の大きさは 0.5pt 刻み
   const f = (n) => Math.round(n * scale * 2) / 2;
   const stripe = 3;
-  const padX = scale < 0.9 ? 5 : 6;
+  const padX = scale < 0.9 ? 4 : 5;
   const innerW = cellW - stripe - padX * 2;
   const ink = new Color("#141a0a");
   const inkSub = new Color("#141a0a", 0.65);
@@ -1688,23 +1746,24 @@ function renderGaugeGrid(w, panel, data, width, height, c) {
       const top = col.addStack();
       top.layoutHorizontally();
       top.bottomAlignContent();
-      addLabel(top, g.label, Font.heavySystemFont(f(13)), text);
+      addLabel(top, g.label, Font.heavySystemFont(f(15)), text);
       top.addSpacer(2);
       top.addSpacer();
-      addLabel(top, g.valueText, Font.boldRoundedSystemFont(f(14.5)), text);
-      col.addSpacer(3);
+      addLabel(top, g.valueText, Font.boldRoundedSystemFont(f(13.5)), text);
+      col.addSpacer(2);
       addStackBar(col, g, innerW, Math.max(3, f(4)), text, solid ? inkTrack : track);
       if (g.note) {
-        col.addSpacer(3);
-        addLabel(col, g.note, Font.boldSystemFont(f(11.5)), text);
+        col.addSpacer(2);
+        // 塗った枠(そろそろ・あと1日)の一言は、太く大きく
+        addLabel(col, g.note, g.fill ? Font.heavySystemFont(f(13)) : Font.semiboldSystemFont(f(12)), text);
       }
       if (g.note2 || g.goalText) {
         const bottom = col.addStack();
         bottom.layoutHorizontally();
         bottom.bottomAlignContent();
-        if (g.note2) addLabel(bottom, g.note2, Font.mediumSystemFont(f(9.5)), sub);
+        if (g.note2) addLabel(bottom, g.note2, Font.mediumSystemFont(f(10)), sub);
         bottom.addSpacer();
-        if (g.goalText) addLabel(bottom, g.goalText, Font.systemFont(f(9)), sub);
+        if (g.goalText) addLabel(bottom, g.goalText, Font.mediumSystemFont(f(9.5)), sub);
       }
       col.addSpacer();
       cell.addSpacer(padX);
@@ -1890,7 +1949,9 @@ async function runInApp(origin) {
     const data = result.data || null;
     // 機能のパネル(例: 食事)は、SABU6 が返した名前ごとに、ホーム画面(中・小)とロック画面の3種類
     previews.splice(0, previews.length, ...basePreviews);
-    for (const p of (data && data.panels) || []) {
+    const panelList = (data && data.panels) || [];
+    if (panelList.length > 1) previews.push([`${panelList.map((p) => p.label).join("+")}(大)`, "large", panelList.map((p) => p.label).join("+")]);
+    for (const p of panelList) {
       previews.push(
         [`${p.label}(中)`, "medium", p.label],
         [`${p.label}(小)`, "small", p.label],
@@ -2082,5 +2143,5 @@ async function main(options) {
 module.exports = {
   main,
   // テスト用(Node から純粋な計算だけを呼ぶ)
-  _test: { pickPanel, gaugeLayout, panelInline, isButtonsParameter, shortcutRunUrl, runUrl, linkRunUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, chooseIdleImage, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
+  _test: { pickPanel, pickPanels, gaugeLayout, panelInline, isButtonsParameter, shortcutRunUrl, runUrl, linkRunUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, chooseIdleImage, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
 };
