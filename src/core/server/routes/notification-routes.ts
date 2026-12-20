@@ -25,12 +25,18 @@ async function lastSeenId(db: D1Database, userId: number): Promise<number> {
   return row?.last_seen_id ?? 0;
 }
 
-/** 未読の数(ホームの通知ボタンに出す) */
+/**
+ * 数える未読の上限。ボタンには「9+」までしか出さないので、それより多くは数えない
+ * (ウィジェットの更新のたびに数えるため、一覧を開かない人の未読が増えても、読み取り行数が増えないようにする。2026-12-20)。
+ */
+export const UNREAD_COUNT_LIMIT = 100;
+
+/** 未読の数(ホームの通知ボタンに出す。UNREAD_COUNT_LIMIT で頭打ち) */
 export async function unreadNotificationCount(db: D1Database, userId: number): Promise<number> {
   const row = await db
     .prepare(
-      `SELECT COUNT(*) AS n FROM core_notification_log WHERE ${LISTED} AND id > ` +
-        "COALESCE((SELECT last_seen_id FROM core_notification_seen WHERE user_id = ?), 0)",
+      `SELECT COUNT(*) AS n FROM (SELECT 1 FROM core_notification_log WHERE ${LISTED} AND id > ` +
+        `COALESCE((SELECT last_seen_id FROM core_notification_seen WHERE user_id = ?), 0) LIMIT ${UNREAD_COUNT_LIMIT})`,
     )
     .bind(userId, CORE_FEATURE_ID, CORE_TEST_TYPE, userId)
     .first<{ n: number }>();

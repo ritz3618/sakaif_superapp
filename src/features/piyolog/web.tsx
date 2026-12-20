@@ -117,7 +117,11 @@ function MainScreen({ apiFetch, feature, nav }: FeatureScreenProps & { nav: Reac
       }
     };
     document.addEventListener("visibilitychange", onVisible);
-    const dataTimer = window.setInterval(() => void load(), 60_000);
+    // 見えていないあいだは読まない(画面を開いたままの端末が、1分おきに読み続けないように。2026-12-20)。
+    // 見えるようになったときは、上の onVisible が読み直す。
+    const dataTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, 60_000);
     const clockTimer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => {
       document.removeEventListener("visibilitychange", onVisible);

@@ -20,7 +20,7 @@ import { JobError, jobErrorHint, DEFAULT_JOB_HINT } from "../src/core/server/job
 import { messageLookup, notify } from "../src/core/server/notify";
 import { runScheduled } from "../src/core/server/scheduler";
 import { buildSettingsRegistry } from "../src/core/server/settings";
-import { linkLabelFor, unreadNotificationCount } from "../src/core/server/routes/notification-routes";
+import { linkLabelFor, UNREAD_COUNT_LIMIT, unreadNotificationCount } from "../src/core/server/routes/notification-routes";
 import type { Env } from "../src/core/server/env";
 import { features, registeredFeatures } from "../src/features/registry";
 import { featureServers } from "../src/features/registry.server";
@@ -264,6 +264,19 @@ describe("通知の一覧", () => {
     await db.prepare("INSERT INTO core_notification_seen (user_id, last_seen_id, updated_at) VALUES (1, 1, 'x')").run();
     expect(await unreadNotificationCount(db, 1)).toBe(1);
     expect(await unreadNotificationCount(db, 2)).toBe(1);
+  });
+
+  it("未読は UNREAD_COUNT_LIMIT 件で数えるのをやめる(ウィジェットの更新のたびに数えるため。2026-12-20)", async () => {
+    const db = await setup();
+    const rows = Array.from({ length: UNREAD_COUNT_LIMIT + 30 }, () =>
+      db
+        .prepare("INSERT INTO core_notification_log (user_id, feature_id, type, title, body, status, created_at) VALUES (1, ?, 'feeding_due', 't', 'b', 'sent', ?)")
+        .bind(piyologId, noon.toISOString()),
+    );
+    await db.batch(rows);
+    expect(await unreadNotificationCount(db, 1)).toBe(UNREAD_COUNT_LIMIT);
+    expect(unreadLabel(UNREAD_COUNT_LIMIT)).toBe("9+");
+    expect(await unreadNotificationCount(db, 2)).toBe(0);
   });
 
   it("マイグレーションの時点で送ってあった通知は、既読として始める", async () => {
