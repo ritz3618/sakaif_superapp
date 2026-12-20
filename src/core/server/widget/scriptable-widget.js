@@ -1433,8 +1433,11 @@ function renderPanel(w, panel, data, family, box) {
   const inner = box || widgetSize(family) || { width: 310, height: family === "large" ? 330 : 134 };
   const large = !box && (family === "large" || family === "extraLarge");
   const tall = large || !!(box && box.tall);
+  // 大サイズに重ねたとき(stacked)は、上の段のボタンを出さない(2026-12-20 ユーザー決定「記録するボタンは不要。
+  // 部位を押せば今日の記録」)。小さな枠は、名前の大きさをそろえ、絵を付ける(roomy)
+  const stacked = !!(box && box.stacked);
   w.url = itemUrl(data, panel.path);
-  const headerButtons = panel.buttonStyle === "header" ? (panel.buttons || []).slice(0, 3) : [];
+  const headerButtons = panel.buttonStyle === "header" && !stacked ? (panel.buttons || []).slice(0, 3) : [];
   // 残りの高さ(小さな枠の大きさを決めるのに使う)
   let rest = inner.height;
   if (headerButtons.length > 0) {
@@ -1465,9 +1468,9 @@ function renderPanel(w, panel, data, family, box) {
   // 棒が4本以上なら、小さな枠を4列に並べる(2026-12-19。筋トレの部位)。枠ごとに押し先を持てる
   if ((panel.gauges || []).length > 3) {
     // 下の段のボタン(高さ 44 ほど)や合計の段があれば、その分を引く
-    const rowButtons = headerButtons.length === 0 && (panel.buttons || []).length > 0;
+    const rowButtons = panel.buttonStyle !== "header" && (panel.buttons || []).length > 0;
     const height = rest - (rowButtons ? (large ? 64 : 44) + 5 : 0) - (total ? (large ? 54 : 40) : 0);
-    renderGaugeGrid(w, panel, data, inner.width, height, c);
+    renderGaugeGrid(w, panel, data, inner.width, height, c, stacked);
   }
   // 棒を並べた枠。1段目に見出しと値(大きく)、棒、2段目に目標(小さく)と一言
   const gauges = (panel.gauges || []).length > 3 ? [] : (panel.gauges || []).slice(0, 3);
@@ -1508,7 +1511,7 @@ function renderPanel(w, panel, data, family, box) {
     addLabel(w, panel.message, Font.systemFont(10), c.sub, 2);
   }
   // ボタン(6つまで。横一列)。中サイズは、残りの高さいっぱいに広げる(高さを決めず、中の伸びる余白で広がる)
-  const buttons = headerButtons.length > 0 ? [] : (panel.buttons || []).slice(0, 6);
+  const buttons = panel.buttonStyle === "header" ? [] : (panel.buttons || []).slice(0, 6);
   if (buttons.length > 0) {
     if (large) w.addSpacer();
     else w.addSpacer(5);
@@ -1626,25 +1629,33 @@ function renderPanelStack(w, panels, data, family) {
   const heights = list.map((p) =>
     grids === 0 ? Math.floor(free / list.length) : isGrid(p) ? Math.floor((free - fixedH * (list.length - grids)) / grids) : fixedH,
   );
+  // 領域の間(すき間)を押したときは、いちばん上のパネルの画面
+  w.url = itemUrl(data, list[0].path);
   list.forEach((p, i) => {
     if (i > 0) w.addSpacer(gap);
+    // 領域ごとに押し先を持つ(押すと、そのパネルの機能の画面。部位の枠やボタンは、それぞれの押し先)
     const section = w.addStack();
     section.layoutVertically();
     section.size = new Size(inner.width, heights[i]);
-    renderPanel(section, p, data, family, { width: inner.width, height: heights[i], tall: true });
+    renderPanel(section, p, data, family, { width: inner.width, height: heights[i], tall: true, stacked: true });
   });
 }
 
 /** 小さな枠の中身の高さ(文字の大きさ 1 倍のとき)。見出しと値・棒・一言・日数と目標の4段 */
 const GRID_BASE_W = 73;
 const GRID_BASE_H = 50;
+/**
+ * 大サイズに重ねたとき(roomy)の枠の高さ(文字の大きさ 1 倍のとき)。絵と名前・棒と値・一言・日数と目標の4段。
+ * 残りの高さいっぱいには広げない(2026-12-20 ユーザー決定「各部位の縦幅をやや小さく」)。空いた分は枠の下に残る
+ */
+const GRID_ROOMY_H = 60;
 // (2026-12-20 ユーザー依頼「部位の名前をもっと大きく。そろそろ・あと1日は文字も強調」: 名前 13 → 15、塗った枠の一言は太く大きく)
 
 /**
  * 小さな枠の列と段(2026-12-19)。段の数を変えて、文字の倍率(幅と高さの両方で収まる大きさ)がいちばん大きい形を選ぶ。
  * 同じなら段の多い方(枠が横に広くなる)。中サイズなら 4 → 2×2、6 → 3×2、8 → 4×2、10 → 5×2。
  */
-function gaugeGridShape(n, width, height, gap) {
+function gaugeGridShape(n, width, height, gap, baseH = GRID_BASE_H) {
   let best = null;
   const maxRows = Math.max(1, Math.min(n, Math.floor((height + gap) / 40)));
   for (let rows = 1; rows <= maxRows; rows++) {
@@ -1652,7 +1663,7 @@ function gaugeGridShape(n, width, height, gap) {
     if ((rows - 1) * cols >= n) continue;
     const cellW = Math.floor((width - gap * (cols - 1)) / cols);
     const cellH = Math.floor((height - gap * (rows - 1)) / rows);
-    const fit = Math.min(cellW / GRID_BASE_W, cellH / GRID_BASE_H);
+    const fit = Math.min(cellW / GRID_BASE_W, cellH / baseH);
     if (!best || fit >= best.fit) best = { rows, cols, cellW, cellH, fit };
   }
   return { ...best, scale: Math.max(0.7, Math.min(1.5, best.fit)) };
@@ -1699,11 +1710,12 @@ function addStackBar(stack, gauge, width, height, fg, track) {
  * fill は枠の塗り(solid: その色で塗り中は黒っぽい文字、soft: 薄く重ねて文字はふつう)。
  * 枠の内側の余白は、空きの部品で作る(枠の大きさ = 列の幅にそろえるため)。
  */
-function renderGaugeGrid(w, panel, data, width, height, c) {
+function renderGaugeGrid(w, panel, data, width, height, c, roomy) {
   const gauges = (panel.gauges || []).slice(0, 10);
   const gap = 5;
-  const shape = gaugeGridShape(gauges.length, width, Math.max(height, 60), gap);
-  const { rows, cols, cellW, cellH, scale } = shape;
+  const shape = gaugeGridShape(gauges.length, width, Math.max(height, 60), gap, roomy ? GRID_ROOMY_H : GRID_BASE_H);
+  const { rows, cols, cellW, scale } = shape;
+  const cellH = roomy ? Math.min(shape.cellH, Math.round(GRID_ROOMY_H * scale)) : shape.cellH;
   // 文字の大きさは 0.5pt 刻み
   const f = (n) => Math.round(n * scale * 2) / 2;
   const stripe = 3;
@@ -1713,6 +1725,10 @@ function renderGaugeGrid(w, panel, data, width, height, c) {
   const inkSub = new Color("#141a0a", 0.65);
   const inkTrack = new Color("#141a0a", 0.16);
   const track = Color.dynamic(new Color("#000000", 0.1), new Color("#ffffff", 0.16));
+  // roomy: 名前は、いちばん長い名前が収まる1つの大きさにそろえる(11〜13pt。2026-12-20 ユーザー決定「部位名の文字サイズは統一」)
+  const iconSize = f(13);
+  const maxChars = Math.max(1, ...gauges.map((g) => [...g.label].length));
+  const labelSize = roomy ? Math.max(f(11), Math.min(f(13), Math.floor(((innerW - iconSize - 3) / maxChars) * 2) / 2)) : f(15);
   for (let r = 0; r < rows; r++) {
     if (r > 0) w.addSpacer(gap);
     const row = w.addStack();
@@ -1745,13 +1761,35 @@ function renderGaugeGrid(w, panel, data, width, height, c) {
       col.addSpacer();
       const top = col.addStack();
       top.layoutHorizontally();
-      top.bottomAlignContent();
-      addLabel(top, g.label, Font.heavySystemFont(f(15)), text);
-      top.addSpacer(2);
-      top.addSpacer();
-      addLabel(top, g.valueText, Font.boldRoundedSystemFont(f(13.5)), text);
-      col.addSpacer(2);
-      addStackBar(col, g, innerW, Math.max(3, f(4)), text, solid ? inkTrack : track);
+      top.centerAlignContent();
+      if (roomy) {
+        // 1段目: 絵と名前、2段目: 棒と値
+        const image = g.icon ? symbolImage(g.icon, iconSize) : null;
+        if (image) {
+          const img = top.addImage(image);
+          img.imageSize = new Size(iconSize, iconSize);
+          img.tintColor = sub;
+          top.addSpacer(3);
+        }
+        addLabel(top, g.label, Font.heavySystemFont(labelSize), text);
+        top.addSpacer();
+        col.addSpacer(3);
+        const mid = col.addStack();
+        mid.layoutHorizontally();
+        mid.centerAlignContent();
+        const valueW = Math.round(f(22));
+        addStackBar(mid, g, innerW - valueW - 4, Math.max(3, f(4)), text, solid ? inkTrack : track);
+        mid.addSpacer();
+        addLabel(mid, g.valueText, Font.boldRoundedSystemFont(f(14)), text);
+      } else {
+        top.bottomAlignContent();
+        addLabel(top, g.label, Font.heavySystemFont(labelSize), text);
+        top.addSpacer(2);
+        top.addSpacer();
+        addLabel(top, g.valueText, Font.boldRoundedSystemFont(f(13.5)), text);
+        col.addSpacer(2);
+        addStackBar(col, g, innerW, Math.max(3, f(4)), text, solid ? inkTrack : track);
+      }
       if (g.note) {
         col.addSpacer(2);
         // 塗った枠(そろそろ・あと1日)の一言は、太く大きく

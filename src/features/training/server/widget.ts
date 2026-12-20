@@ -21,6 +21,8 @@
  *   - 塗りは黄緑1色の濃さで分ける: そろそろ(記録なしも)は黄緑で塗る、あと1日は黄緑を薄く重ねる。
  * - 2026-12-20(ユーザー決定): 「7日間のセット数」の見出しをやめ、「記録する」を大きく。部位の名前を大きく、そろそろ・あと1日は文字も太く大きく。
  *   大サイズは Parameter「食事+筋トレ」で、食事と筋トレの中サイズを上下に足し合わせたもの(ボタンは高く)。
+ * - 2026-12-20 大サイズ(ユーザー決定): 筋トレを上、食事を下に(Parameter「筋トレ+食事」)。「記録する」は出さず、部位の枠を押すと今日の記録、
+ *   枠の外を押すと筋トレのホーム。枠はやや低く、名前の大きさをそろえ、部位の絵を付ける。
  *   - 出す部位は、設定の「ウィジェットに出す部位」で選ぶ(10まで)。選んでいなければ自動(下の widgetCharges)。
  *   - 列と段は、数に合わせて文字がいちばん大きくなる形(中サイズは 8 → 4×2、10 → 5×2、6 → 3×2、4 → 2×2)。
  * - ウィジェットは、使っている本人の記録と設定だけ(家族のタブとは関係ない)。
@@ -42,6 +44,16 @@ const PART_COLORS: Record<PartCharge["major"], string> = {
   shoulders: "#0ca678",
   arms: "#e64980",
   abs: "#f59f00",
+};
+
+/** 上の部位の絵(SF Symbols。大サイズに重ねたときだけ出る。2026-12-20 ユーザー決定「各部位にアイコン」) */
+export const PART_ICONS: Record<PartCharge["major"], string> = {
+  chest: "figure.strengthtraining.traditional",
+  back: "figure.rower",
+  legs: "figure.step.training",
+  shoulders: "figure.arms.open",
+  arms: "dumbbell.fill",
+  abs: "figure.core.training",
 };
 
 /** 塗りの色(アプリの「そろそろ」と同じ黄緑)。そろそろはこの色で塗り、あと1日は薄く重ねる */
@@ -87,6 +99,7 @@ function partGauge(c: PartCharge): WidgetGauge {
     tone: alert === "due" ? "warn" : c.sets7 >= lo && lo > 0 ? "ok" : "normal",
     color: PART_COLORS[c.major],
     accent: PART_COLORS[c.major],
+    icon: PART_ICONS[c.major],
     fill: alert ? ALERT_FILL : null,
     fillTone: alert === "soon" ? "soft" : alert ? "solid" : null,
     // 押すと、その日の種目の選択を、この部位の所で開く

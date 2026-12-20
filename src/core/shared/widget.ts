@@ -62,6 +62,8 @@ export interface WidgetGauge {
   goalText?: string | null;
   /** 棒の下の一言(例: 「あと88.3g」「12g 多い」) */
   note?: string | null;
+  /** 小さな枠の名前の前の絵(SF Symbols の名前。2026-12-20)。大サイズにパネルを重ねたときだけ出す(中サイズは場所が無い) */
+  icon?: string | null;
   /** 小さな枠(棒が4本以上)の3段目の、小さな一言(例: 「2日前」。2026-12-19)。無ければ出さない */
   note2?: string | null;
   /** 狭いところ(ロック画面の長方形)の一言(例: 「あと88g」「超過12g」)。無ければ出さない */
@@ -118,7 +120,8 @@ export interface WidgetPanelValue {
   /** ボタン(6つまで。中・大サイズだけ) */
   buttons?: WidgetPanelButton[];
   /**
-   * ボタンの出し方(2026-12-19)。row: 下の段に大きく(初めの形)、header: 上の段の右に小さく(左に title)。無ければ row
+   * ボタンの出し方(2026-12-19)。row: 下の段に大きく(初めの形)、header: 上の段に(title が無ければ横いっぱい)。無ければ row。
+   * header のボタンは、大サイズにパネルを重ねたとき(Parameter「筋トレ+食事」など)は出さない(2026-12-20。枠を押せば同じ所へ行けるため)
    */
   buttonStyle?: "row" | "header" | null;
   /** ロック画面の時計の上の1行(無ければ合計から作る) */
