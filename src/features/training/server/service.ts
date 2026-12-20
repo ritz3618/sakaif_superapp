@@ -109,6 +109,7 @@ async function refreshBodyWeights(ctx: FeatureRequestContext, cat: Catalog, date
       .bind(body.kg, body.date, load, now, r.id, ctx.user.id);
   });
   await ctx.db.batch(updates);
+  await forgetPastTotals(ctx, [date]);
   return rows;
 }
 
@@ -141,6 +142,67 @@ export function weekStart(date: string): string {
   return addDays(date, -day);
 }
 
+// ---- ホームの累計(負荷量と日数) ----
+
+/**
+ * 累計のうち、今月より前の分の控え(training_prefs の kind 'meta'。値は {v, before, load, days})。
+ * ホームを開くたびに全期間のセットを読むと、記録が増えるほど D1 の読み取り行数が増えるので(2026-12-20)、
+ * 今月より前の分は月に1回だけ数えて控え、今月の分だけをその場で数える。
+ * 今月より前の日のセットが変わったら(取り込み・過去の日の修正・体重の入れ替え)、控えを消す(forgetPastTotals)。
+ * 負荷量の数え方を変えたら TOTALS_VERSION を上げる(控えが作り直される)。
+ */
+const TOTALS_KEY = "totals";
+const TOTALS_VERSION = 1;
+const monthStartOf = (date: string) => `${date.slice(0, 7)}-01`;
+
+interface Totals {
+  load: number;
+  days: number;
+}
+
+async function lifetimeTotals(ctx: FeatureRequestContext, today: string): Promise<Totals> {
+  const before = monthStartOf(today);
+  const [saved, recent] = await Promise.all([
+    ctx.db
+      .prepare("SELECT value FROM training_prefs WHERE user_id = ? AND kind = 'meta' AND key = ?")
+      .bind(ctx.user.id, TOTALS_KEY)
+      .first<{ value: string }>(),
+    ctx.db
+      .prepare("SELECT SUM(load) AS load, COUNT(DISTINCT date) AS days FROM training_sets WHERE user_id = ? AND date >= ? AND reps IS NOT NULL")
+      .bind(ctx.user.id, before)
+      .first<{ load: number | null; days: number }>(),
+  ]);
+  let past: Totals | null = null;
+  try {
+    const v = saved ? (JSON.parse(saved.value) as { v?: number; before?: string } & Partial<Totals>) : null;
+    if (v?.v === TOTALS_VERSION && v.before === before && typeof v.load === "number" && typeof v.days === "number") past = { load: v.load, days: v.days };
+  } catch {
+    // 読めない控えは作り直す
+  }
+  if (!past) {
+    const row = await ctx.db
+      .prepare("SELECT SUM(load) AS load, COUNT(DISTINCT date) AS days FROM training_sets WHERE user_id = ? AND date < ? AND reps IS NOT NULL")
+      .bind(ctx.user.id, before)
+      .first<{ load: number | null; days: number }>();
+    past = { load: row?.load ?? 0, days: row?.days ?? 0 };
+    await ctx.db
+      .prepare(
+        "INSERT INTO training_prefs (user_id, kind, key, value, updated_at) VALUES (?, 'meta', ?, ?, ?) " +
+          "ON CONFLICT(user_id, kind, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+      )
+      .bind(ctx.user.id, TOTALS_KEY, JSON.stringify({ v: TOTALS_VERSION, before, ...past }), nowIso())
+      .run();
+  }
+  return { load: past.load + (recent?.load ?? 0), days: past.days + (recent?.days ?? 0) };
+}
+
+/** 今月より前の日のセットが変わるときに呼ぶ(累計の控えを消す。次にホームを開いたときに数え直す) */
+async function forgetPastTotals(ctx: FeatureRequestContext, dates: readonly string[]): Promise<void> {
+  const before = monthStartOf(jstDate(new Date()));
+  if (!dates.some((d) => d < before)) return;
+  await ctx.db.prepare("DELETE FROM training_prefs WHERE user_id = ? AND kind = 'meta' AND key = ?").bind(ctx.user.id, TOTALS_KEY).run();
+}
+
 /** ホームの週ごとの負荷量の棒の数(今週から4週前まで。PR #93 で 5週前をやめた。ユーザー依頼) */
 export const HOME_WEEKS = 5;
 
@@ -155,10 +217,7 @@ export async function buildHome(ctx: FeatureRequestContext, today: string, month
       .prepare("SELECT date, SUM(load) AS load FROM training_sets WHERE user_id = ? AND date >= ? AND date <= ? AND reps IS NOT NULL GROUP BY date")
       .bind(ctx.user.id, from42, today)
       .all<{ date: string; load: number | null }>(),
-    ctx.db
-      .prepare("SELECT SUM(load) AS load, COUNT(DISTINCT date) AS days FROM training_sets WHERE user_id = ? AND reps IS NOT NULL")
-      .bind(ctx.user.id)
-      .first<{ load: number | null; days: number }>(),
+    lifetimeTotals(ctx, today),
     // 日付をまたいだトレーニング: 前の日の最後のセットが30分以内なら、その日の続きにする(2026-12-17)
     ctx.db
       .prepare("SELECT date, done_at FROM training_sets WHERE user_id = ? AND date >= ? AND done_at IS NOT NULL ORDER BY done_at DESC LIMIT 1")
@@ -329,15 +388,31 @@ export async function exerciseActivity(
   userId: number,
   date: string,
 ): Promise<{ lastDates: Record<string, string>; weekSets: Record<string, number> }> {
-  const rows = await db
-    .prepare(
-      "SELECT exercise_id, MAX(date) AS date, SUM(CASE WHEN date >= ? AND kind IS NULL THEN 1 ELSE 0 END) AS week FROM training_sets WHERE user_id = ? AND reps IS NOT NULL AND date <= ? GROUP BY exercise_id",
-    )
-    .bind(addDays(date, -6), userId, date)
-    .all<{ exercise_id: string; date: string; week: number | null }>();
+  // ウィジェットの更新のたびに呼ばれるので、記録の全期間をなめない(2026-12-20。D1 の読み取り行数の上限に近づいた件)。
+  // 以前は全セットを GROUP BY していて、読み取り行数が記録の数に比例して増えていた。
+  const [last, week] = await db.batch([
+    // 最後の日: 索引 training_sets_user_exercise で、種目を1つずつ飛ばして(skip scan)、種目ごとに最後の日だけを読む
+    db
+      .prepare(
+        "/* plan-ok: 種目ごとに索引で数行だけ読む(skip scan) */ WITH RECURSIVE ex(id) AS (" +
+          "SELECT (SELECT MIN(exercise_id) FROM training_sets WHERE user_id = ?) " +
+          "UNION ALL SELECT (SELECT MIN(exercise_id) FROM training_sets WHERE user_id = ? AND exercise_id > ex.id) FROM ex WHERE ex.id IS NOT NULL) " +
+          "SELECT id AS exercise_id, (SELECT MAX(date) FROM training_sets WHERE user_id = ? AND exercise_id = ex.id AND date <= ? AND reps IS NOT NULL) AS date " +
+          "FROM ex WHERE id IS NOT NULL",
+      )
+      .bind(userId, userId, userId, date),
+    // 7日間のセット数: その7日間の行だけを読む
+    db
+      .prepare(
+        "SELECT exercise_id, COUNT(*) AS week FROM training_sets WHERE user_id = ? AND date >= ? AND date <= ? AND reps IS NOT NULL AND kind IS NULL GROUP BY exercise_id",
+      )
+      .bind(userId, addDays(date, -6), date),
+  ]);
   return {
-    lastDates: Object.fromEntries(rows.results.map((r) => [r.exercise_id, r.date])),
-    weekSets: Object.fromEntries(rows.results.filter((r) => (r.week ?? 0) > 0).map((r) => [r.exercise_id, r.week ?? 0])),
+    lastDates: Object.fromEntries(
+      (last!.results as { exercise_id: string; date: string | null }[]).filter((r) => r.date !== null).map((r) => [r.exercise_id, r.date!]),
+    ),
+    weekSets: Object.fromEntries((week!.results as { exercise_id: string; week: number }[]).map((r) => [r.exercise_id, r.week])),
   };
 }
 
@@ -508,6 +583,7 @@ export async function addSet(ctx: FeatureRequestContext, date: string, exercise:
       now,
     )
     .run();
+  await forgetPastTotals(ctx, [date]);
 }
 
 export async function getSet(ctx: FeatureRequestContext, id: number): Promise<SetRow | null> {
@@ -533,6 +609,7 @@ export async function updateSet(ctx: FeatureRequestContext, exercise: Exercise, 
     .prepare("UPDATE training_sets SET weight = ?, reps = ?, load = ?, rest_seconds = ?, done_at = ?, rir = ?, kind = ?, memo = ?, updated_at = ? WHERE id = ? AND user_id = ?")
     .bind(weight, reps, computeLoad(exercise, weight, reps, row.body_kg), restSeconds, doneAt, rir, kind, memo, nowIso(), row.id, ctx.user.id)
     .run();
+  await forgetPastTotals(ctx, [row.date]);
 }
 
 export async function deleteSet(ctx: FeatureRequestContext, id: number): Promise<void> {
@@ -783,6 +860,8 @@ export async function writeDaySummary(ctx: FeatureRequestContext, cat: Catalog, 
 
 export async function writeDaySummaries(ctx: FeatureRequestContext, cat: Catalog, dates: readonly string[]): Promise<void> {
   if (dates.length === 0) return;
+  // セットを消したときや取り込みも、ここを通る(累計の控えも、この日たちが今月より前なら消す)
+  await forgetPastTotals(ctx, dates);
   const unique = [...new Set(dates)].sort();
   const rows = await ctx.db
     .prepare(`SELECT ${COLUMNS} FROM training_sets WHERE user_id = ? AND date >= ? AND date <= ? AND reps IS NOT NULL`)

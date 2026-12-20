@@ -61,7 +61,10 @@ export function useWeatherState(apiFetch: (path: string, init?: RequestInit) => 
   useEffect(() => {
     alive.current = true;
     void reload();
-    const timer = window.setInterval(() => void reload(), RELOAD_MS);
+    // 見えていないあいだは読まない(見えるようになったら onVisible が読み直す。2026-12-20)
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void reload();
+    }, RELOAD_MS);
     const onVisible = () => {
       if (document.visibilityState === "visible") void reload();
     };

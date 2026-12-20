@@ -1,7 +1,13 @@
 /** グラフのデータ(1日ごとの集計と、日・週・月の区切り) */
 import { describe, expect, it } from "vitest";
 import { chartRanges, toBucket } from "../src/features/piyolog/server/charts";
-import { computeDays, type DailyMetrics } from "../src/features/piyolog/server/daily";
+import { sharedData } from "../src/core/server/data";
+import { coreMigrations } from "../src/core/server/db/core-migrations";
+import { applyMigrations } from "../src/core/server/db/migrate";
+import { featureMigrations } from "../src/features/registry.migrations";
+import { computeDays, invalidateDaily, warmDailyCache, type DailyMetrics } from "../src/features/piyolog/server/daily";
+import { PIYOLOG_SOURCE } from "../src/features/piyolog/shared/records";
+import { createFakeD1 } from "./helpers/fake-d1";
 import type { StatRecord } from "../src/features/piyolog/server/stats";
 
 const jst = (s: string) => Date.parse(`2026-${s.replace(" ", "T")}:00+09:00`);
@@ -57,5 +63,52 @@ describe("グラフの区切り", () => {
     expect([today.feedingMl, today.partial]).toEqual([300, true]);
     const empty = toBucket({ from: "2026-11-24", to: "2026-11-24", label: "" }, days, {}, "2026-11-27");
     expect([empty.days, empty.feedingMl]).toEqual([0, null]);
+  });
+});
+
+describe("グラフ用の控えを、定期実行で埋める(2026-12-20)", () => {
+  /** 実行した SQL を数える(控えの日付を全部読む問い合わせが、何回呼ばれたか) */
+  async function setupDb() {
+    const db = createFakeD1();
+    await applyMigrations(db, [...coreMigrations, ...featureMigrations]);
+    const seen: string[] = [];
+    const watched = { ...db, prepare: (sql: string) => (seen.push(sql), db.prepare(sql)), batch: db.batch.bind(db) } as D1Database;
+    const data = sharedData(db, [PIYOLOG_SOURCE]);
+    const records = Array.from({ length: 40 }, (_, i) => ({
+      id: `r${i}`,
+      kind: "Formula",
+      recordedAt: new Date(Date.parse("2026-12-20T03:00:00Z") - i * 86_400_000).toISOString(),
+      value: 100,
+      unit: "ml",
+    }));
+    await data.upsert(PIYOLOG_SOURCE, records);
+    return { db, watched, data, seen };
+  }
+  const reads = (seen: string[]) => seen.filter((s) => s.startsWith("SELECT date FROM piyolog_daily")).length;
+  const now = new Date("2026-12-20T03:00:00Z");
+
+  it("そろったら、日付が変わるまで控えの日付を読み直さない", async () => {
+    const { watched, data, seen } = await setupDb();
+    while ((await warmDailyCache(watched, data, now)) > 0);
+    seen.length = 0;
+    expect(await warmDailyCache(watched, data, now)).toBe(0);
+    expect(await warmDailyCache(watched, data, now)).toBe(0);
+    expect(reads(seen)).toBe(0);
+    // 日付が変わると、新しく控えにできる日(おととい)を埋める
+    const tomorrow = new Date(now.getTime() + 86_400_000);
+    expect(await warmDailyCache(watched, data, tomorrow)).toBe(1);
+    expect(reads(seen)).toBe(1);
+  });
+
+  it("取り込みで控えを消したら、印も消えて作り直す", async () => {
+    const { db, watched, data, seen } = await setupDb();
+    while ((await warmDailyCache(watched, data, now)) > 0);
+    await warmDailyCache(watched, data, now);
+    await invalidateDaily(db, "2026-12-01", "2026-12-05");
+    seen.length = 0;
+    expect(await warmDailyCache(watched, data, now)).toBe(5);
+    expect(reads(seen)).toBe(1);
+    const count = await db.prepare("SELECT COUNT(*) AS n FROM piyolog_daily WHERE date >= '2026-12-01' AND date <= '2026-12-05'").first<{ n: number }>();
+    expect(count?.n).toBe(5);
   });
 });

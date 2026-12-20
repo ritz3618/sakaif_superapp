@@ -131,6 +131,13 @@ export async function dailyRange(
   return { days, pending: Math.max(0, missing.length - batch.length) };
 }
 
+/**
+ * 控えが全部そろっている期間の印(piyolog_state のキー)。値は「最初の日|最後の日」。
+ * 定期実行(5分おき)のたびに控えの日付を全部読むと、記録の日数に比例して読み取り行数が増えるので、
+ * そろったら印を付けて、期間が変わる(日付が変わる・古い記録が増える)か、控えを消すまで確かめない(2026-12-20)。
+ */
+const WARMED_KEY = "daily_warmed";
+
 /** 定期実行で、まだ控えの無い過去の日を少しずつ埋める(最も古い記録の日まで) */
 export async function warmDailyCache(db: D1Database, data: SharedData, now: Date): Promise<number> {
   const earliest = await data.earliestAt(PIYOLOG_SOURCE);
@@ -139,16 +146,31 @@ export async function warmDailyCache(db: D1Database, data: SharedData, now: Date
   const last = addDays(today, -2);
   const first = jstDate(new Date(earliest));
   if (first > last) return 0;
+  const span = `${first}|${last}`;
+  const warmed = await db.prepare("SELECT value FROM piyolog_state WHERE key = ?").bind(WARMED_KEY).first<{ value: string }>();
+  if (warmed?.value === span) return 0;
   // 控えが無い日のうち、新しい日から30日分
-  const rows = await db.prepare("SELECT date FROM piyolog_daily WHERE date >= ?").bind(first).all<{ date: string }>();
+  const rows = await db.prepare("SELECT date FROM piyolog_daily WHERE date >= ? AND date <= ?").bind(first, last).all<{ date: string }>();
   const have = new Set(rows.results.map((r) => r.date));
   const todo = daysBetween(first, last).filter((d) => !have.has(d)).slice(-30);
-  if (todo.length === 0) return 0;
+  if (todo.length === 0) {
+    await db
+      .prepare(
+        "INSERT INTO piyolog_state (key, value, updated_at) VALUES (?, ?, ?) " +
+          "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+      )
+      .bind(WARMED_KEY, span, now.toISOString())
+      .run();
+    return 0;
+  }
   await dailyRange(db, data, todo[0]!, todo.at(-1)!, now);
   return todo.length;
 }
 
-/** 取り込みなどで記録が変わった期間の控えを消す */
+/** 取り込みなどで記録が変わった期間の控えを消す(そろった印も消し、定期実行で作り直させる) */
 export async function invalidateDaily(db: D1Database, from: string, to: string): Promise<void> {
-  await db.prepare("DELETE FROM piyolog_daily WHERE date >= ? AND date <= ?").bind(from, to).run();
+  await db.batch([
+    db.prepare("DELETE FROM piyolog_daily WHERE date >= ? AND date <= ?").bind(from, to),
+    db.prepare("DELETE FROM piyolog_state WHERE key = ?").bind(WARMED_KEY),
+  ]);
 }

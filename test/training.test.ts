@@ -186,6 +186,77 @@ describe("筋トレ記録", () => {
     expect(Object.keys(select.lastDates)).toEqual(["barbell_squat"]);
   });
 
+  it("部位の最後の日と7日間のセット数は、全期間を集計していたときと同じ(2026-12-20。読み取り行数を減らした書き方)", async () => {
+    const { db, userId } = await setup();
+    const other = userId + 1;
+    const ids = ["bench_press", "deadlift", "barbell_squat", "pull_up", "a_custom"];
+    const insert = db.prepare(
+      "INSERT INTO training_sets (user_id, date, exercise_id, seq, weight, reps, load, kind, created_at, updated_at) VALUES (?, ?, ?, ?, 60, ?, 600, ?, 'x', 'x')",
+    );
+    let seed = 7;
+    const rand = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const rows = [];
+    for (let i = 0; i < 400; i++) {
+      const date = addDays("2026-12-20", 10 - rand(120)); // 未来の日も混ぜる
+      const reps = rand(5) === 0 ? null : 10; // 予定(回数が空)
+      const kind = ["up", "drop", null, null, null][rand(5)]!;
+      rows.push(insert.bind(rand(4) === 0 ? other : userId, date, ids[rand(ids.length)]!, i, reps, kind));
+    }
+    await db.batch(rows);
+    const { exerciseActivity } = await import("../src/features/training/server/service");
+    for (const date of ["2026-12-20", "2026-12-01", "2026-09-01", "2026-08-01"]) {
+      const old = await db
+        .prepare(
+          "SELECT exercise_id, MAX(date) AS date, SUM(CASE WHEN date >= ? AND kind IS NULL THEN 1 ELSE 0 END) AS week FROM training_sets WHERE user_id = ? AND reps IS NOT NULL AND date <= ? GROUP BY exercise_id",
+        )
+        .bind(addDays(date, -6), userId, date)
+        .all<{ exercise_id: string; date: string; week: number }>();
+      const expected = {
+        lastDates: Object.fromEntries(old.results.map((r) => [r.exercise_id, r.date])),
+        weekSets: Object.fromEntries(old.results.filter((r) => r.week > 0).map((r) => [r.exercise_id, r.week])),
+      };
+      expect(await exerciseActivity(db, userId, date), date).toEqual(expected);
+    }
+    expect(await exerciseActivity(db, userId + 9, "2026-12-20")).toEqual({ lastDates: {}, weekSets: {} });
+  });
+
+  it("ホームの累計は、今月より前の分を控え、過去の日のセットが変わったら数え直す(2026-12-20)", async () => {
+    const { api, db, putWeight } = await setup();
+    const today = jstDate(new Date());
+    const past = addDays(today, -40); // 必ず今月より前
+    const cached = async () => (await db.prepare("SELECT value FROM training_prefs WHERE kind = 'meta' AND key = 'totals'").first<{ value: string }>())?.value ?? null;
+    const home = () => api<HomeState>("/home");
+
+    const a = await api<ExerciseState>("/sets", "POST", { date: past, exerciseId: "barbell_squat", weight: 100, reps: 10 });
+    await api("/sets", "POST", { date: today, exerciseId: "barbell_squat", weight: 50, reps: 10 });
+    let h = await home();
+    expect([h.loadTotal, h.totalDays]).toEqual([1500, 2]);
+    expect(JSON.parse((await cached())!)).toMatchObject({ before: `${today.slice(0, 7)}-01`, load: 1000, days: 1 });
+    // 今月のセットは、控えを消さずに足される
+    await api("/sets", "POST", { date: today, exerciseId: "barbell_squat", weight: 10, reps: 10 });
+    expect(await cached()).not.toBeNull();
+    h = await home();
+    expect([h.loadTotal, h.totalDays]).toEqual([1600, 2]);
+
+    // 過去の日の修正・追加・削除
+    await api(`/sets/${a.sets[0]!.id}`, "PATCH", { reps: 5 });
+    expect(await cached()).toBeNull();
+    expect((await home()).loadTotal).toBe(1100);
+    const b = await api<ExerciseState>("/sets", "POST", { date: addDays(past, -1), exerciseId: "barbell_squat", weight: 20, reps: 10 });
+    h = await home();
+    expect([h.loadTotal, h.totalDays]).toEqual([1300, 3]);
+    await api(`/sets/${b.sets[0]!.id}`, "DELETE");
+    h = await home();
+    expect([h.loadTotal, h.totalDays]).toEqual([1100, 2]);
+
+    // 自重の種目は、あとで届いた体重で負荷量が変わる(その日を開いたとき)
+    await api("/sets", "POST", { date: past, exerciseId: "push_up", weight: null, reps: 10 });
+    expect((await home()).loadTotal).toBe(1100);
+    await putWeight(past, 60);
+    await api<DayState>(`/day/${past}`);
+    expect((await home()).loadTotal).toBeCloseTo(1100 + 60 * 0.65 * 10);
+  });
+
   it("ホームの登録ボタンは、今日なら「今日」、前の日なら日付(年が違えば年も)", () => {
     expect(addLabel("2026-12-17", "2026-12-17")).toBe("＋ 今日のトレーニング追加");
     expect(addLabel("2026-12-16", "2026-12-17")).toBe("＋ 12月16日(水)のトレーニングを登録");

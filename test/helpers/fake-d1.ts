@@ -13,6 +13,7 @@ type Value = string | number | null | Uint8Array;
  * - 相関サブクエリ(外側の行ごとに、内側をやり直す。行数の2乗で増えることがある)
  * - 使うほど増える表の、全件の読み取り(SCAN)。索引で探す(SEARCH)ように書く
  * どうしても要るときは、SQL の中に「/* plan-ok: 理由 *\/」と書く(理由をレビューで確かめる)。
+ * 実行計画では、索引で探しつつ全期間を読む書き方(2026-12-20 の件)は見つからない。それは test/rows-read.test.ts が実測で見る。
  */
 export const GROWING_TABLES = new Set([
   "core_records",
