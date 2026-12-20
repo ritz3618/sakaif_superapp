@@ -405,7 +405,7 @@ function elementHtml(e: Element, mode: Mode, now: number, accessory: boolean, pa
         : spanText(now - e.date.getTime())
       : e.text;
   const lines = e.lineLimit || 1;
-  const style = `${fontCss(e.font)}color:${css(e.textColor ?? new Color(accessory || mode === "dark" ? "#ffffff" : "#000000"), mode)};text-align:${e.align};display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:${lines};overflow:hidden;white-space:pre-wrap;line-height:1.2;min-width:0;flex:none;max-width:100%`;
+  const style = `${fontCss(e.font)}color:${css(e.textColor ?? new Color(accessory || mode === "dark" ? "#ffffff" : "#000000"), mode)};text-align:${e.align};display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:${lines};overflow:hidden;white-space:pre-wrap;line-height:1.1;min-width:0;flex:none;max-width:100%`;
   return `<div style="${style}">${escapeHtml(text)}</div>`;
 }
 

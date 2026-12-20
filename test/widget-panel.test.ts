@@ -27,6 +27,7 @@ const script = (() => {
   return module.exports._test;
 })() as unknown as {
   pickPanel(panels: { label: string }[] | undefined, parameter: string | null): { label: string } | null;
+  pickPanels(panels: { label: string }[] | undefined, parameter: string | null): { label: string }[];
   gaugeLayout(value: number, goal: number | null): { fill: number; normal: number; goalAt: number } | null;
   panelInline(panel: unknown): string;
 };
@@ -168,6 +169,11 @@ describe("Scriptable の本体: パネルを描く", () => {
     expect(script.pickPanel([{ label: "食事" }], " 食事 ")).toEqual({ label: "食事" });
     expect(script.pickPanel([{ label: "食事" }], "")).toBeNull();
     expect(script.pickPanel(undefined, "食事")).toBeNull();
+    // 「+」でつなぐと、書いた順に(無い名前は飛ばす。全角の+も可)
+    const two = [{ label: "食事" }, { label: "筋トレ" }];
+    expect(script.pickPanels(two, "筋トレ + 食事").map((p) => p.label)).toEqual(["筋トレ", "食事"]);
+    expect(script.pickPanels(two, "食事＋なし＋筋トレ").map((p) => p.label)).toEqual(["食事", "筋トレ"]);
+    expect(script.pickPanel(two, "食事+筋トレ")).toEqual({ label: "食事" });
     expect(script.gaugeLayout(50, 100)).toEqual({ fill: 0.4, normal: 0.4, goalAt: 0.8 });
     expect(script.gaugeLayout(200, 100)).toEqual({ fill: 1, normal: 0.8, goalAt: 0.8 });
     expect(script.gaugeLayout(10, null)).toBeNull();

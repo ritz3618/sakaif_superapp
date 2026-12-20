@@ -19,6 +19,8 @@
  *   - 部位の色は、枠の左の細い帯だけに使う(枠線と色つきの棒をやめた)。
  *   - 文字と棒は1色。「下限に届いたら緑」の文字色もやめた(意味が読み取れないため。届いたかは棒と区切りで分かる)。
  *   - 塗りは黄緑1色の濃さで分ける: そろそろ(記録なしも)は黄緑で塗る、あと1日は黄緑を薄く重ねる。
+ * - 2026-12-20(ユーザー決定): 「7日間のセット数」の見出しをやめ、「記録する」を大きく。部位の名前を大きく、そろそろ・あと1日は文字も太く大きく。
+ *   大サイズは Parameter「食事+筋トレ」で、食事と筋トレの中サイズを上下に足し合わせたもの(ボタンは高く)。
  *   - 出す部位は、設定の「ウィジェットに出す部位」で選ぶ(10まで)。選んでいなければ自動(下の widgetCharges)。
  *   - 列と段は、数に合わせて文字がいちばん大きくなる形(中サイズは 8 → 4×2、10 → 5×2、6 → 3×2、4 → 2×2)。
  * - ウィジェットは、使っている本人の記録と設定だけ(家族のタブとは関係ない)。
@@ -120,7 +122,8 @@ export function trainingPanel(input: TrainingPanelInput): WidgetPanelValue {
   const due = rankCharges(input.charges).filter((c) => c.due && c.daysSince !== null);
   return {
     key: TRAINING_PANEL_KEY,
-    title: "7日間のセット数",
+    // 見出しは出さない(2026-12-20 ユーザー決定「7日間のセット数という文字はいらない。その分ボタンを大きく」)
+    title: null,
     total: null,
     gauges: widgetCharges(input.charges, input.widgetParts).map(partGauge),
     buttons: [{ icon: "plus.circle.fill", label: "記録する", caption: "記録する", subPath: "go/today/", done: input.trainedToday }],

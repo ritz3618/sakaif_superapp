@@ -46,7 +46,7 @@ describe("筋トレのパネルの値", () => {
   it("部位はホームと同じ並びで、セット数・棒(区切りは上限)・あと何日・何日前・目標の幅。押すとその部位の種目の選択", () => {
     const panel = trainingPanel({ charges: [chest, back, legs, side, rear, today, abs], trainedToday: false });
     expect(panel.total).toBeNull();
-    expect(panel.title).toBe("7日間のセット数");
+    expect(panel.title).toBeNull();
     expect(panel.gauges.map((g) => [g.label, g.valueText, g.goal, g.goalText, g.note, g.note2, g.tone, g.subPath])).toEqual([
       ["胸", "12", 14, "10–14", "あと3日", "1日前", "ok", "go/today/?part=chest"],
       ["広背筋", "3", 16, "12–16", "あと2日", "2日前", "normal", "go/today/?part=back"],
@@ -160,7 +160,7 @@ describe("共通部分から読む", () => {
 });
 
 /** 架空の部位を n 個並べたパネルを、Scriptable の本体で描く */
-async function renderTraining(n: number, family: "medium" | "large" = "medium") {
+async function renderTraining(n: number, family: "medium" | "large" = "medium", extra: unknown[] = [], parameter = "筋トレ") {
   const source = readFileSync(join(process.cwd(), "src/core/server/widget/scriptable-widget.js"), "utf8");
   const majors = ["chest", "back", "back", "legs", "legs", "shoulders", "shoulders", "arms", "arms", "abs"] as const;
   const charges = Array.from({ length: n }, (_, i) =>
@@ -180,10 +180,10 @@ async function renderTraining(n: number, family: "medium" | "large" = "medium") 
   try {
     const r = await runWidgetScript(source, "https://sabu6.example.invalid", {
       family,
-      parameter: "筋トレ",
+      parameter,
       key: generateWidgetKey(),
       device: { width: 390, height: 844, isPad: false },
-      respond: (url) => (url.endsWith("/data") ? { status: 200, body: JSON.stringify({ ...data, panels: [value] }) } : { status: 404, body: "{}" }),
+      respond: (url) => (url.endsWith("/data") ? { status: 200, body: JSON.stringify({ ...data, panels: [...extra, value] }) } : { status: 404, body: "{}" }),
     });
     return { json: JSON.stringify(r.widget), html: widgetHtml(r.widget, family, "light", now) };
   } finally {
@@ -194,12 +194,13 @@ async function renderTraining(n: number, family: "medium" | "large" = "medium") 
 describe("Scriptable の本体: 棒が4本以上のパネル", () => {
   it("中サイズ8つは4列×2段。上の段に小さな「記録する」。枠ごとに押し先・左の帯・塗り", async () => {
     const { json, html } = await renderTraining(8);
-    for (const text of ["7日間のセット数", "記録する", "胸", "そろそろ", "あと1日", "2日前"]) expect(html).toContain(text);
+    for (const text of ["記録する", "胸", "そろそろ", "あと1日", "2日前"]) expect(html).toContain(text);
+    expect(html).not.toContain("7日間のセット数");
     expect(html).not.toContain("続き");
     expect(json).toContain(`sabu6open=${encodeURIComponent("/training/go/today/?part=legs")}`);
     expect(json).toContain(`sabu6open=${encodeURIComponent("/training/go/today/")}`);
-    // 高さ 134 - 上の段 18 - 4 = 112 を2段 → 53pt。幅は (310 - 5×3) / 4 = 73pt
-    expect(json).toContain('"size":{"width":73,"height":53}');
+    // 高さ 134 - 上の段 24 - 4 = 106 を2段 → 50pt。幅は (310 - 5×3) / 4 = 73pt
+    expect(json).toContain('"size":{"width":73,"height":50}');
     // 枠線は使わない。塗りは黄緑(そろそろ)と、その薄い色(あと1日)
     expect(json).not.toContain(`"borderColor":`);
     expect(json).toContain(`"hex":"${ALERT_FILL}","alpha":1`);
@@ -207,8 +208,36 @@ describe("Scriptable の本体: 棒が4本以上のパネル", () => {
   });
 
   it("数に合わせて列と段を変える: 10 → 5×2、6 → 3×2、4 → 2×2", async () => {
-    expect((await renderTraining(10)).json).toContain('"size":{"width":58,"height":53}');
-    expect((await renderTraining(6)).json).toContain('"size":{"width":100,"height":53}');
-    expect((await renderTraining(4)).json).toContain('"size":{"width":152,"height":53}');
+    expect((await renderTraining(10)).json).toContain('"size":{"width":58,"height":50}');
+    expect((await renderTraining(6)).json).toContain('"size":{"width":100,"height":50}');
+    expect((await renderTraining(4)).json).toContain('"size":{"width":152,"height":50}');
+  });
+
+  it("大サイズの「食事+筋トレ」: 食事と筋トレの中サイズを上下に並べ、「記録する」は横いっぱいで高い(34pt)。中サイズでは最初の1つだけ", async () => {
+    const meal = {
+      key: "today",
+      id: "meal.today",
+      label: "食事",
+      path: "/meal/",
+      title: "今日",
+      total: { label: "kcal", value: 1234, goal: 2000, valueText: "1,234", goalText: "2,000kcal", note: "あと766kcal", tone: "ok", color: "#e8590c", path: "/meal/" },
+      gauges: [
+        { label: "P", value: 90, goal: 150, valueText: "90.0", goalText: "150.0g", note: "あと60.0g", tone: "warn", color: "#1c7ed6", path: "/meal/" },
+        { label: "F", value: 50, goal: 60, valueText: "50.0", goalText: "60.0g", note: "あと10.0g", tone: "ok", color: "#f59f00", path: "/meal/" },
+        { label: "C", value: 200, goal: 220, valueText: "200.0", goalText: "220.0g", note: "あと20.0g", tone: "ok", color: "#0ca678", path: "/meal/" },
+      ],
+      buttons: ["朝", "昼", "夕", "間"].map((caption, i) => ({ icon: "sunrise.fill", label: caption, caption, subPath: `add/?slot=${i}`, path: `/meal/add/?slot=${i}` })),
+    };
+    const large = await renderTraining(8, "large", [meal], "食事+筋トレ");
+    for (const text of ["1,234", "2,000kcal", "朝", "記録する", "胸", "そろそろ"]) expect(large.html).toContain(text);
+    // 大サイズ(310×330): 食事は中サイズの高さ 134 + 6 = 140、間 10、筋トレは 180
+    expect(large.json).toContain('"size":{"width":310,"height":140}');
+    expect(large.json).toContain('"size":{"width":310,"height":180}');
+    // 「記録する」は横いっぱい(見出しが無いため)で、高さ 34pt
+    expect(large.json).toContain('"size":{"width":310,"height":34}');
+    // 中サイズでは、最初に書いた食事だけ
+    const medium = await renderTraining(8, "medium", [meal], "食事+筋トレ");
+    expect(medium.html).toContain("1,234");
+    expect(medium.html).not.toContain("記録する");
   });
 });
