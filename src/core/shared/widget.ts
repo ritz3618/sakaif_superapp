@@ -62,9 +62,16 @@ export interface WidgetGauge {
   goalText?: string | null;
   /** 棒の下の一言(例: 「あと88.3g」「12g 多い」) */
   note?: string | null;
-  /** 小さな枠の名前の前の絵(SF Symbols の名前。2026-12-20)。大サイズにパネルを重ねたときだけ出す(中サイズは場所が無い) */
+  /**
+   * 小さな枠の名前の前の絵(2026-12-20)。大サイズにパネルを重ねたときだけ出す(中サイズは場所が無い)。
+   * SF Symbols の名前か、「body.<部位>」(人の形に、その部位を accent の色で塗った絵。iPhone 側で描く。2026-12-21)。
+   * 部位は chest(胸)・back(背中)・shoulders(肩)・arms(腕)・legs(脚)・abs(腹)
+   */
   icon?: string | null;
-  /** 小さな枠(棒が4本以上)の3段目の、小さな一言(例: 「2日前」。2026-12-19)。無ければ出さない */
+  /**
+   * 小さな枠(棒が4本以上)の3段目の、小さな一言(例: 「2日前」。2026-12-19)。無ければ出さない。
+   * 大サイズにパネルを重ねたときは、note と「・」でつないで1行にする(例: 「あと1日・3日前」。2026-12-21)
+   */
   note2?: string | null;
   /** 狭いところ(ロック画面の長方形)の一言(例: 「あと88g」「超過12g」)。無ければ出さない */
   shortNote?: string | null;
@@ -130,6 +137,23 @@ export interface WidgetPanelValue {
   subPath?: string | null;
   /** 目標が無いときなどの一言(棒の代わりに出す) */
   message?: string | null;
+  /**
+   * 大サイズにパネルを重ねたときに、領域のいちばん上に出す1行(2026-12-21。例: 「減量期 3週目・大会まで140日」)。
+   * 中サイズには出さない(場所が無い)
+   */
+  caption?: string | null;
+  /**
+   * 大サイズにパネルを重ねたときに、領域のいちばん上に横に並べる数字(2026-12-21。例: 歩数・消費カロリー。4つまで)。
+   * caption と一緒なら、caption の右に並べる。中サイズには出さない
+   */
+  facts?: WidgetFact[] | null;
+}
+
+/** 横に並べる数字の1つ(例: 「歩行 210kcal」)。名前と単位は小さく、値は太く */
+export interface WidgetFact {
+  label?: string | null;
+  value: string;
+  unit?: string | null;
 }
 
 /** 項目の今の値(機能の server.ts の widget が返す) */

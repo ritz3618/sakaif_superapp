@@ -1434,12 +1434,18 @@ function renderPanel(w, panel, data, family, box) {
   const large = !box && (family === "large" || family === "extraLarge");
   const tall = large || !!(box && box.tall);
   // 大サイズに重ねたとき(stacked)は、上の段のボタンを出さない(2026-12-20 ユーザー決定「記録するボタンは不要。
-  // 部位を押せば今日の記録」)。小さな枠は、名前の大きさをそろえ、絵を付ける(roomy)
+  // 部位を押せば今日の記録」)。小さな枠は、横に広い枠を2列に並べ、絵を付ける(wide。2026-12-21)
   const stacked = !!(box && box.stacked);
   w.url = itemUrl(data, panel.path);
   const headerButtons = panel.buttonStyle === "header" && !stacked ? (panel.buttons || []).slice(0, 3) : [];
   // 残りの高さ(小さな枠の大きさを決めるのに使う)
   let rest = inner.height;
+  // 大サイズに重ねたときだけ、領域のいちばん上に1行(期と大会までの日数、歩数と消費カロリーなど。2026-12-21)
+  if (stacked && hasCaptionRow(panel)) {
+    renderCaptionRow(w, panel, inner.width, c);
+    w.addSpacer(CAPTION_GAP);
+    rest -= CAPTION_H + CAPTION_GAP;
+  }
   if (headerButtons.length > 0) {
     const headerH = tall ? HEADER_H_TALL : HEADER_H;
     renderHeaderButtons(w, panel, data, headerButtons, inner.width, headerH, c);
@@ -1621,14 +1627,14 @@ function renderPanelStack(w, panels, data, family) {
   const list = panels.slice(0, 3);
   const inner = widgetSize(family) || { width: 310, height: 330 };
   const medium = widgetSize("medium") || { width: 310, height: 134 };
-  const gap = 10;
+  const gap = 8;
   const isGrid = (p) => (p.gauges || []).length > 3;
   const grids = list.filter(isGrid).length;
-  const fixedH = medium.height + 6;
+  // 中サイズと同じ高さ(少しだけ余裕)に、上の1行の分を足す
+  const fixedH = (p) => medium.height + 2 + (hasCaptionRow(p) ? CAPTION_H + CAPTION_GAP : 0);
   const free = inner.height - gap * (list.length - 1);
-  const heights = list.map((p) =>
-    grids === 0 ? Math.floor(free / list.length) : isGrid(p) ? Math.floor((free - fixedH * (list.length - grids)) / grids) : fixedH,
-  );
+  const fixedSum = list.filter((p) => !isGrid(p)).reduce((sum, p) => sum + fixedH(p), 0);
+  const heights = list.map((p) => (grids === 0 ? Math.floor(free / list.length) : isGrid(p) ? Math.floor((free - fixedSum) / grids) : fixedH(p)));
   // 領域の間(すき間)を押したときは、いちばん上のパネルの画面
   w.url = itemUrl(data, list[0].path);
   list.forEach((p, i) => {
@@ -1641,29 +1647,150 @@ function renderPanelStack(w, panels, data, family) {
   });
 }
 
+/** 大サイズに重ねたときの、領域の上の1行の高さと、その下の余白(2026-12-21) */
+const CAPTION_H = 16;
+const CAPTION_GAP = 3;
+
+function hasCaptionRow(panel) {
+  return !!panel.caption || (panel.facts || []).length > 0;
+}
+
+/**
+ * 領域の上の1行: 左に caption(期と大会までの日数など)、右に facts(「8,532歩」「歩行 210kcal」など)を均等に並べる。
+ * 名前と単位は小さく薄く、値は太く(2026-12-21)
+ */
+function renderCaptionRow(w, panel, width, c) {
+  const row = w.addStack();
+  row.layoutHorizontally();
+  row.centerAlignContent();
+  row.size = new Size(width, CAPTION_H);
+  if (panel.caption) addLabel(row, panel.caption, Font.semiboldSystemFont(12.5), c.text);
+  const facts = (panel.facts || []).slice(0, 4);
+  facts.forEach((f, i) => {
+    // caption が無ければ、左右の端までそろえて均等に並べる
+    if (i > 0 || panel.caption) row.addSpacer();
+    if (f.label) addLabel(row, `${f.label} `, Font.mediumSystemFont(10.5), c.sub);
+    addLabel(row, f.value, Font.boldRoundedSystemFont(13), c.text);
+    if (f.unit) addLabel(row, f.unit, Font.mediumSystemFont(9.5), c.sub);
+  });
+  if (!facts.length) row.addSpacer();
+}
+
+/**
+ * 人の形の絵(2026-12-21 ユーザー依頼「アイコンをもう少しそれっぽく」)。灰色の人の形に、その部位だけ accent の色を塗る。
+ * name は「body.<部位>」。背中は後ろから見た形(背中の広がりを V の字に塗り、背骨の線を残す)。
+ * 形は 100 × 100 の枠の中の線(M: 始まり、L: 直線、Q: 曲線 [制御点, 終点])で書き、左半分を書いて左右に写す。
+ * 曲線は細かい直線に分けて塗る。絵の中ではダーク・ライトで変わる色が使えないので、どちらの背景でも読める灰色
+ */
+const BODY_SHAPES = {
+  // 肩から腰へ細くなる胴(左右で1つ)
+  torso: [["M", 42, 19], ["Q", 31, 19, 25, 26], ["Q", 23, 31, 29, 37], ["Q", 33, 49, 37, 58], ["L", 63, 58], ["Q", 67, 49, 71, 37], ["Q", 77, 31, 75, 26], ["Q", 69, 19, 58, 19]],
+  neck: [["M", 45, 13], ["L", 55, 13], ["L", 57, 22], ["L", 43, 22]],
+  hips: [["M", 37, 56], ["L", 63, 56], ["Q", 64.5, 62, 64.5, 69], ["L", 35.5, 69], ["Q", 35.5, 62, 37, 56]],
+  arm: [["M", 25, 27], ["Q", 31, 28, 31, 35], ["Q", 30, 42, 27, 46], ["Q", 26, 54, 25, 62], ["L", 19, 62], ["Q", 18, 54, 20, 46], ["Q", 18, 38, 21, 30]],
+  leg: [["M", 35, 66], ["L", 49.5, 66], ["Q", 50, 76, 47, 84], ["Q", 47, 91, 46, 98], ["L", 39, 98], ["Q", 37, 91, 38, 84], ["Q", 33, 76, 35, 66]],
+};
+const BODY_PARTS = {
+  chest: [[["M", 37, 25], ["L", 49.4, 25], ["L", 49.4, 37], ["Q", 42, 42, 35, 37], ["Q", 32, 30, 37, 25]]],
+  back: [[["M", 29, 27], ["L", 49.4, 25], ["L", 49.4, 56], ["L", 46, 56], ["Q", 36, 44, 29, 27]]],
+  shoulders: [[["M", 22, 28], ["Q", 23, 22, 30, 22], ["Q", 35, 24, 33, 30], ["Q", 29, 35, 22, 33], ["Q", 21, 30, 22, 28]]],
+  arms: [BODY_SHAPES.arm],
+  legs: [BODY_SHAPES.leg],
+  abs: [41, 47, 53].map((y) => [["M", 43.5, y - 1], ["L", 49.2, y - 1], ["L", 49.2, y + 4], ["L", 43.5, y + 4]]),
+};
+
+/** 線の書き方を、塗る点の列にする(Q は 6 つの直線に分ける) */
+function bodyPoints(spec, mirror) {
+  const pts = [];
+  const mx = (x) => (mirror ? 100 - x : x);
+  for (const cmd of spec) {
+    if (cmd[0] === "Q") {
+      const [x0, y0] = pts[pts.length - 1];
+      const [, cx, cy, x1, y1] = cmd;
+      for (let i = 1; i <= 6; i++) {
+        const t = i / 6;
+        const a = (1 - t) * (1 - t);
+        const b = 2 * (1 - t) * t;
+        const c = t * t;
+        pts.push([a * x0 + b * mx(cx) + c * mx(x1), a * y0 + b * cy + c * y1]);
+      }
+    } else pts.push([mx(cmd[1]), cmd[2]]);
+  }
+  return pts;
+}
+
+function bodyIcon(name, size, accent) {
+  const part = BODY_PARTS[String(name).replace(/^body\./, "")];
+  if (!part) return null;
+  const S = Math.max(1, Math.round(size * 3));
+  const u = S / 100;
+  const ctx = new DrawContext();
+  ctx.size = new Size(S, S);
+  ctx.opaque = false;
+  ctx.respectScreenScale = false;
+  const fill = (spec, both = true) => {
+    for (const mirror of both ? [false, true] : [false]) {
+      const points = bodyPoints(spec, mirror);
+      const p = new Path();
+      p.move(new Point(points[0][0] * u, points[0][1] * u));
+      for (const [x, y] of points.slice(1)) p.addLine(new Point(x * u, y * u));
+      p.closeSubpath();
+      ctx.addPath(p);
+      ctx.fillPath();
+    }
+  };
+  const grey = new Color("#8e8e93");
+  ctx.setFillColor(grey);
+  ctx.fillEllipse(new Rect(43 * u, 2 * u, 14 * u, 15 * u));
+  fill(BODY_SHAPES.neck, false);
+  fill(BODY_SHAPES.arm);
+  fill(BODY_SHAPES.leg);
+  fill(BODY_SHAPES.hips, false);
+  fill(BODY_SHAPES.torso, false);
+  ctx.setFillColor(new Color(accent || "#e8590c"));
+  for (const spec of part) fill(spec);
+  if (name === "body.back") {
+    // 背骨の線(後ろから見た形だと分かるように)
+    ctx.setFillColor(grey);
+    ctx.fillRect(new Rect(49 * u, 22 * u, 2 * u, 36 * u));
+  }
+  return ctx.getImage();
+}
+
+/** 枠の絵: 「body.<部位>」なら人の形を描き、ほかは SF Symbols */
+function gaugeIcon(gauge, size) {
+  if (!gauge.icon) return null;
+  if (String(gauge.icon).startsWith("body.")) return { image: bodyIcon(gauge.icon, size, gauge.accent), tint: false };
+  const image = symbolImage(gauge.icon, size);
+  return image ? { image, tint: true } : null;
+}
+
 /** 小さな枠の中身の高さ(文字の大きさ 1 倍のとき)。見出しと値・棒・一言・日数と目標の4段 */
 const GRID_BASE_W = 73;
 const GRID_BASE_H = 50;
 /**
- * 大サイズに重ねたとき(roomy)の枠の高さ(文字の大きさ 1 倍のとき)。絵と名前・棒と値・一言・日数と目標の4段。
+ * 大サイズに重ねたとき(wide)の枠(文字の大きさ 1 倍のとき。2026-12-21)。2段: 絵と名前・「6 / 10–14」、棒・「あと1日・3日前」。
+ * 横に広い枠を2列に並べる(「あと1日・3日前」を1行に収めるため。4列の枠の幅では入らない)。
  * 残りの高さいっぱいには広げない(2026-12-20 ユーザー決定「各部位の縦幅をやや小さく」)。空いた分は枠の下に残る
  */
-const GRID_ROOMY_H = 60;
+const GRID_WIDE_W = 150;
+const GRID_WIDE_H = 34;
 // (2026-12-20 ユーザー依頼「部位の名前をもっと大きく。そろそろ・あと1日は文字も強調」: 名前 13 → 15、塗った枠の一言は太く大きく)
 
 /**
  * 小さな枠の列と段(2026-12-19)。段の数を変えて、文字の倍率(幅と高さの両方で収まる大きさ)がいちばん大きい形を選ぶ。
  * 同じなら段の多い方(枠が横に広くなる)。中サイズなら 4 → 2×2、6 → 3×2、8 → 4×2、10 → 5×2。
+ * 大サイズに重ねたとき(wide)は、8 → 2×4、10 → 2×5、6 → 2×3(枠が低いので、1段の高さの下限も低い)
  */
-function gaugeGridShape(n, width, height, gap, baseH = GRID_BASE_H) {
+function gaugeGridShape(n, width, height, gap, baseH = GRID_BASE_H, baseW = GRID_BASE_W, minRowH = 40) {
   let best = null;
-  const maxRows = Math.max(1, Math.min(n, Math.floor((height + gap) / 40)));
+  const maxRows = Math.max(1, Math.min(n, Math.floor((height + gap) / minRowH)));
   for (let rows = 1; rows <= maxRows; rows++) {
     const cols = Math.ceil(n / rows);
     if ((rows - 1) * cols >= n) continue;
     const cellW = Math.floor((width - gap * (cols - 1)) / cols);
     const cellH = Math.floor((height - gap * (rows - 1)) / rows);
-    const fit = Math.min(cellW / GRID_BASE_W, cellH / baseH);
+    const fit = Math.min(cellW / baseW, cellH / baseH);
     if (!best || fit >= best.fit) best = { rows, cols, cellW, cellH, fit };
   }
   return { ...best, scale: Math.max(0.7, Math.min(1.5, best.fit)) };
@@ -1710,25 +1837,25 @@ function addStackBar(stack, gauge, width, height, fg, track) {
  * fill は枠の塗り(solid: その色で塗り中は黒っぽい文字、soft: 薄く重ねて文字はふつう)。
  * 枠の内側の余白は、空きの部品で作る(枠の大きさ = 列の幅にそろえるため)。
  */
-function renderGaugeGrid(w, panel, data, width, height, c, roomy) {
+function renderGaugeGrid(w, panel, data, width, height, c, wide) {
   const gauges = (panel.gauges || []).slice(0, 10);
-  const gap = 5;
-  const shape = gaugeGridShape(gauges.length, width, Math.max(height, 60), gap, roomy ? GRID_ROOMY_H : GRID_BASE_H);
-  const { rows, cols, cellW, scale } = shape;
-  const cellH = roomy ? Math.min(shape.cellH, Math.round(GRID_ROOMY_H * scale)) : shape.cellH;
+  const gap = wide ? 4 : 5;
+  const shape = wide
+    ? gaugeGridShape(gauges.length, width, Math.max(height, 60), gap, GRID_WIDE_H, GRID_WIDE_W, 22)
+    : gaugeGridShape(gauges.length, width, Math.max(height, 60), gap);
+  const { rows, cols, cellW } = shape;
+  // 大サイズは大きくしすぎない(1.15 倍まで。枠の数が少ないときに名前だけ大きくならないように)
+  const scale = wide ? Math.min(1.15, shape.scale) : shape.scale;
+  const cellH = wide ? Math.min(shape.cellH, Math.round(GRID_WIDE_H * scale)) : shape.cellH;
   // 文字の大きさは 0.5pt 刻み
   const f = (n) => Math.round(n * scale * 2) / 2;
   const stripe = 3;
-  const padX = scale < 0.9 ? 4 : 5;
+  const padX = wide ? 6 : scale < 0.9 ? 4 : 5;
   const innerW = cellW - stripe - padX * 2;
   const ink = new Color("#141a0a");
   const inkSub = new Color("#141a0a", 0.65);
   const inkTrack = new Color("#141a0a", 0.16);
   const track = Color.dynamic(new Color("#000000", 0.1), new Color("#ffffff", 0.16));
-  // roomy: 名前は、いちばん長い名前が収まる1つの大きさにそろえる(11〜13pt。2026-12-20 ユーザー決定「部位名の文字サイズは統一」)
-  const iconSize = f(13);
-  const maxChars = Math.max(1, ...gauges.map((g) => [...g.label].length));
-  const labelSize = roomy ? Math.max(f(11), Math.min(f(13), Math.floor(((innerW - iconSize - 3) / maxChars) * 2) / 2)) : f(15);
   for (let r = 0; r < rows; r++) {
     if (r > 0) w.addSpacer(gap);
     const row = w.addStack();
@@ -1743,7 +1870,7 @@ function renderGaugeGrid(w, panel, data, width, height, c, roomy) {
       const text = solid ? ink : c.text;
       const sub = solid ? inkSub : c.sub;
       cell.layoutHorizontally();
-      cell.cornerRadius = 10;
+      cell.cornerRadius = wide ? 9 : 10;
       cell.backgroundColor = !g.fill
         ? c.chip
         : solid
@@ -1759,54 +1886,71 @@ function renderGaugeGrid(w, panel, data, width, height, c, roomy) {
       col.layoutVertically();
       col.size = new Size(innerW, cellH);
       col.addSpacer();
-      const top = col.addStack();
-      top.layoutHorizontally();
-      top.centerAlignContent();
-      if (roomy) {
-        // 1段目: 絵と名前、2段目: 棒と値
-        const image = g.icon ? symbolImage(g.icon, iconSize) : null;
-        if (image) {
-          const img = top.addImage(image);
-          img.imageSize = new Size(iconSize, iconSize);
-          img.tintColor = sub;
-          top.addSpacer(3);
-        }
-        addLabel(top, g.label, Font.heavySystemFont(labelSize), text);
-        top.addSpacer();
-        col.addSpacer(3);
-        const mid = col.addStack();
-        mid.layoutHorizontally();
-        mid.centerAlignContent();
-        const valueW = Math.round(f(22));
-        addStackBar(mid, g, innerW - valueW - 4, Math.max(3, f(4)), text, solid ? inkTrack : track);
-        mid.addSpacer();
-        addLabel(mid, g.valueText, Font.boldRoundedSystemFont(f(14)), text);
-      } else {
-        top.bottomAlignContent();
-        addLabel(top, g.label, Font.heavySystemFont(labelSize), text);
-        top.addSpacer(2);
-        top.addSpacer();
-        addLabel(top, g.valueText, Font.boldRoundedSystemFont(f(13.5)), text);
-        col.addSpacer(2);
-        addStackBar(col, g, innerW, Math.max(3, f(4)), text, solid ? inkTrack : track);
-      }
-      if (g.note) {
-        col.addSpacer(2);
-        // 塗った枠(そろそろ・あと1日)の一言は、太く大きく
-        addLabel(col, g.note, g.fill ? Font.heavySystemFont(f(13)) : Font.semiboldSystemFont(f(12)), text);
-      }
-      if (g.note2 || g.goalText) {
-        const bottom = col.addStack();
-        bottom.layoutHorizontally();
-        bottom.bottomAlignContent();
-        if (g.note2) addLabel(bottom, g.note2, Font.mediumSystemFont(f(10)), sub);
-        bottom.addSpacer();
-        if (g.goalText) addLabel(bottom, g.goalText, Font.mediumSystemFont(f(9.5)), sub);
-      }
+      if (wide) renderWideCell(col, g, innerW, f, { text, sub, track: solid ? inkTrack : track });
+      else renderSmallCell(col, g, innerW, f, { text, sub, track: solid ? inkTrack : track });
       col.addSpacer();
       cell.addSpacer(padX);
     }
   }
+}
+
+/** 中サイズの枠: 名前と値、棒、一言、日数と目標の4段 */
+function renderSmallCell(col, g, innerW, f, ink) {
+  const top = col.addStack();
+  top.layoutHorizontally();
+  top.bottomAlignContent();
+  addLabel(top, g.label, Font.heavySystemFont(f(15)), ink.text);
+  top.addSpacer(2);
+  top.addSpacer();
+  addLabel(top, g.valueText, Font.boldRoundedSystemFont(f(13.5)), ink.text);
+  col.addSpacer(2);
+  addStackBar(col, g, innerW, Math.max(3, f(4)), ink.text, ink.track);
+  if (g.note) {
+    col.addSpacer(2);
+    // 塗った枠(そろそろ・あと1日)の一言は、太く大きく
+    addLabel(col, g.note, g.fill ? Font.heavySystemFont(f(13)) : Font.semiboldSystemFont(f(12)), ink.text);
+  }
+  if (g.note2 || g.goalText) {
+    const bottom = col.addStack();
+    bottom.layoutHorizontally();
+    bottom.bottomAlignContent();
+    if (g.note2) addLabel(bottom, g.note2, Font.mediumSystemFont(f(10)), ink.sub);
+    bottom.addSpacer();
+    if (g.goalText) addLabel(bottom, g.goalText, Font.mediumSystemFont(f(9.5)), ink.sub);
+  }
+}
+
+/**
+ * 大サイズに重ねたときの枠(2026-12-21 ユーザー依頼): 1段目に絵と名前(大きく)、右に「6 / 10–14」(値と目標を1つに。関係が分かるように)。
+ * 2段目に棒と、「あと1日・3日前」(一言と note2 を「・」でつなぐ)
+ */
+function renderWideCell(col, g, innerW, f, ink) {
+  const top = col.addStack();
+  top.layoutHorizontally();
+  top.centerAlignContent();
+  const iconSize = f(17);
+  const icon = gaugeIcon(g, iconSize);
+  if (icon && icon.image) {
+    const img = top.addImage(icon.image);
+    img.imageSize = new Size(iconSize, iconSize);
+    if (icon.tint) img.tintColor = ink.sub;
+    top.addSpacer(3);
+  }
+  addLabel(top, g.label, Font.heavySystemFont(f(15)), ink.text);
+  top.addSpacer();
+  addLabel(top, g.valueText, Font.boldRoundedSystemFont(f(14.5)), ink.text);
+  if (g.goalText) addLabel(top, ` / ${g.goalText}`, Font.mediumSystemFont(f(10.5)), ink.sub);
+  col.addSpacer(f(1.5));
+  const bottom = col.addStack();
+  bottom.layoutHorizontally();
+  bottom.centerAlignContent();
+  const status = [g.note, g.note2].filter(Boolean).join("・");
+  // 塗った枠(そろそろ・あと1日)の一言は、太く
+  const statusSize = g.fill ? f(12.5) : f(12);
+  const statusW = status ? Math.min(Math.round(innerW * 0.68), Math.ceil(measure(status, statusSize)) + 2) : 0;
+  addStackBar(bottom, g, Math.max(16, innerW - statusW - 6), Math.max(3, f(4.5)), ink.text, ink.track);
+  bottom.addSpacer();
+  if (status) addLabel(bottom, status, g.fill ? Font.heavySystemFont(statusSize) : Font.semiboldSystemFont(statusSize), ink.text);
 }
 
 /** パネル(小): 合計と、棒を縦に並べる。押すとパネルの画面(小サイズは押し先が1つだけ) */
@@ -2181,5 +2325,5 @@ async function main(options) {
 module.exports = {
   main,
   // テスト用(Node から純粋な計算だけを呼ぶ)
-  _test: { pickPanel, pickPanels, gaugeLayout, panelInline, isButtonsParameter, shortcutRunUrl, runUrl, linkRunUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, chooseIdleImage, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
+  _test: { pickPanel, pickPanels, gaugeGridShape, bodyIcon, gaugeLayout, panelInline, isButtonsParameter, shortcutRunUrl, runUrl, linkRunUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, chooseIdleImage, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
 };

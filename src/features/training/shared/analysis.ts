@@ -8,6 +8,7 @@
  */
 import { setOneRm } from "./calc";
 import type { Exercise } from "./exercises";
+import type { PhaseInfo } from "./types";
 
 // ---- 日付 ----
 
@@ -377,4 +378,20 @@ export function recommendSets(
   const ref = usual === null ? null : eligible.reduce((a, b) => (Math.abs(b.sets - usual) < Math.abs(a.sets - usual) || (Math.abs(b.sets - usual) === Math.abs(a.sets - usual) && b.sets > a.sets) ? b : a));
   if (ref && (best.sets === ref.sets || best.growth - ref.growth < RECOMMEND_MARGIN_PCT)) return { ...base, sets: usual, basis: "close" };
   return { ...base, sets: best.sets, basis: "growth" };
+}
+
+// ---- 今の期の文(ホーム・分析・ウィジェットで使う) ----
+
+/** 今の期の文。例: 「減量期 3週目(17日目)」「体重からみて減量中」 */
+export function phaseText(p: PhaseInfo): string | null {
+  // 「増量期 19週目(127日目)」(日数は PR #93。ユーザー依頼)
+  if (p.tone && !p.inferred) return `${PHASE_LABELS[p.tone]}${p.week ? ` ${p.week}週目` : ""}${p.day ? `(${p.day}日目)` : ""}`;
+  if (p.tone) return p.tone === "maintain" ? "体重からみて維持" : `体重からみて${p.tone === "cut" ? "減量" : "増量"}中`;
+  return null;
+}
+
+/** 今の期と大会までの日数を1行に(ホームと同じ。例: 「減量期 3週目(17日目)・大会まで140日」)。どちらも無ければ null */
+export function phaseLine(p: PhaseInfo): string | null {
+  const parts = [phaseText(p), p.daysToContest !== null ? `大会まで${p.daysToContest}日` : null].filter((x): x is string => !!x);
+  return parts.length > 0 ? parts.join("・") : null;
 }
