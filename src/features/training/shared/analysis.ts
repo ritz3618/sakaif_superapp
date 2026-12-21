@@ -390,8 +390,18 @@ export function phaseText(p: PhaseInfo): string | null {
   return null;
 }
 
-/** 今の期と大会までの日数を1行に(ホームと同じ。例: 「減量期 3週目(17日目)・大会まで140日」)。どちらも無ければ null */
-export function phaseLine(p: PhaseInfo): string | null {
-  const parts = [phaseText(p), p.daysToContest !== null ? `大会まで${p.daysToContest}日` : null].filter((x): x is string => !!x);
-  return parts.length > 0 ? parts.join("・") : null;
+/**
+ * ウィジェット(大サイズ)の上の1行: 今の期・大会までの日数と大会の日(2026-12-21 ユーザー決定)。
+ * 例: 「増量期 19週目(127日目)・大会まで140日(2027年5月10日)」。大会の日が無い(過ぎた)ときは「大会まで −」
+ */
+export function phaseLine(p: PhaseInfo): string {
+  const contest =
+    p.contest && p.daysToContest !== null
+      ? (() => {
+          const [y, m, d] = p.contest.split("-").map(Number);
+          return `大会まで${p.daysToContest}日(${y}年${m}月${d}日)`;
+        })()
+      : "大会まで −";
+  const now = phaseText(p);
+  return now ? `${now}・${contest}` : contest;
 }
