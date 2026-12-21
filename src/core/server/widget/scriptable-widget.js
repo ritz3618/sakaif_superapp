@@ -1443,11 +1443,13 @@ function renderPanel(w, panel, data, family, box) {
   const headerButtons = panel.buttonStyle === "header" && !stacked ? (panel.buttons || []).slice(0, 3) : [];
   // 残りの高さ(小さな枠の大きさを決めるのに使う)
   let rest = inner.height;
-  // 大サイズに重ねたときだけ、領域のいちばん上に1行(期と大会までの日数、歩数と消費カロリーなど。2026-12-21)
-  if (stacked && hasCaptionRow(panel)) {
+  // 大サイズに重ねたときだけ、領域の端に1行(期・体重の変化・大会。2026-12-21)。
+  // ほかの領域の側に置く(いちばん上の領域なら下端、ほかは上端)。どちらの順に重ねても、領域の間に来る(2026-12-21 ユーザー決定「真ん中の文字はそのまま」)
+  const caption = stacked && hasCaptionRow(panel) ? (box.captionAt === "bottom" ? "bottom" : "top") : null;
+  if (caption) rest -= captionHeight(panel, inner.width) + CAPTION_GAP;
+  if (caption === "top") {
     renderCaptionRow(w, panel, inner.width, c);
     w.addSpacer(CAPTION_GAP);
-    rest -= captionHeight(panel, inner.width) + CAPTION_GAP;
   }
   if (headerButtons.length > 0) {
     const headerH = tall ? HEADER_H_TALL : HEADER_H;
@@ -1480,6 +1482,11 @@ function renderPanel(w, panel, data, family, box) {
     const rowButtons = panel.buttonStyle !== "header" && (panel.buttons || []).length > 0;
     const height = rest - (rowButtons ? (large ? 64 : 44) + 5 : 0) - (total ? (large ? 54 : 40) : 0);
     renderGaugeGrid(w, panel, data, inner.width, height, c, stacked);
+  }
+  if (caption === "bottom") {
+    // 枠の下の空きは、1行の上に回す(1行は次の領域の側に寄せる)
+    w.addSpacer();
+    renderCaptionRow(w, panel, inner.width, c);
   }
   // 棒を並べた枠。1段目に見出しと値(大きく)、棒、2段目に目標(小さく)と一言
   const gauges = (panel.gauges || []).length > 3 ? [] : (panel.gauges || []).slice(0, 3);
@@ -1646,7 +1653,9 @@ function renderPanelStack(w, panels, data, family) {
     const section = w.addStack();
     section.layoutVertically();
     section.size = new Size(inner.width, heights[i]);
-    renderPanel(section, p, data, family, { width: inner.width, height: heights[i], tall: true, stacked: true });
+    // 上の1行は、ほかの領域の側に(いちばん上の領域なら下端)
+    const captionAt = i === 0 && list.length > 1 ? "bottom" : "top";
+    renderPanel(section, p, data, family, { width: inner.width, height: heights[i], tall: true, stacked: true, captionAt });
   });
 }
 
