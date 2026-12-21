@@ -1447,7 +1447,7 @@ function renderPanel(w, panel, data, family, box) {
   if (stacked && hasCaptionRow(panel)) {
     renderCaptionRow(w, panel, inner.width, c);
     w.addSpacer(CAPTION_GAP);
-    rest -= CAPTION_H + CAPTION_GAP;
+    rest -= captionHeight(panel, inner.width) + CAPTION_GAP;
   }
   if (headerButtons.length > 0) {
     const headerH = tall ? HEADER_H_TALL : HEADER_H;
@@ -1634,7 +1634,7 @@ function renderPanelStack(w, panels, data, family) {
   const isGrid = (p) => (p.gauges || []).length > 3;
   const grids = list.filter(isGrid).length;
   // 中サイズと同じ高さ(少し余裕)に、上の1行の分を足す
-  const fixedH = (p) => medium.height + 6 + (hasCaptionRow(p) ? CAPTION_H + CAPTION_GAP : 0);
+  const fixedH = (p) => medium.height + 4 + (hasCaptionRow(p) ? captionHeight(p, inner.width) + CAPTION_GAP : 0);
   const free = inner.height - gap * (list.length - 1);
   const fixedSum = list.filter((p) => !isGrid(p)).reduce((sum, p) => sum + fixedH(p), 0);
   const heights = list.map((p) => (grids === 0 ? Math.floor(free / list.length) : isGrid(p) ? Math.floor((free - fixedSum) / grids) : fixedH(p)));
@@ -1650,38 +1650,69 @@ function renderPanelStack(w, panels, data, family) {
   });
 }
 
-/** 大サイズに重ねたときの、領域の上の1行の高さと、その下の余白(2026-12-21) */
-const CAPTION_H = 16;
+/** 大サイズに重ねたときの、領域の上の1行(2行)の下の余白(2026-12-21) */
 const CAPTION_GAP = 5;
+/** iPhone の文字は、measure の見積もりより少し広い(実機で切れたため。2026-12-21) */
+const CAPTION_WIDE = 1.12;
 
 function hasCaptionRow(panel) {
   return !!panel.caption;
 }
 
 /**
- * 領域の上の1行(期と大会までの日数など)。左右の真ん中に置き、両側に薄い細線を引く(2026-12-21 ユーザー決定)。
- * 線が短くなりすぎないよう、文字は幅に合わせて小さくする(12.5pt まで)
+ * 上の1行の形(2026-12-21 ユーザーの指摘「切れている。文字が小さい」)。
+ * 両側の線(14pt 以上)を残して 12.5pt 以上で1行に入れば1行(13pt まで)。入らなければ、最後の「・」で2行に分ける(小さな1行より読みやすい)
+ */
+function captionLayout(caption, width) {
+  const room = width - (14 + 6) * 2;
+  const fit = (text) => Math.floor((room / (measure(text, 1) * CAPTION_WIDE)) * 2) / 2;
+  if (fit(caption) >= 12.5) return { lines: [caption], size: Math.min(13, fit(caption)) };
+  const i = caption.lastIndexOf("・");
+  const lines = i > 0 ? [caption.slice(0, i), caption.slice(i + 1)] : [caption];
+  return { lines, size: Math.max(9, Math.min(13, ...lines.map(fit))) };
+}
+
+/** 上の1行(2行)の高さ */
+function captionHeight(panel, width) {
+  const { lines, size } = captionLayout(panel.caption, width);
+  return lines.length * Math.ceil(size * 1.2);
+}
+
+/**
+ * 領域の上の1行(期・体重の変化・大会)。左右の真ん中に置き、両側に薄い細線を引く(2026-12-21 ユーザー決定)。
+ * 線の長さは文字の幅から決める(線が文字を押して切れないように)
  */
 function renderCaptionRow(w, panel, width, c) {
+  const { lines, size } = captionLayout(panel.caption, width);
+  const lineH = Math.ceil(size * 1.2);
   const row = w.addStack();
   row.layoutHorizontally();
   row.centerAlignContent();
-  row.size = new Size(width, CAPTION_H);
-  const lineMin = 14;
+  row.size = new Size(width, lines.length * lineH);
   const gap = 6;
-  const size = Math.max(9, Math.min(12.5, Math.floor(((width - (lineMin + gap) * 2) / measure(panel.caption, 1)) * 2) / 2));
-  const line = () => {
+  const textW = Math.min(width - 2 * (gap + 8), Math.ceil(Math.max(...lines.map((t) => measure(t, size))) * CAPTION_WIDE));
+  const lineW = Math.max(8, Math.floor((width - textW - gap * 2) / 2));
+  const rule = () => {
     const l = row.addStack();
-    l.layoutHorizontally();
-    l.size = new Size(0, 1);
+    l.size = new Size(lineW, 1);
     l.backgroundColor = Color.dynamic(new Color("#000000", 0.14), new Color("#ffffff", 0.2));
-    l.addSpacer();
   };
-  line();
+  rule();
   row.addSpacer(gap);
-  addLabel(row, panel.caption, Font.semiboldSystemFont(size), c.text);
+  const block = row.addStack();
+  block.layoutVertically();
+  block.size = new Size(textW, 0);
+  for (const text of lines) {
+    const line = block.addStack();
+    line.layoutHorizontally();
+    line.size = new Size(textW, lineH);
+    line.centerAlignContent();
+    line.addSpacer();
+    addLabel(line, text, Font.semiboldSystemFont(size), c.text);
+    line.addSpacer();
+  }
   row.addSpacer(gap);
-  line();
+  rule();
 }
 
 /**
@@ -1783,7 +1814,7 @@ const GRID_BASE_H = 50;
  * 残りの高さいっぱいには広げない(2026-12-20 ユーザー決定「各部位の縦幅をやや小さく」)。空いた分は枠の下に残る
  */
 const GRID_WIDE_W = 150;
-const GRID_WIDE_H = 36;
+const GRID_WIDE_H = 34;
 // (2026-12-20 ユーザー依頼「部位の名前をもっと大きく。そろそろ・あと1日は文字も強調」: 名前 13 → 15、塗った枠の一言は太く大きく)
 
 /**
@@ -1848,7 +1879,7 @@ function addStackBar(stack, gauge, width, height, fg, track) {
  */
 function renderGaugeGrid(w, panel, data, width, height, c, wide) {
   const gauges = (panel.gauges || []).slice(0, 10);
-  const gap = wide ? 6 : 5;
+  const gap = 5;
   const shape = wide
     ? gaugeGridShape(gauges.length, width, Math.max(height, 60), gap, GRID_WIDE_H, GRID_WIDE_W, 22)
     : gaugeGridShape(gauges.length, width, Math.max(height, 60), gap);
@@ -2391,5 +2422,5 @@ async function main(options) {
 module.exports = {
   main,
   // テスト用(Node から純粋な計算だけを呼ぶ)
-  _test: { pickPanel, pickPanels, gaugeGridShape, bodyIcon, wideLayout, measure, gaugeLayout, panelInline, isButtonsParameter, shortcutRunUrl, runUrl, linkRunUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, chooseIdleImage, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
+  _test: { pickPanel, pickPanels, gaugeGridShape, bodyIcon, wideLayout, measure, captionLayout, gaugeLayout, panelInline, isButtonsParameter, shortcutRunUrl, runUrl, linkRunUrl, hashText, forecastLayout, alignedRange, alignedLayout, sinceLine, openLabel, showsCharacter, chooseIdleImage, pickImage, valueAt, effectiveLevel, pickFocus, formatSpan, staticMain, buildOpenUrl, nextRefresh, pickChart, chartWindow, valueRange, jstHour, jstDay, jstClock },
 };

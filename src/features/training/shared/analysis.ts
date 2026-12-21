@@ -6,6 +6,7 @@
  * - 減量中の筋力低下(推定1RM が5%以上落ちた種目)
  * 数字の決め方は Claude の判断(メモに書く)。
  */
+import { addDays } from "../../../core/shared/time";
 import { setOneRm } from "./calc";
 import type { Exercise } from "./exercises";
 import type { PhaseInfo } from "./types";
@@ -391,10 +392,48 @@ export function phaseText(p: PhaseInfo): string | null {
 }
 
 /**
- * ウィジェット(大サイズ)の上の1行: 今の期・大会までの日数と大会の日(2026-12-21 ユーザー決定)。
- * 例: 「増量期 19週目(127日目)・大会まで140日(2027年5月10日)」。大会の日が無い(過ぎた)ときは「大会まで −」
+ * 今の期の前の、反対向きの期の範囲(2026-12-21。ウィジェットの体重の変化に使う)。
+ * 増量期なら、その前の減量期(調整期も含め、続いている分をまとめる)。減量期・調整期なら、その前の増量期。
+ * 同じ向きの期が間にあれば飛ばす。見つからなければ null。to は、その次の期が始まる前の日
  */
-export function phaseLine(p: PhaseInfo): string {
+export function previousOppositeRange(phases: readonly Phase[], today: string): { from: string; to: string; pick: "min" | "max" } | null {
+  const sorted = [...phases].sort((a, b) => (a.start < b.start ? -1 : 1));
+  const current = phaseOn(sorted, today);
+  if (!current) return null;
+  const isBulk = (k: PhaseKind) => k === "bulk";
+  const index = sorted.indexOf(current);
+  let i = index - 1;
+  while (i >= 0 && isBulk(sorted[i]!.kind) === isBulk(current.kind)) i -= 1;
+  if (i < 0) return null;
+  const last = i;
+  while (i - 1 >= 0 && isBulk(sorted[i - 1]!.kind) !== isBulk(current.kind)) i -= 1;
+  return { from: sorted[i]!.start, to: addDays(sorted[last + 1]!.start, -1), pick: isBulk(current.kind) ? "min" : "max" };
+}
+
+/**
+ * 体重の変化(左: 前の反対向きの期のいちばん軽い(増量中)・重い(減量中)体重、右: いちばん新しい体重)。
+ * どちらかが無ければ null
+ */
+export function phaseWeightChange(
+  phases: readonly Phase[],
+  weights: readonly { date: string; kg: number }[],
+  today: string,
+): { from: number; to: number } | null {
+  const range = previousOppositeRange(phases, today);
+  if (!range) return null;
+  const inRange = weights.filter((w) => w.date >= range.from && w.date <= range.to).map((w) => w.kg);
+  const latest = [...weights].filter((w) => w.date <= today).sort((a, b) => (a.date < b.date ? -1 : 1)).pop();
+  if (inRange.length === 0 || !latest) return null;
+  return { from: range.pick === "min" ? Math.min(...inRange) : Math.max(...inRange), to: latest.kg };
+}
+
+/**
+ * ウィジェット(大サイズ)の上の1行(2026-12-21 ユーザー決定)。
+ * 例: 「増量期 134日目(60.2kg→66.8kg)・大会まで140日(2027年5月10日)」。週目は出さない。
+ * 体重の変化は、増量期なら前の減量期のいちばん軽い体重 → いちばん新しい体重、減量期・調整期なら前の増量期のいちばん重い体重 → いちばん新しい体重。
+ * 大会の日が無い(過ぎた)ときは「大会まで −」。本人の期分けが無ければ、体重からの推定(「体重からみて増量中」)
+ */
+export function phaseLine(p: PhaseInfo, change: { from: number; to: number } | null = null): string {
   const contest =
     p.contest && p.daysToContest !== null
       ? (() => {
@@ -402,6 +441,10 @@ export function phaseLine(p: PhaseInfo): string {
           return `大会まで${p.daysToContest}日(${y}年${m}月${d}日)`;
         })()
       : "大会まで −";
-  const now = phaseText(p);
+  const kg = (n: number) => `${n.toFixed(1)}kg`;
+  const now =
+    p.tone && !p.inferred
+      ? `${PHASE_LABELS[p.tone]}${p.day ? ` ${p.day}日目` : ""}${change ? `(${kg(change.from)}→${kg(change.to)})` : ""}`
+      : phaseText(p);
   return now ? `${now}・${contest}` : contest;
 }
