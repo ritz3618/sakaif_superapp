@@ -261,6 +261,20 @@ describe("Scriptable の本体: 棒が4本以上のパネル", () => {
     const at2 = (t: string) => swapped.html.indexOf(t);
     expect(at2("1,234")).toBeLessThan(at2("大会まで"));
     expect(at2("大会まで")).toBeLessThan(at2("胸"));
+    // 筋トレの領域には伸びる余白を置かず、決まった長さだけで領域の高さちょうどにする
+    // (iPhone では伸びる余白が最低 8pt ほど取られ、領域からはみ出して上の段が切れたため。2026-12-21)
+    for (const r of [large, swapped]) {
+      type Node = { size?: { width: number; height: number }; length?: number | null; children?: Node[] };
+      const find = (n: Node): Node | null => (n.size?.width === 310 && n.size.height === 182 ? n : (n.children ?? []).reduce<Node | null>((hit, k) => hit ?? find(k), null));
+      const section = find(JSON.parse(r.json) as Node)!;
+      const kids = section.children ?? [];
+      expect(kids.filter((k) => "length" in k && k.length === null)).toHaveLength(0);
+      // 4段 × 33 + 段の間 5 × 3 + 余白 + 1行 28 = 182
+      const spacers = kids.filter((k) => "length" in k).reduce((sum, k) => sum + (k.length ?? 0), 0);
+      const caption = kids.find((k) => k.size?.width === 310 && k.size.height === 28);
+      expect(caption).toBeTruthy();
+      expect(4 * 33 + spacers + 28).toBe(182);
+    }
     // 10 なら 2列×5段(文字は少し小さく)
     expect((await renderTraining(10, "large", [meal], "筋トレ+食事")).json).toContain('"size":{"width":152,"height":25}');
     // 中サイズでは、最初に書いた筋トレだけ(「記録する」もそのまま。期の1行と、つないだ一言は出さない)

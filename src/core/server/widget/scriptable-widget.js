@@ -1477,15 +1477,19 @@ function renderPanel(w, panel, data, family, box) {
     w.addSpacer(large ? 10 : 5);
   }
   // 棒が4本以上なら、小さな枠を4列に並べる(2026-12-19。筋トレの部位)。枠ごとに押し先を持てる
+  let gridH = null;
+  let gridSpare = null;
   if ((panel.gauges || []).length > 3) {
     // 下の段のボタン(高さ 44 ほど)や合計の段があれば、その分を引く
     const rowButtons = panel.buttonStyle !== "header" && (panel.buttons || []).length > 0;
     const height = rest - (rowButtons ? (large ? 64 : 44) + 5 : 0) - (total ? (large ? 54 : 40) : 0);
-    renderGaugeGrid(w, panel, data, inner.width, height, c, stacked);
+    gridH = renderGaugeGrid(w, panel, data, inner.width, height, c, stacked);
+    gridSpare = Math.max(0, height - gridH);
   }
   if (caption === "bottom") {
-    // 枠の下の空きは、1行の上に回す(1行は次の領域の側に寄せる)
-    w.addSpacer();
+    // 枠の下の空きは、1行の上に回す(1行は次の領域の側に寄せる)。
+    // 伸びる余白は使わない(iPhone では最低 8pt ほど取られ、領域からはみ出して上が切れたため。2026-12-21)
+    w.addSpacer(CAPTION_GAP + (gridSpare ?? 0));
     renderCaptionRow(w, panel, inner.width, c);
   }
   // 棒を並べた枠。1段目に見出しと値(大きく)、棒、2段目に目標(小さく)と一言
@@ -1571,6 +1575,9 @@ function renderPanel(w, panel, data, family, box) {
       }
       cell.addSpacer();
     });
+  } else if (stacked && gridH !== null) {
+    // 重ねた領域の小さな枠の下は、決まった長さの余白(伸びる余白は iPhone で最低 8pt ほど取られ、はみ出すため。2026-12-21)
+    if (caption !== "bottom" && gridSpare > 0) w.addSpacer(gridSpare);
   } else {
     w.addSpacer();
   }
@@ -1950,6 +1957,8 @@ function renderGaugeGrid(w, panel, data, width, height, c, wide) {
       cell.addSpacer(padX);
     }
   }
+  // 描いた高さ(下の余白を決めるのに使う)
+  return rows * cellH + gap * (rows - 1);
 }
 
 /** 中サイズの枠: 名前と値、棒、一言、日数と目標の4段 */
