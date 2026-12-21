@@ -25,6 +25,9 @@
  *   枠の外を押すと筋トレのホーム。枠はやや低く、名前の大きさをそろえ、部位の絵を付ける。
  *   - 出す部位は、設定の「ウィジェットに出す部位」で選ぶ(10まで)。選んでいなければ自動(下の widgetCharges)。
  *   - 列と段は、数に合わせて文字がいちばん大きくなる形(中サイズは 8 → 4×2、10 → 5×2、6 → 3×2、4 → 2×2)。
+ * - 2026-12-21 大サイズ(ユーザー決定): 名前を大きく、絵は人の形(body.<部位>)に、セット数と目安は「6 / 10–14」と1つに、
+ *   一言は「あと1日・3日前」と「・」でつなぐ(この幅を取るため、枠は横に広い2列。描き方は共通部分)。
+ *   上に今の期と大会までの日数の1行(ホームと同じ文)。
  * - ウィジェットは、使っている本人の記録と設定だけ(家族のタブとは関係ない)。
  */
 import type { WidgetGauge, WidgetPanelValue } from "../../../core/shared/widget";
@@ -46,14 +49,18 @@ const PART_COLORS: Record<PartCharge["major"], string> = {
   abs: "#f59f00",
 };
 
-/** 上の部位の絵(SF Symbols。大サイズに重ねたときだけ出る。2026-12-20 ユーザー決定「各部位にアイコン」) */
+/**
+ * 上の部位の絵(大サイズに重ねたときだけ出る)。
+ * 2026-12-20 ユーザー決定「各部位にアイコン」で SF Symbols の運動の絵にした。
+ * 2026-12-21 ユーザー依頼「もう少しそれっぽいものに」で、人の形にその部位を塗った絵(iPhone 側で描く body.<部位>)に変えた
+ */
 export const PART_ICONS: Record<PartCharge["major"], string> = {
-  chest: "figure.strengthtraining.traditional",
-  back: "figure.rower",
-  legs: "figure.step.training",
-  shoulders: "figure.arms.open",
-  arms: "dumbbell.fill",
-  abs: "figure.core.training",
+  chest: "body.chest",
+  back: "body.back",
+  legs: "body.legs",
+  shoulders: "body.shoulders",
+  arms: "body.arms",
+  abs: "body.abs",
 };
 
 /** 塗りの色(アプリの「そろそろ」と同じ黄緑)。そろそろはこの色で塗り、あと1日は薄く重ねる */
@@ -114,6 +121,8 @@ export interface TrainingPanelInput {
   trainedToday: boolean;
   /** 設定で選んだ、出す部位(目標のキー)。無いか空なら自動 */
   widgetParts?: readonly string[];
+  /** 今の期と大会までの日数の1行(大サイズに重ねたときだけ出す。無ければ出さない) */
+  phase?: string | null;
 }
 
 /**
@@ -144,5 +153,7 @@ export function trainingPanel(input: TrainingPanelInput): WidgetPanelValue {
     inline: due.length > 0 ? `${due.slice(0, 3).map((c) => chargeLabel(c)).join("・")}そろそろ` : "そろそろの部位なし",
     subPath: null,
     message: input.charges.length === 0 ? "設定の「部位の目標」で目標を決めると、部位の進み具合が出ます" : null,
+    // 大サイズに重ねたときの上の1行(2026-12-21 ユーザー決定。ホームと同じ文)
+    caption: input.phase ?? null,
   };
 }

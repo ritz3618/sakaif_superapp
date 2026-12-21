@@ -12,8 +12,10 @@ import { generateWidgetKey, type WidgetResponse } from "../src/core/shared/widge
 import { features } from "../src/features/registry";
 import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
-import { mealPanel } from "../src/features/meal/server/widget";
-import type { DayState } from "../src/features/meal/shared/types";
+import { energyFacts, mealPanel } from "../src/features/meal/server/widget";
+import type { DayState, EnergyState } from "../src/features/meal/shared/types";
+import { phaseLine } from "../src/features/training/shared/analysis";
+import type { PhaseInfo } from "../src/features/training/shared/types";
 import { coreMigrations } from "../src/core/server/db/core-migrations";
 import { applyMigrations } from "../src/core/server/db/migrate";
 import { createFakeD1 } from "./helpers/fake-d1";
@@ -92,6 +94,41 @@ describe("食事記録のパネルの値", () => {
     );
     expect(imported.total?.valueText).toBe("1,800");
     expect(imported.buttons?.every((b) => !b.done)).toBe(true);
+  });
+});
+
+describe("大サイズに重ねたときの上の1行(2026-12-21)", () => {
+  const energy = (over: Partial<EnergyState>): EnergyState =>
+    ({
+      activity: { date: "2026-12-13", steps: 8532, distanceKm: 6.1, activeKcal: null, updatedAt: "" },
+      walking: { minutes: 85, kcal: 210 },
+      exercised: true,
+      exercise: { mets: 4, metsIsDefault: false, minutes: 80, minutesRecorded: true, fromTraining: true, kcal: 380 },
+      dayEstimate: { kcal: 2650, base: 2060, walking: 210, exercise: 380 },
+      ...over,
+    }) as EnergyState;
+
+  it("食事: 歩数・歩行・筋トレ・消費(1日の画面の収支と同じ値)。出せない値は「−」", () => {
+    expect(energyFacts(energy({}))).toEqual([
+      { label: null, value: "8,532", unit: "歩" },
+      { label: "歩行", value: "210", unit: "kcal" },
+      { label: "筋トレ", value: "380", unit: "kcal" },
+      { label: "消費", value: "2,650", unit: "kcal" },
+    ]);
+    // 推定維持カロリーがまだ出せない(記録が足りない)日: 消費は「−」、歩行と筋トレはその日の分
+    const early = energyFacts(energy({ dayEstimate: null, exercised: false, activity: null, walking: null }));
+    expect(early!.map((f) => f.value)).toEqual(["−", "−", "0", "−"]);
+    expect(energyFacts(null)).toBeNull();
+    expect(mealPanel(sampleDay(), energy({})).facts).toHaveLength(4);
+    expect(mealPanel(sampleDay()).facts).toBeNull();
+  });
+
+  it("筋トレ: 今の期と大会までの日数をホームと同じ文で", () => {
+    const base: PhaseInfo = { tone: "cut", inferred: false, start: "2026-11-30", week: 3, day: 17, contest: "2027-05-10", daysToContest: 140 };
+    expect(phaseLine(base)).toBe("減量期 3週目(17日目)・大会まで140日");
+    expect(phaseLine({ ...base, contest: null, daysToContest: null })).toBe("減量期 3週目(17日目)");
+    expect(phaseLine({ ...base, tone: null, inferred: true, week: null, day: null })).toBe("大会まで140日");
+    expect(phaseLine({ ...base, tone: null, contest: null, daysToContest: null })).toBeNull();
   });
 });
 

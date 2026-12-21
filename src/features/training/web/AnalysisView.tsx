@@ -10,6 +10,7 @@ import { Link } from "../../../core/web/feature-api";
 import {
   PHASE_KINDS,
   PHASE_LABELS,
+  phaseText,
   saburoLabel,
   trendSlope,
   type PhaseKind,
@@ -24,13 +25,8 @@ import { isSelfSelected } from "./person";
 
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
 
-/** 今の期の文(ホームでも使う)。例: 「減量期 3週目」「体重からみて減量中」 */
-export function phaseText(p: PhaseInfo): string | null {
-  // 「増量期 19週目(127日目)」(日数は PR #93。ユーザー依頼)
-  if (p.tone && !p.inferred) return `${PHASE_LABELS[p.tone]}${p.week ? ` ${p.week}週目` : ""}${p.day ? `(${p.day}日目)` : ""}`;
-  if (p.tone) return p.tone === "maintain" ? "体重からみて維持" : `体重からみて${p.tone === "cut" ? "減量" : "増量"}中`;
-  return null;
-}
+/** 今の期の文(ホームでも使う。ウィジェットと同じ文にするため shared に移した。2026-12-21) */
+export { phaseText };
 
 function PhasePanel({ state, onChange }: { state: AnalysisState; onChange(path: string, body: unknown): void }) {
   const [start, setStart] = useState(state.today);

@@ -108,6 +108,7 @@ class Path {
   addLine(p: Point) {
     this.points.push(p);
   }
+  closeSubpath() {}
   rounded: Rect | null = null;
   addRoundedRect(r: Rect) {
     this.rounded = r;
@@ -169,6 +170,10 @@ class DrawContext {
   fillPath() {
     const r = this.path?.rounded;
     if (r) this.ops.push(`<rect x="${r.x}" y="${r.y}" width="${r.width}" height="${r.height}" rx="14" style="fill:${colorVar(this.fill)}"/>`);
+    else if (this.path && this.path.points.length > 2) {
+      const d = this.path.points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+      this.ops.push(`<path d="${d} Z" style="fill:${colorVar(this.fill)}"/>`);
+    }
   }
   strokePath() {
     if (!this.path) return;

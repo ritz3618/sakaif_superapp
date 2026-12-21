@@ -7,11 +7,14 @@
  * - ボタンは、1日の画面に出している食事区分と同じ(使う人の設定に合わせる)。記録のある区分は色を付ける。
  * - 達成の判定と言い方は、1日の画面の栄養サマリーと同じ(13-5: タンパク質は目標以上、脂質と炭水化物は ±10% 以内)。
  *   カロミルに合わせて、タンパク質の不足は赤、脂質・炭水化物の残りは緑にする。切れ食いの日は、超えても赤にしない。
+ * - 2026-12-21(ユーザー決定): 大サイズに重ねたとき(Parameter「筋トレ+食事」)は、上に今日の歩数と消費カロリーの1行
+ *   (「8,532歩」「歩行 210kcal」「筋トレ 380kcal」「消費 2,650kcal」)。値は1日の画面の「収支」と同じ(shared/energy.ts)。
+ *   歩行と筋トレは、ふだんの日より増えた分。消費は、運動しない日の維持カロリー + 歩行 + 筋トレ。出せない値は「−」。
  */
-import type { WidgetGauge, WidgetPanelValue } from "../../../core/shared/widget";
+import type { WidgetFact, WidgetGauge, WidgetPanelValue } from "../../../core/shared/widget";
 import { importedNutrients } from "../shared/health";
 import { pfcAchievement, sumEntries } from "../shared/nutrition";
-import type { Achievement, DayState, Nutrients, SlotId } from "../shared/types";
+import type { Achievement, DayState, EnergyState, Nutrients, SlotId } from "../shared/types";
 
 export const MEAL_PANEL_KEY = "today";
 
@@ -70,8 +73,24 @@ function macroGauge(key: "protein" | "fat" | "carbs", label: string, value: numb
   return { ...base, goalText, note: `あと${gramText(diff)}g`, shortNote: `あと${gramShort(diff)}`, tone: key === "protein" ? "warn" : "ok" };
 }
 
+/** 歩数と消費カロリーの1行(上のコメント)。消費カロリーが読めなければ出さない */
+export function energyFacts(energy: EnergyState | null | undefined): WidgetFact[] | null {
+  if (!energy) return null;
+  const est = energy.dayEstimate;
+  const steps = energy.activity?.steps ?? null;
+  const walking = est ? est.walking : (energy.walking?.kcal ?? null);
+  const exercise = est ? est.exercise : energy.exercised ? energy.exercise.kcal : 0;
+  const text = (n: number | null) => (n === null ? "−" : kcalText(n));
+  return [
+    { label: null, value: text(steps), unit: "歩" },
+    { label: "歩行", value: text(walking), unit: "kcal" },
+    { label: "筋トレ", value: text(exercise), unit: "kcal" },
+    { label: "消費", value: text(est ? est.kcal : null), unit: "kcal" },
+  ];
+}
+
 /** 1日の画面の状態から、ウィジェットのパネルを作る(純粋な計算。テストで確かめる) */
-export function mealPanel(day: DayState): WidgetPanelValue {
+export function mealPanel(day: DayState, energy?: EnergyState | null): WidgetPanelValue {
   const intake = dayIntake(day);
   const goal = day.goal;
   const relaxed = day.dayMode?.mode === "free";
@@ -107,5 +126,6 @@ export function mealPanel(day: DayState): WidgetPanelValue {
     inline: goal ? `${kcalText(intake.kcal)}/${kcalText(goal.kcal)}kcal ${inlineMacros}` : `${kcalText(intake.kcal)}kcal ${inlineMacros}`,
     subPath: `?${person}`,
     message: goal ? null : "目標を決めると、あと何 g 食べられるかが出ます",
+    facts: energyFacts(energy),
   };
 }
