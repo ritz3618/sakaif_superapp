@@ -32,6 +32,9 @@
  *   上の1行は、大会の日も「(2027年5月10日)」と添え、大会が無ければ「大会まで −」。左右の真ん中に置き、両側に細線。
  * - 2026-12-21(ユーザー決定): 1行の体重の変化は3つの期(増量期: 前回の増量期の最大 → 直前の減量期の最小 → 最新。減量期は逆)。
  *   上下の入れ替えは Parameter「筋トレ+食事」で。1行は、どちらの順でも2つの領域の間に出る(Claude の判断。描き方は共通部分)。
+ * - 2026-12-21(ユーザー依頼): 大サイズの枠は棒をやめ、「あと何日」と「何日前」を全部の枠で同じ大きさに、間隔の目安「/ 6日毎」を添える。
+ *   並びは「名前 …… 8 / 8–12」「あと2日 …… 4日前 / 6日毎」(右の2つは「いまの値 / 目安」でそろえた。Claude の判断)。
+ *   上の1行の大会は、設定の大会名と場所を使い「〇〇まであと140日(5月10日)@場所」(無ければ「大会」「-」)。
  * - ウィジェットは、使っている本人の記録と設定だけ(家族のタブとは関係ない)。
  */
 import type { WidgetGauge, WidgetPanelValue } from "../../../core/shared/widget";
@@ -106,6 +109,8 @@ function partGauge(c: PartCharge): WidgetGauge {
     goalText: `${lo}–${hi}`,
     note: chargeStatus(c),
     note2: c.daysSince === null ? null : c.daysSince === 0 ? "今日" : `${c.daysSince}日前`,
+    // 間隔の目安(2026-12-21 ユーザー依頼「何日間隔が目安かも記載」。大サイズだけに出る)
+    note2Goal: `${c.intervalDays}日毎`,
     shortNote: alert === "due" ? "そろそろ" : alert === "soon" ? "あと1日" : null,
     tone: alert === "due" ? "warn" : c.sets7 >= lo && lo > 0 ? "ok" : "normal",
     color: PART_COLORS[c.major],

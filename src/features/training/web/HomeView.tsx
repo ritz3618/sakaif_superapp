@@ -285,7 +285,7 @@ export function HomeView({ apiFetch, featureId }: { apiFetch: ApiFetch; featureI
             <span className="training-home__phase">
               {now}
               {now && days !== null && "・"}
-              {days !== null && `大会まで${days}日`}
+              {days !== null && `${state.phase.contestName || "大会"}まで${days}日`}
             </span>
           );
         })()}

@@ -436,20 +436,30 @@ export function phaseWeightPath(phases: readonly Phase[], weights: readonly { da
   return o === null ? [p, latest.kg] : [o, p, latest.kg];
 }
 
+/** 大会名と場所の長さの上限(設定。2026-12-21) */
+export const CONTEST_NAME_MAX = 40;
+export const CONTEST_PLACE_MAX = 30;
+
+/**
+ * 大会の部分(2026-12-21 ユーザー依頼「大会名や場所を設定で入れられるように。日付が入っていなくても、ハイフンで、
+ * 大会まであと-日(-月-日)@場所名、まで記載」)。例: 「〇〇クラシックまであと140日(5月10日)@大阪」。
+ * 大会名が無ければ「大会」、日が無い(過ぎた)・場所が無ければ「-」
+ */
+export function contestText(p: Pick<PhaseInfo, "contest" | "daysToContest" | "contestName" | "contestPlace">): string {
+  const dated = p.contest && p.daysToContest !== null ? p.contest.split("-").map(Number) : null;
+  const days = dated ? String(p.daysToContest) : "-";
+  const date = dated ? `${dated[1]}月${dated[2]}日` : "-月-日";
+  return `${p.contestName || "大会"}まであと${days}日(${date})@${p.contestPlace || "-"}`;
+}
+
 /**
  * ウィジェット(大サイズ)の上の1行(2026-12-21 ユーザー決定)。
- * 例: 「増量期 134日目(68.0kg→60.2kg→66.8kg)・大会まで140日(2027年5月10日)」。週目は出さない。
- * 体重の変化は phaseWeightPath(3つの期。古い期の体重が無ければ2つ)。
- * 大会の日が無い(過ぎた)ときは「大会まで −」。本人の期分けが無ければ、体重からの推定(「体重からみて増量中」)
+ * 例: 「増量期 134日目(68.0kg→60.2kg→66.8kg)・〇〇クラシックまであと140日(5月10日)@大阪」。週目は出さない。
+ * 体重の変化は phaseWeightPath(3つの期。古い期の体重が無ければ2つ)。大会の部分は contestText。
+ * 本人の期分けが無ければ、体重からの推定(「体重からみて増量中」)
  */
 export function phaseLine(p: PhaseInfo, path: readonly number[] | null = null): string {
-  const contest =
-    p.contest && p.daysToContest !== null
-      ? (() => {
-          const [y, m, d] = p.contest.split("-").map(Number);
-          return `大会まで${p.daysToContest}日(${y}年${m}月${d}日)`;
-        })()
-      : "大会まで −";
+  const contest = contestText(p);
   const kg = (n: number) => `${n.toFixed(1)}kg`;
   const now =
     p.tone && !p.inferred

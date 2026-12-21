@@ -1677,21 +1677,33 @@ function hasCaptionRow(panel) {
 
 /**
  * 上の1行の形(2026-12-21 ユーザーの指摘「切れている。文字が小さい」)。
- * 両側の線(14pt 以上)を残して 12.5pt 以上で1行に入れば1行(13pt まで)。入らなければ、最後の「・」で2行に分ける(小さな1行より読みやすい)
+ * 両側の線(14pt 以上)を残して 12.5pt 以上で1行に入れば1行(13pt まで)。入らなければ、最後の「・」で2行に分ける(小さな1行より読みやすい)。
+ * 12pt で入らない行は「@場所」を次の行に送る(3行)。どの行も 11pt 以上なら同じ大きさ、そうでなければ行ごと
  */
 function captionLayout(caption, width) {
   const room = width - (14 + 6) * 2;
   const fit = (text) => Math.floor((room / (measure(text, 1) * CAPTION_WIDE)) * 2) / 2;
-  if (fit(caption) >= 12.5) return { lines: [caption], size: Math.min(13, fit(caption)) };
+  if (fit(caption) >= 12.5) {
+    const size = Math.min(13, fit(caption));
+    return { lines: [caption], sizes: [size], size };
+  }
   const i = caption.lastIndexOf("・");
-  const lines = i > 0 ? [caption.slice(0, i), caption.slice(i + 1)] : [caption];
-  return { lines, size: Math.max(9, Math.min(13, ...lines.map(fit))) };
+  const split = i > 0 ? [caption.slice(0, i), caption.slice(i + 1)] : [caption];
+  // 12pt で入らない行は、場所(「@」から)を次の行に送る(大会名と場所が長いとき。2026-12-21)
+  const lines = split.flatMap((t) => {
+    const at = t.lastIndexOf("@");
+    return fit(t) < 12 && at > 0 ? [t.slice(0, at), t.slice(at)] : [t];
+  });
+  // どの行も 11pt 以上で入れば同じ大きさ。入らなければ、その行だけ小さくする
+  const shared = Math.min(13, ...lines.map(fit));
+  const sizes = shared >= 11 ? lines.map(() => shared) : lines.map((t) => Math.max(9, Math.min(13, fit(t))));
+  return { lines, sizes, size: Math.max(...sizes) };
 }
 
 /** 上の1行(2行)の高さ */
 function captionHeight(panel, width) {
-  const { lines, size } = captionLayout(panel.caption, width);
-  return lines.length * Math.ceil(size * 1.2);
+  const { sizes } = captionLayout(panel.caption, width);
+  return sizes.reduce((sum, n) => sum + Math.ceil(n * 1.2), 0);
 }
 
 /**
@@ -1699,14 +1711,13 @@ function captionHeight(panel, width) {
  * 線の長さは文字の幅から決める(線が文字を押して切れないように)
  */
 function renderCaptionRow(w, panel, width, c) {
-  const { lines, size } = captionLayout(panel.caption, width);
-  const lineH = Math.ceil(size * 1.2);
+  const { lines, sizes } = captionLayout(panel.caption, width);
   const row = w.addStack();
   row.layoutHorizontally();
   row.centerAlignContent();
-  row.size = new Size(width, lines.length * lineH);
+  row.size = new Size(width, captionHeight(panel, width));
   const gap = 6;
-  const textW = Math.min(width - 2 * (gap + 8), Math.ceil(Math.max(...lines.map((t) => measure(t, size))) * CAPTION_WIDE));
+  const textW = Math.min(width - 2 * (gap + 8), Math.ceil(Math.max(...lines.map((t, i) => measure(t, sizes[i]))) * CAPTION_WIDE));
   const lineW = Math.max(8, Math.floor((width - textW - gap * 2) / 2));
   const rule = () => {
     const l = row.addStack();
@@ -1718,15 +1729,15 @@ function renderCaptionRow(w, panel, width, c) {
   const block = row.addStack();
   block.layoutVertically();
   block.size = new Size(textW, 0);
-  for (const text of lines) {
+  lines.forEach((text, i) => {
     const line = block.addStack();
     line.layoutHorizontally();
-    line.size = new Size(textW, lineH);
+    line.size = new Size(textW, Math.ceil(sizes[i] * 1.2));
     line.centerAlignContent();
     line.addSpacer();
-    addLabel(line, text, Font.semiboldSystemFont(size), c.text);
+    addLabel(line, text, Font.semiboldSystemFont(sizes[i]), c.text);
     line.addSpacer();
-  }
+  });
   row.addSpacer(gap);
   rule();
 }
@@ -1825,8 +1836,8 @@ const GRID_BASE_W = 73;
 const GRID_BASE_H = 50;
 /**
  * 大サイズに重ねたとき(wide)の枠(文字の大きさ 1 倍のとき。2026-12-21)。
- * 左に絵と名前(上下の真ん中)、右に2段: 棒と「6 / 10–14」、「あと1日・3日前」(「・3日前」は薄く)。
- * 横に広い枠を2列に並べる(「あと1日・3日前」を1行に収めるため。4列の枠の幅では入らない)。
+ * 左に絵(上下の真ん中)、右に2段: 名前と「6 / 10–14」、「あと1日」と「3日前 / 4日毎」(wideLayout。棒は出さない)。
+ * 横に広い枠を2列に並べる(2段目を1行に収めるため。4列の枠の幅では入らない)。
  * 残りの高さいっぱいには広げない(2026-12-20 ユーザー決定「各部位の縦幅をやや小さく」)。空いた分は枠の下に残る
  */
 const GRID_WIDE_W = 150;
@@ -1908,7 +1919,7 @@ function renderGaugeGrid(w, panel, data, width, height, c, wide) {
   const stripe = 3;
   const padX = scale < 0.9 ? 4 : 5;
   const innerW = cellW - stripe - padX * 2;
-  const layout = wide ? wideLayout(gauges, innerW, f, scale) : null;
+  const layout = wide ? wideLayout(gauges, innerW, f, scale, cellH) : null;
   const ink = new Color("#141a0a");
   const inkSub = new Color("#141a0a", 0.65);
   const inkTrack = new Color("#141a0a", 0.16);
@@ -1988,50 +1999,51 @@ function renderSmallCell(col, g, innerW, f, ink) {
 }
 
 /**
- * 大サイズの枠の文字の大きさと幅(2026-12-21)。右の1段目(棒と「6 / 10–14」)に要る幅を先に取り、
- * 名前はその残りに入る大きさ(全部の枠で同じ大きさ。15pt まで、12pt より小さくはしない)。
- * 12pt でも入らない長い名前だけ、その枠で小さくする。
- * 2段目の「あと1日・3日前」は、名前を優先し、右の幅に入らなければ小さくする(0.75 倍まで)
+ * 大サイズの枠の文字の大きさと幅(2026-12-21 ユーザー依頼「あと何日と何日前の大きさがバラバラなので統一。ゲージはいらない。
+ * 何日間隔が目安かも記載」)。棒は出さない。絵の右に2段で、どちらも左右に分ける:
+ *   1段目: 名前 …… 「8 / 8–12」(セット数 / 目安)
+ *   2段目: 「あと2日」 …… 「4日前 / 6日毎」(前にやった日 / 間隔の目安)
+ * 2段目の文字(あと何日・何日前)は、全部の枠で同じ大きさ。いちばん長い枠が入る大きさにする(12pt まで、9.5pt より小さくはしない)。
+ * 「/ 目安」は 1.5pt 小さく。1段目の数は2段目より 3pt 大きく、名前は残りの幅と高さに入る大きさ(全部の枠で同じ。15pt まで)
  */
-function wideLayout(gauges, innerW, f, scale) {
-  const s = Math.max(0.85, Math.min(1, scale));
-  // 文字は 0.85 倍より小さくしない(10 の部位で枠が低いときも読めるように。枠の高さは少し足りなくなる)
+function wideLayout(gauges, innerW, f, scale, cellH = GRID_WIDE_H) {
   const t = (n) => Math.round(n * Math.max(0.85, scale) * 2) / 2;
-  const sizes = {
-    icon: f(21),
-    iconGap: f(4),
-    value: t(13),
-    goal: t(9.5),
-    main: Math.round(11.5 * s * 2) / 2,
-    sub: Math.round(10.5 * s * 2) / 2,
-    bar: Math.max(3, f(4.5)),
-  };
-  const nameGap = 6;
-  const barMin = 14;
-  const parts = gauges.map((g) => {
-    const main = g.note || g.note2 || "";
-    const sub = g.note && g.note2 ? `・${g.note2}` : "";
-    const countW = measure(g.valueText, sizes.value) + (g.goalText ? measure(` / ${g.goalText}`, sizes.goal) : 0) + 2;
-    const statusW = measure(main, sizes.main) + measure(sub, sizes.sub) + 4;
-    const iconW = g.icon ? sizes.icon + sizes.iconGap : 0;
-    const avail = innerW - iconW - nameGap;
-    const nameSpace = avail - (countW + 4 + barMin);
-    return { main, sub, countW, statusW, avail, nameSpace, unit: Math.max(1, measure(g.label, 1)) };
-  });
-  const fit = Math.min(...parts.map((p) => p.nameSpace / p.unit));
-  const name = Math.max(12, Math.min(t(15), Math.floor(fit * 2) / 2));
-  const cells = parts.map((p) => {
-    const nameSize = Math.max(9, Math.min(name, Math.floor((p.nameSpace / p.unit) * 2) / 2));
-    const nameW = Math.ceil(p.unit * nameSize) + 3;
-    const rightW = Math.max(0, p.avail - nameW);
-    return { ...p, nameSize, nameW, rightW, statusScale: Math.max(0.75, Math.min(1, rightW / p.statusW)), barW: Math.max(10, rightW - p.countW - 4) };
-  });
-  return { sizes, name, cells };
+  const half = (n) => Math.floor(n * 2) / 2;
+  const gap = 6;
+  const icon = f(21);
+  const iconGap = f(4);
+  const parts = gauges.map((g) => ({
+    name: g.label,
+    count: g.valueText,
+    goal: g.goalText ? ` / ${g.goalText}` : "",
+    status: g.note || "",
+    days: g.note2 || "",
+    daysGoal: g.note2Goal ? ` / ${g.note2Goal}` : "",
+    avail: innerW - (g.icon ? icon + iconGap : 0),
+  }));
+  const rowW = (p, x) => measure(p.status, x) + (p.status && (p.days || p.daysGoal) ? gap : 0) + measure(p.days, x) + measure(p.daysGoal, x - 1.5) + 2;
+  let status = 9.5;
+  for (let x = Math.min(12, t(12)); x >= 9.5; x -= 0.5) {
+    if (parts.every((p) => rowW(p, x) <= p.avail)) {
+      status = x;
+      break;
+    }
+  }
+  const goal = status - 1.5;
+  const lineH = (n) => Math.ceil(n * 1.2);
+  // 名前: 幅(数の分を引いた残り)と高さ(2段目と間の 2pt を引いた残り)の両方に入る大きさ
+  const value0 = Math.min(t(15), status + 3);
+  const countW = (p, v) => measure(p.count, v) + measure(p.goal, goal) + 2;
+  const fitW = Math.min(...parts.map((p) => (p.avail - gap - countW(p, value0)) / Math.max(1, measure(p.name, 1))));
+  const fitH = (cellH - 2 - lineH(status)) / 1.2;
+  const name = Math.max(11, Math.min(t(15), half(fitW), half(fitH)));
+  const value = Math.min(value0, name);
+  return { sizes: { icon, iconGap, name, value, goal, status }, cells: parts };
 }
 
 /**
- * 大サイズに重ねたときの枠(2026-12-21 ユーザー依頼): 左に絵(少し大きく)と名前を上下の真ん中に。
- * 右の1段目に棒と「6 / 10–14」(棒をセット数の左に置き、関係が分かるように)、2段目に「あと1日・3日前」(「・3日前」は薄く)
+ * 大サイズに重ねたときの枠(2026-12-21): 左に絵(上下の真ん中)、右に2段(wideLayout)。
+ * 2段目の「あと2日」は塗った枠(そろそろ・あと1日)で太く、「4日前」は薄い色、「/ 6日毎」はさらに小さく薄く
  */
 function renderWideCell(body, g, cell, layout, ink) {
   const { sizes } = layout;
@@ -2042,30 +2054,24 @@ function renderWideCell(body, g, cell, layout, ink) {
     if (icon.tint) img.tintColor = ink.sub;
     body.addSpacer(sizes.iconGap);
   }
-  const name = body.addStack();
-  name.size = new Size(cell.nameW, 0);
-  addLabel(name, g.label, Font.heavySystemFont(cell.nameSize), ink.text);
-  body.addSpacer();
-  const right = body.addStack();
-  right.layoutVertically();
-  right.size = new Size(cell.rightW, 0);
-  const top = right.addStack();
+  const col = body.addStack();
+  col.layoutVertically();
+  col.size = new Size(cell.avail, 0);
+  const top = col.addStack();
   top.layoutHorizontally();
-  top.centerAlignContent();
-  addStackBar(top, g, cell.barW, sizes.bar, ink.text, ink.track);
+  top.bottomAlignContent();
+  addLabel(top, g.label, Font.heavySystemFont(sizes.name), ink.text);
   top.addSpacer();
   addLabel(top, g.valueText, Font.boldRoundedSystemFont(sizes.value), ink.text);
-  if (g.goalText) addLabel(top, ` / ${g.goalText}`, Font.mediumSystemFont(sizes.goal), ink.sub);
-  right.addSpacer(2);
-  const bottom = right.addStack();
+  if (cell.goal) addLabel(top, cell.goal, Font.mediumSystemFont(sizes.goal), ink.sub);
+  col.addSpacer(2);
+  const bottom = col.addStack();
   bottom.layoutHorizontally();
   bottom.bottomAlignContent();
+  if (cell.status) addLabel(bottom, cell.status, g.fill ? Font.heavySystemFont(sizes.status) : Font.semiboldSystemFont(sizes.status), ink.text);
   bottom.addSpacer();
-  const k = cell.statusScale;
-  const size = (n) => Math.max(8, Math.floor(n * k * 2) / 2);
-  // 塗った枠(そろそろ・あと1日)の一言は、太く
-  if (cell.main) addLabel(bottom, cell.main, g.fill ? Font.heavySystemFont(size(sizes.main)) : Font.semiboldSystemFont(size(sizes.main)), ink.text);
-  if (cell.sub) addLabel(bottom, cell.sub, Font.mediumSystemFont(size(sizes.sub)), ink.sub);
+  if (cell.days) addLabel(bottom, cell.days, Font.mediumSystemFont(sizes.status), ink.sub);
+  if (cell.daysGoal) addLabel(bottom, cell.daysGoal, Font.mediumSystemFont(sizes.goal), ink.sub);
 }
 
 /** パネル(小): 合計と、棒を縦に並べる。押すとパネルの画面(小サイズは押し先が1つだけ) */
