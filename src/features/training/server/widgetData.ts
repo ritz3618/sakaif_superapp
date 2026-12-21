@@ -3,7 +3,7 @@
  */
 import { type FeatureRequestContext } from "../../../core/server/feature-api";
 import { addDays } from "../../../core/server/feature-api";
-import { phaseLine, phaseWeightChange, previousOppositeRange } from "../shared/analysis";
+import { phaseLine, phaseWeightPath, previousRuns } from "../shared/analysis";
 import { partCharges } from "../shared/catalog";
 import { loadPhaseData, phaseInfo, weightsOf } from "./physique";
 import { exerciseActivity, loadCatalog } from "./service";
@@ -25,11 +25,12 @@ export async function widgetPanel(ctx: FeatureRequestContext, today: string): Pr
   });
 }
 
-/** 上の1行(期・体重の変化・大会)。体重は、前の反対向きの期の始まりから今日まで(推定の期に使う直近60日も含む) */
+/** 上の1行(期・体重の変化・大会)。体重は、2つ前の期の始まりから今日まで(推定の期に使う直近60日も含む) */
 async function phaseOf(ctx: FeatureRequestContext, today: string): Promise<string> {
   const pd = await loadPhaseData(ctx.db, ctx.user.id);
-  const range = previousOppositeRange(pd.phases, today);
+  const runs = previousRuns(pd.phases, today).slice(0, 2);
   const recent = addDays(today, -60);
-  const weights = await weightsOf(ctx.data, ctx.user.id, range && range.from < recent ? range.from : recent, today);
-  return phaseLine(phaseInfo(pd, weights, today), phaseWeightChange(pd.phases, weights, today));
+  const oldest = runs.length > 0 ? runs[runs.length - 1]!.from : recent;
+  const weights = await weightsOf(ctx.data, ctx.user.id, oldest < recent ? oldest : recent, today);
+  return phaseLine(phaseInfo(pd, weights, today), phaseWeightPath(pd.phases, weights, today));
 }

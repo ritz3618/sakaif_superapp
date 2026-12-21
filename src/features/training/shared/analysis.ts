@@ -392,48 +392,57 @@ export function phaseText(p: PhaseInfo): string | null {
 }
 
 /**
- * 今の期の前の、反対向きの期の範囲(2026-12-21。ウィジェットの体重の変化に使う)。
- * 増量期なら、その前の減量期(調整期も含め、続いている分をまとめる)。減量期・調整期なら、その前の増量期。
- * 同じ向きの期が間にあれば飛ばす。見つからなければ null。to は、その次の期が始まる前の日
+ * 今の期より前の期を、向き(増量か、減量・調整か)でまとめた範囲(新しい順。2026-12-21。ウィジェットの体重の変化に使う)。
+ * 例: 今が増量期なら [直前の減量期(続く調整期も含む), その前の増量期, …]。今の期と同じ向きで続いている期は、今の期の側に含めて飛ばす。
+ * to は、その次の期が始まる前の日。pick は、その範囲で拾う体重(増量はいちばん重い、減量・調整はいちばん軽い)
  */
-export function previousOppositeRange(phases: readonly Phase[], today: string): { from: string; to: string; pick: "min" | "max" } | null {
+export function previousRuns(phases: readonly Phase[], today: string): { from: string; to: string; pick: "min" | "max" }[] {
   const sorted = [...phases].sort((a, b) => (a.start < b.start ? -1 : 1));
   const current = phaseOn(sorted, today);
-  if (!current) return null;
+  if (!current) return [];
   const isBulk = (k: PhaseKind) => k === "bulk";
-  const index = sorted.indexOf(current);
-  let i = index - 1;
+  let i = sorted.indexOf(current) - 1;
   while (i >= 0 && isBulk(sorted[i]!.kind) === isBulk(current.kind)) i -= 1;
-  if (i < 0) return null;
-  const last = i;
-  while (i - 1 >= 0 && isBulk(sorted[i - 1]!.kind) !== isBulk(current.kind)) i -= 1;
-  return { from: sorted[i]!.start, to: addDays(sorted[last + 1]!.start, -1), pick: isBulk(current.kind) ? "min" : "max" };
+  const runs: { from: string; to: string; pick: "min" | "max" }[] = [];
+  while (i >= 0) {
+    const last = i;
+    const bulk = isBulk(sorted[i]!.kind);
+    while (i - 1 >= 0 && isBulk(sorted[i - 1]!.kind) === bulk) i -= 1;
+    runs.push({ from: sorted[i]!.start, to: addDays(sorted[last + 1]!.start, -1), pick: bulk ? "max" : "min" });
+    i -= 1;
+  }
+  return runs;
 }
 
 /**
- * 体重の変化(左: 前の反対向きの期のいちばん軽い(増量中)・重い(減量中)体重、右: いちばん新しい体重)。
- * どちらかが無ければ null
+ * 体重の変化(2026-12-21 ユーザー決定。3つの期)。
+ * 増量期: 前回の増量期のいちばん重い体重 → 直前の減量期のいちばん軽い体重 → いちばん新しい体重。
+ * 減量期・調整期: 前回の減量期のいちばん軽い体重 → 直前の増量期のいちばん重い体重 → いちばん新しい体重。
+ * 古い期の体重が無ければ、直前の期と今の2つ。直前の期の体重も無ければ null
  */
-export function phaseWeightChange(
-  phases: readonly Phase[],
-  weights: readonly { date: string; kg: number }[],
-  today: string,
-): { from: number; to: number } | null {
-  const range = previousOppositeRange(phases, today);
-  if (!range) return null;
-  const inRange = weights.filter((w) => w.date >= range.from && w.date <= range.to).map((w) => w.kg);
+export function phaseWeightPath(phases: readonly Phase[], weights: readonly { date: string; kg: number }[], today: string): number[] | null {
   const latest = [...weights].filter((w) => w.date <= today).sort((a, b) => (a.date < b.date ? -1 : 1)).pop();
-  if (inRange.length === 0 || !latest) return null;
-  return { from: range.pick === "min" ? Math.min(...inRange) : Math.max(...inRange), to: latest.kg };
+  if (!latest) return null;
+  const pickIn = (r: { from: string; to: string; pick: "min" | "max" } | undefined): number | null => {
+    if (!r) return null;
+    const kgs = weights.filter((w) => w.date >= r.from && w.date <= r.to).map((w) => w.kg);
+    if (kgs.length === 0) return null;
+    return r.pick === "min" ? Math.min(...kgs) : Math.max(...kgs);
+  };
+  const [previous, older] = previousRuns(phases, today);
+  const p = pickIn(previous);
+  if (p === null) return null;
+  const o = pickIn(older);
+  return o === null ? [p, latest.kg] : [o, p, latest.kg];
 }
 
 /**
  * ウィジェット(大サイズ)の上の1行(2026-12-21 ユーザー決定)。
- * 例: 「増量期 134日目(60.2kg→66.8kg)・大会まで140日(2027年5月10日)」。週目は出さない。
- * 体重の変化は、増量期なら前の減量期のいちばん軽い体重 → いちばん新しい体重、減量期・調整期なら前の増量期のいちばん重い体重 → いちばん新しい体重。
+ * 例: 「増量期 134日目(68.0kg→60.2kg→66.8kg)・大会まで140日(2027年5月10日)」。週目は出さない。
+ * 体重の変化は phaseWeightPath(3つの期。古い期の体重が無ければ2つ)。
  * 大会の日が無い(過ぎた)ときは「大会まで −」。本人の期分けが無ければ、体重からの推定(「体重からみて増量中」)
  */
-export function phaseLine(p: PhaseInfo, change: { from: number; to: number } | null = null): string {
+export function phaseLine(p: PhaseInfo, path: readonly number[] | null = null): string {
   const contest =
     p.contest && p.daysToContest !== null
       ? (() => {
@@ -444,7 +453,7 @@ export function phaseLine(p: PhaseInfo, change: { from: number; to: number } | n
   const kg = (n: number) => `${n.toFixed(1)}kg`;
   const now =
     p.tone && !p.inferred
-      ? `${PHASE_LABELS[p.tone]}${p.day ? ` ${p.day}日目` : ""}${change ? `(${kg(change.from)}→${kg(change.to)})` : ""}`
+      ? `${PHASE_LABELS[p.tone]}${p.day ? ` ${p.day}日目` : ""}${path && path.length > 0 ? `(${path.map(kg).join("→")})` : ""}`
       : phaseText(p);
   return now ? `${now}・${contest}` : contest;
 }

@@ -76,7 +76,7 @@ describe("筋トレのパネルの値", () => {
     // 絵は人の形(大サイズで描く)。上の1行は、期と大会までの日数(渡したときだけ)
     expect(panel.gauges.map((g) => g.icon)).toEqual(["body.chest", "body.back", "body.legs", "body.shoulders", "body.shoulders", "body.arms", "body.abs"]);
     expect(panel.caption).toBeNull();
-    expect(trainingPanel({ charges: [chest], trainedToday: false, phase: "減量期 3週目・大会まで140日" }).caption).toBe("減量期 3週目・大会まで140日");
+    expect(trainingPanel({ charges: [chest], trainedToday: false, phase: "減量期 12日目(58.5kg→70.0kg→69.1kg)・大会まで −" }).caption).toBe("減量期 12日目(58.5kg→70.0kg→69.1kg)・大会まで −");
     // 目標の部位が無ければ、案内
     const empty = trainingPanel({ charges: [], trainedToday: false });
     expect(empty.gauges).toEqual([]);
@@ -170,7 +170,7 @@ async function renderTraining(n: number, family: "medium" | "large" = "medium", 
   const charges = Array.from({ length: n }, (_, i) =>
     charge({ key: `k${i}`, major: majors[i % majors.length], subLabel: i % 2 ? "横" : null, daysSince: i % 5, due: i % 5 === 4, sets7: i }),
   );
-  const panel = trainingPanel({ charges, trainedToday: false, widgetParts: charges.map((c) => c.key), phase: "増量期 134日目(60.2kg→66.8kg)・大会まで140日(2027年5月10日)" });
+  const panel = trainingPanel({ charges, trainedToday: false, widgetParts: charges.map((c) => c.key), phase: "増量期 134日目(70.0kg→60.2kg→66.8kg)・大会まで140日(2027年5月10日)" });
   const { now, data } = sampleResponse("calm");
   const value = {
     ...panel,
@@ -217,7 +217,7 @@ describe("Scriptable の本体: 棒が4本以上のパネル", () => {
     expect((await renderTraining(4)).json).toContain('"size":{"width":152,"height":50}');
   });
 
-  it("大サイズの「筋トレ+食事」: 筋トレを上に。部位は横に広い2列(絵と名前を上下の真ん中、棒と「6 / 10–14」、「あと1日・3日前」)。上に期と大会", async () => {
+  it("大サイズの「筋トレ+食事」: 筋トレを上に。部位は横に広い2列(絵と名前を上下の真ん中、棒と「6 / 10–14」、「あと1日・3日前」)。期と大会の1行は2つの領域の間(筋トレの下端)", async () => {
     const meal = {
       key: "today",
       id: "meal.today",
@@ -233,29 +233,34 @@ describe("Scriptable の本体: 棒が4本以上のパネル", () => {
       buttons: ["朝", "昼", "夕", "間"].map((caption, i) => ({ icon: "sunrise.fill", label: caption, caption, subPath: `add/?slot=${i}`, path: `/meal/add/?slot=${i}` })),
     };
     const large = await renderTraining(8, "large", [meal], "筋トレ+食事");
-    for (const text of ["1,234", "2,000kcal", "朝", "胸", "増量期 134日目(60.2kg→66.8kg)", "大会まで140日(2027年5月10日)", " / 10–14"]) expect(large.html).toContain(text);
+    for (const text of ["1,234", "2,000kcal", "朝", "胸", "増量期 134日目(70.0kg→60.2kg→66.8kg)", "大会まで140日(2027年5月10日)", " / 10–14"]) expect(large.html).toContain(text);
     expect(large.html).not.toContain("記録する");
     // 「あと1日」「そろそろ」と、薄い「・3日前」(別の文字)
     expect(large.json).toContain('"text":"あと1日"');
     expect(large.json).toMatch(/"text":"・\d日前"/);
     expect(large.json).toMatch(/"text":"そろそろ"/);
-    // 筋トレが上: 期の1行 → 部位 → 食事の合計
+    // 筋トレが上: 部位 → 期の1行(間) → 食事の合計
     const at = (t: string) => large.html.indexOf(t);
-    expect(at("大会まで")).toBeLessThan(at("胸"));
-    expect(at("胸")).toBeLessThan(at("1,234"));
-    // 上の1行は、1行に入らないので「・」で2行に分ける(13pt、1行 16pt)
-    expect(large.json).toContain('"size":{"width":310,"height":32}');
+    expect(at("胸")).toBeLessThan(at("大会まで"));
+    expect(at("大会まで")).toBeLessThan(at("1,234"));
+    // 上の1行は、1行に入らないので「・」で2行に分ける(体重が3つで長いので 6.1 型の幅では 11.5pt、1行 14pt)
+    expect(large.json).toContain('"size":{"width":310,"height":28}');
     // 大サイズ(310×330): 食事は 134 + 4 = 138、筋トレは 330 - 10 - 138 = 182
     expect(large.json).toContain('"size":{"width":310,"height":182}');
     expect(large.json).toContain('"size":{"width":310,"height":138}');
-    // 部位の枠は 2列×4段: 幅 (310 - 5) / 2 = 152、高さ (182 - 32 - 5 - 5×3) / 4 = 32
-    expect(large.json).toContain('"size":{"width":152,"height":32}');
+    // 部位の枠は 2列×4段: 幅 (310 - 5) / 2 = 152、高さ (182 - 28 - 5 - 5×3) / 4 = 33
+    expect(large.json).toContain('"size":{"width":152,"height":33}');
     // 絵は人の形(描いた絵)。灰色に、部位(胸)は左の帯と同じ色
     expect(large.json).toContain('"kind":"drawing"');
     expect(large.json).toContain("fill:rgba(142,142,147,1)");
     expect(large.json).toContain("fill:rgba(247,103,7,1)");
     // 領域ごとの押し先: 筋トレの領域はホーム、部位の枠は今日の記録、食事の領域は食事の画面
     for (const path of ["/training/", "/training/go/today/?part=chest", "/meal/"]) expect(large.json).toContain(`sabu6open=${encodeURIComponent(path)}"`);
+    // 「食事+筋トレ」と逆に重ねても、期の1行は2つの領域の間(筋トレの上端)
+    const swapped = await renderTraining(8, "large", [meal], "食事+筋トレ");
+    const at2 = (t: string) => swapped.html.indexOf(t);
+    expect(at2("1,234")).toBeLessThan(at2("大会まで"));
+    expect(at2("大会まで")).toBeLessThan(at2("胸"));
     // 10 なら 2列×5段(文字は少し小さく)
     expect((await renderTraining(10, "large", [meal], "筋トレ+食事")).json).toContain('"size":{"width":152,"height":25}');
     // 中サイズでは、最初に書いた筋トレだけ(「記録する」もそのまま。期の1行と、つないだ一言は出さない)

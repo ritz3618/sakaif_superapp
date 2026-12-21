@@ -14,7 +14,7 @@ import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 import { mealPanel } from "../src/features/meal/server/widget";
 import type { DayState } from "../src/features/meal/shared/types";
-import { phaseLine, phaseWeightChange, previousOppositeRange } from "../src/features/training/shared/analysis";
+import { phaseLine, phaseWeightPath, previousRuns } from "../src/features/training/shared/analysis";
 import type { PhaseInfo } from "../src/features/training/shared/types";
 import { coreMigrations } from "../src/core/server/db/core-migrations";
 import { applyMigrations } from "../src/core/server/db/migrate";
@@ -98,43 +98,53 @@ describe("食事記録のパネルの値", () => {
 });
 
 describe("大サイズに重ねたときの上の1行(2026-12-21)", () => {
-  it("筋トレ: 期と何日目・体重の変化・大会までの日数と大会の日。大会が無ければ「大会まで −」。週目は出さない", () => {
+  it("筋トレ: 期と何日目・体重の変化(3つの期)・大会までの日数と大会の日。大会が無ければ「大会まで −」。週目は出さない", () => {
     const base: PhaseInfo = { tone: "bulk", inferred: false, start: "2026-08-16", week: 20, day: 134, contest: "2027-05-10", daysToContest: 140 };
-    const change = { from: 60.2, to: 66.8 };
-    expect(phaseLine(base, change)).toBe("増量期 134日目(60.2kg→66.8kg)・大会まで140日(2027年5月10日)");
+    const path = [70.0, 60.2, 66.8];
+    expect(phaseLine(base, path)).toBe("増量期 134日目(70.0kg→60.2kg→66.8kg)・大会まで140日(2027年5月10日)");
+    // 古い期の体重が無ければ2つ
+    expect(phaseLine(base, [60.2, 66.8])).toBe("増量期 134日目(60.2kg→66.8kg)・大会まで140日(2027年5月10日)");
     expect(phaseLine(base)).toBe("増量期 134日目・大会まで140日(2027年5月10日)");
-    expect(phaseLine({ ...base, contest: null, daysToContest: null }, change)).toBe("増量期 134日目(60.2kg→66.8kg)・大会まで −");
+    expect(phaseLine({ ...base, contest: null, daysToContest: null }, path)).toBe("増量期 134日目(70.0kg→60.2kg→66.8kg)・大会まで −");
     // 過ぎた大会は無いのと同じ
     expect(phaseLine({ ...base, contest: "2026-11-01", daysToContest: null })).toBe("増量期 134日目・大会まで −");
     // 本人の期分けが無ければ、体重からの推定
-    expect(phaseLine({ ...base, tone: "bulk", inferred: true, week: null, day: null }, change)).toBe("体重からみて増量中・大会まで140日(2027年5月10日)");
+    expect(phaseLine({ ...base, tone: "bulk", inferred: true, week: null, day: null }, path)).toBe("体重からみて増量中・大会まで140日(2027年5月10日)");
     expect(phaseLine({ ...base, tone: null, inferred: true, week: null, day: null })).toBe("大会まで140日(2027年5月10日)");
   });
 
-  it("体重の変化: 増量期は前の減量期(調整期も)のいちばん軽い体重 → 最新、減量期は前の増量期のいちばん重い体重 → 最新", () => {
+  it("体重の変化: 増量期は 前回の増量期の最大 → 直前の減量期(調整期も)の最小 → 最新。減量期はその逆", () => {
     const phases = [
+      { start: "2025-10-01", kind: "cut" as const },
       { start: "2026-01-05", kind: "bulk" as const },
       { start: "2026-04-01", kind: "cut" as const },
       { start: "2026-07-01", kind: "peak" as const },
       { start: "2026-08-16", kind: "bulk" as const },
     ];
-    // 増量期: 前は 4/1〜8/15(減量期と調整期をまとめる)
-    expect(previousOppositeRange(phases, "2026-12-21")).toEqual({ from: "2026-04-01", to: "2026-08-15", pick: "min" });
     const weights = [
+      { date: "2025-12-01", kg: 58.5 },
       { date: "2026-03-30", kg: 70.0 },
       { date: "2026-05-01", kg: 66.0 },
       { date: "2026-08-10", kg: 60.2 },
       { date: "2026-08-20", kg: 61.0 },
       { date: "2026-12-20", kg: 66.8 },
     ];
-    expect(phaseWeightChange(phases, weights, "2026-12-21")).toEqual({ from: 60.2, to: 66.8 });
-    // 減量期(5/1): 前の増量期 1/5〜3/31 のいちばん重い体重 → その日までの最新
-    expect(previousOppositeRange(phases, "2026-05-01")).toEqual({ from: "2026-01-05", to: "2026-03-31", pick: "max" });
-    expect(phaseWeightChange(phases, weights, "2026-05-01")).toEqual({ from: 70.0, to: 66.0 });
-    // 前の反対向きの期が無い・その期の体重が無い・期分けが無いときは出さない
-    expect(previousOppositeRange(phases, "2026-02-01")).toBeNull();
-    expect(phaseWeightChange(phases, weights.slice(3), "2026-12-21")).toBeNull();
-    expect(previousOppositeRange([], "2026-12-21")).toBeNull();
+    // 増量期: 直前は 4/1〜8/15(減量期と調整期をまとめる)、その前は 1/5〜3/31 の増量期
+    expect(previousRuns(phases, "2026-12-21")).toEqual([
+      { from: "2026-04-01", to: "2026-08-15", pick: "min" },
+      { from: "2026-01-05", to: "2026-03-31", pick: "max" },
+      { from: "2025-10-01", to: "2026-01-04", pick: "min" },
+    ]);
+    expect(phaseWeightPath(phases, weights, "2026-12-21")).toEqual([70.0, 60.2, 66.8]);
+    // 減量期(5/1): 前回の減量期の最小 → 直前の増量期の最大 → その日までの最新
+    expect(phaseWeightPath(phases, weights, "2026-05-01")).toEqual([58.5, 70.0, 66.0]);
+    // 古い期の体重が無ければ2つ
+    expect(phaseWeightPath(phases, weights.slice(1), "2026-05-01")).toEqual([70.0, 66.0]);
+    // 直前の期の体重が無い・前の期が無い・期分けが無いときは出さない
+    expect(phaseWeightPath(phases, weights.slice(4), "2026-12-21")).toBeNull();
+    expect(previousRuns(phases, "2025-11-01")).toEqual([]);
+    expect(phaseWeightPath(phases, weights, "2025-11-01")).toBeNull();
+    expect(previousRuns([], "2026-12-21")).toEqual([]);
   });
 });
 
