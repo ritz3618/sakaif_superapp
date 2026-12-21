@@ -415,9 +415,10 @@ function elementHtml(e: Element, mode: Mode, now: number, accessory: boolean, pa
 }
 
 /** 描いたウィジェットを、だいたいの見た目の HTML に(ロック画面は、黒っぽい背景に白で) */
-export function widgetHtml(widget: unknown, family: string, mode: Mode, now: number): string {
+export function widgetHtml(widget: unknown, family: string, mode: Mode, now: number, size?: [number, number]): string {
   const w = widget as ListWidget;
-  const [width, height] = FAMILY_SIZE[family] ?? FAMILY_SIZE.medium!;
+  // size: 画面の大きい iPhone(Pro Max など)の大きさで描くとき
+  const [width, height] = size ?? FAMILY_SIZE[family] ?? FAMILY_SIZE.medium!;
   const accessory = family.startsWith("accessory");
   const [t, l, b, r] = accessory ? [0, 0, 0, 0] : w.padding;
   // 背景の画像(さぶろー)は、見分けがつくように緑の模様と「さぶろーの画像」の文字で代わりに描く

@@ -1155,13 +1155,9 @@ export default defineFeatureServer({
     },
   },
 
-  /** iPhone のウィジェットの「食事」パネル(Parameter に「食事」。自分の今日の分。2026-12-13。server/widget.ts。歩数と消費カロリーは 2026-12-21) */
+  /** iPhone のウィジェットの「食事」パネル(Parameter に「食事」。自分の今日の分。2026-12-13。server/widget.ts) */
   async widget(ctx, now) {
-    const day = await buildDay(ctx, null, null, now);
-    // 大サイズに重ねたときの、歩数と消費カロリーの1行(2026-12-21。1日の画面の「収支」と同じ計算)
-    const person = await getPerson(ctx.db, day.personId);
-    const energy = person ? await buildEnergy(ctx.db, person, day.date, day.today, ctx.data) : null;
-    return { panels: [mealPanel(day, energy)] };
+    return { panels: [mealPanel(await buildDay(ctx, null, null, now))] };
   },
 
   /** ホームのカード: 今日の自分の残りカロリー(カードの幅に収まるよう短く) */
