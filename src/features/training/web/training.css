@@ -2008,6 +2008,27 @@
   font-size: var(--font-sm);
 }
 
+/* 大会名・大会の日・場所(2026-12-21)。名前を左にそろえ、入力は残りの幅いっぱい */
+.training-phase__contest-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.training-phase__contest-form .training-phase__contest {
+  display: grid;
+  grid-template-columns: 4.5em 1fr;
+}
+
+.training-phase__contest-form .training-phase__contest input {
+  min-width: 0;
+  width: 100%;
+}
+
+.training-phase__contest-form > button {
+  justify-self: end;
+}
+
 /* 期の色(散布図の点と凡例)。減量は青、増量は橙、調整は紫、維持は灰色、分からないは枠だけ */
 .training-tone {
   display: inline-block;

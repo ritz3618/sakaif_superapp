@@ -1,6 +1,6 @@
 /**
  * 分析と指標・フィジーク向けのサーバー側(段階6・7。2026-12-17 PR #91)。
- * - 期分け(training_prefs の kind 'phase'。key は始まる日、value は bulk / cut / peak)と、大会の日(kind 'meta'、key 'contest')
+ * - 期分け(training_prefs の kind 'phase'。key は始まる日、value は bulk / cut / peak)と、大会の日(kind 'meta'、key 'contest')・大会名('contest_name')・場所('contest_place')
  * - 分析の画面: 指標(さぶろー・今月の自己ベストの更新・週の目標の達成)、4週ごとの散布図、減量中の筋力低下
  * - 定点写真(training_photos。本人だけ)
  * - 種目ごとの推奨セット数(PR #97)
@@ -35,18 +35,24 @@ const WEIGHT_SOURCE = "meal_weight";
 export interface PhaseData {
   phases: Phase[];
   contest: string | null;
+  /** 大会名と場所(2026-12-21 ユーザー依頼。kind 'meta'、key 'contest_name' / 'contest_place') */
+  contestName: string | null;
+  contestPlace: string | null;
 }
+
+const CONTEST_KEYS = { date: "contest", name: "contest_name", place: "contest_place" } as const;
 
 export async function loadPhaseData(db: D1Database, userId: number): Promise<PhaseData> {
   const rows = await db
-    .prepare("SELECT kind, key, value FROM training_prefs WHERE user_id = ? AND (kind = 'phase' OR (kind = 'meta' AND key = 'contest'))")
+    .prepare("SELECT kind, key, value FROM training_prefs WHERE user_id = ? AND (kind = 'phase' OR (kind = 'meta' AND key IN ('contest', 'contest_name', 'contest_place')))")
     .bind(userId)
     .all<{ kind: string; key: string; value: string }>();
   const phases = rows.results
     .filter((r) => r.kind === "phase" && (r.value === "bulk" || r.value === "cut" || r.value === "peak"))
     .map((r) => ({ start: r.key, kind: r.value as PhaseKind }))
     .sort((a, b) => (a.start < b.start ? -1 : 1));
-  return { phases, contest: rows.results.find((r) => r.kind === "meta")?.value ?? null };
+  const meta = (key: string) => rows.results.find((r) => r.kind === "meta" && r.key === key)?.value || null;
+  return { phases, contest: meta(CONTEST_KEYS.date), contestName: meta(CONTEST_KEYS.name), contestPlace: meta(CONTEST_KEYS.place) };
 }
 
 export async function setPhase(ctx: FeatureRequestContext, start: string, kind: PhaseKind | null): Promise<void> {
@@ -62,17 +68,21 @@ export async function setPhase(ctx: FeatureRequestContext, start: string, kind: 
     .run();
 }
 
-export async function setContest(ctx: FeatureRequestContext, date: string | null): Promise<void> {
-  if (date === null) {
-    await ctx.db.prepare("DELETE FROM training_prefs WHERE user_id = ? AND kind = 'meta' AND key = 'contest'").bind(ctx.user.id).run();
-    return;
+/** 大会の日・大会名・場所(null か空なら消す) */
+export async function setContest(ctx: FeatureRequestContext, contest: { date: string | null; name: string | null; place: string | null }): Promise<void> {
+  for (const [field, key] of Object.entries(CONTEST_KEYS) as [keyof typeof CONTEST_KEYS, string][]) {
+    const value = contest[field];
+    if (!value) {
+      await ctx.db.prepare("DELETE FROM training_prefs WHERE user_id = ? AND kind = 'meta' AND key = ?").bind(ctx.user.id, key).run();
+      continue;
+    }
+    await ctx.db
+      .prepare(
+        "INSERT INTO training_prefs (user_id, kind, key, value, updated_at) VALUES (?, 'meta', ?, ?, ?) ON CONFLICT (user_id, kind, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+      )
+      .bind(ctx.user.id, key, value, nowIso())
+      .run();
   }
-  await ctx.db
-    .prepare(
-      "INSERT INTO training_prefs (user_id, kind, key, value, updated_at) VALUES (?, 'meta', 'contest', ?, ?) ON CONFLICT (user_id, kind, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-    )
-    .bind(ctx.user.id, date, nowIso())
-    .run();
 }
 
 /** 体重(サカミルの書き出し。日付つき、古い順) */
@@ -98,6 +108,8 @@ export function phaseInfo(pd: PhaseData, weights: readonly { date: string; kg: n
     day: own ? daysBetween(own.start, today) + 1 : null,
     contest: pd.contest,
     daysToContest: daysUntil(today, pd.contest),
+    contestName: pd.contestName,
+    contestPlace: pd.contestPlace,
   };
 }
 

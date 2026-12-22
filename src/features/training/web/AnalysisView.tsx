@@ -1,6 +1,6 @@
 /**
  * 分析の画面(段階6・7。2026-12-17 PR #91。見せ方は Claude の判断)。/training/analysis/
- * - 期分けと大会: 今の期(何週目か)と大会までの日数。期分けの追加・削除と、大会の日
+ * - 期分けと大会: 今の期(何週目か)と大会までの日数。期分けの追加・削除と、大会の日・大会名・場所(名前と場所は 2026-12-21)
  * - 指標: 今月とこれまでの負荷量(さぶろー何頭分。富士山換算は PR #92 でやめた)、今月の自己ベストの更新、週の目標の達成
  * - 減量中の筋力低下: 減量前の4週より、直近2週の推定1RM が5%以上落ちた種目
  * - どんなトレーニングで伸びるか: 4週ごとのやり方(横)と、次の4週の推定1RM の伸び(縦)の散布図。色は期(減量・増量など)
@@ -8,6 +8,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "../../../core/web/feature-api";
 import {
+  CONTEST_NAME_MAX,
+  CONTEST_PLACE_MAX,
   PHASE_KINDS,
   PHASE_LABELS,
   phaseText,
@@ -32,6 +34,8 @@ function PhasePanel({ state, onChange }: { state: AnalysisState; onChange(path: 
   const [start, setStart] = useState(state.today);
   const [kind, setKind] = useState<PhaseKind>("cut");
   const [contest, setContest] = useState(state.phase.contest ?? "");
+  const [contestName, setContestName] = useState(state.phase.contestName ?? "");
+  const [contestPlace, setContestPlace] = useState(state.phase.contestPlace ?? "");
   const now = phaseText(state.phase);
   return (
     <section className="training-panel" aria-label="期分けと大会">
@@ -40,7 +44,7 @@ function PhasePanel({ state, onChange }: { state: AnalysisState; onChange(path: 
         <strong>{now ?? "期分けなし"}</strong>
         {state.phase.daysToContest !== null && (
           <span className="training-phase__count">
-            大会まで <b>{state.phase.daysToContest}</b>日
+            {state.phase.contestName || "大会"}まで <b>{state.phase.daysToContest}</b>日
           </span>
         )}
       </div>
@@ -73,12 +77,25 @@ function PhasePanel({ state, onChange }: { state: AnalysisState; onChange(path: 
           足す
         </button>
       </div>
-      <div className="training-phase__form">
+      {/* 大会名と場所(2026-12-21 ユーザー依頼。ウィジェットの1行に「〇〇まであと140日(5月10日)@場所」と出る) */}
+      <div className="training-phase__contest-form">
+        <label className="training-phase__contest">
+          大会名
+          <input type="text" value={contestName} maxLength={CONTEST_NAME_MAX} placeholder="例: 〇〇クラシック" onChange={(e) => setContestName(e.target.value)} />
+        </label>
         <label className="training-phase__contest">
           大会の日
           <input type="date" value={contest} onChange={(e) => setContest(e.target.value)} />
         </label>
-        <button type="button" className="button--small" onClick={() => onChange("/contest", { date: contest || null })}>
+        <label className="training-phase__contest">
+          場所
+          <input type="text" value={contestPlace} maxLength={CONTEST_PLACE_MAX} placeholder="例: 〇〇市民会館" onChange={(e) => setContestPlace(e.target.value)} />
+        </label>
+        <button
+          type="button"
+          className="button--small"
+          onClick={() => onChange("/contest", { date: contest || null, name: contestName.trim() || null, place: contestPlace.trim() || null })}
+        >
           保存
         </button>
       </div>

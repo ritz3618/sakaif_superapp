@@ -30,7 +30,7 @@ import {
   setContest,
   setPhase,
 } from "./server/physique";
-import { isPhaseKind } from "./shared/analysis";
+import { CONTEST_NAME_MAX, CONTEST_PLACE_MAX, isPhaseKind } from "./shared/analysis";
 import { cancelFeatureTimer, defineFeatureServer, featureContext, jstDate, listFamilyUsers, scheduleFeatureTimer } from "../../core/server/feature-api";
 import { messages } from "./messages";
 import { CUSTOM_NAME_MAX, findBuiltinExercise, isMajorPart, isRecordMethod, parsePartKey, parseTargetOverrides, SHOWN_MAX_PER_PART, type MajorPartId } from "./shared/exercises";
@@ -231,13 +231,14 @@ export default defineFeatureServer({
       return c.json(await buildAnalysis(ctx, jstDate(new Date())));
     });
 
-    // 大会の日(空なら消す)
+    // 大会の日・大会名・場所(空なら消す。名前と場所は 2026-12-21)
     app.put("/contest", async (c) => {
       const ctx = featureContext(c);
       const b = await body(c);
-      const date = b.date === null || b.date === "" ? null : String(b.date ?? "");
+      const date = b.date === null || b.date === "" || b.date === undefined ? null : String(b.date);
       if (date !== null && !DATE.test(date)) return c.json({ error: "日付の形が違います" }, 400);
-      await setContest(ctx, date);
+      const text = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) || null : null);
+      await setContest(ctx, { date, name: text(b.name, CONTEST_NAME_MAX), place: text(b.place, CONTEST_PLACE_MAX) });
       return c.json(await buildAnalysis(ctx, jstDate(new Date())));
     });
 

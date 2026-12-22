@@ -604,16 +604,24 @@ describe("筋トレ記録", () => {
     expect(a.cut).toEqual({ start: addDays(today, -14), inferred: false });
     a = await api<AnalysisState>("/contest", "PUT", { date: addDays(today, 30) });
     expect(a.phase.daysToContest).toBe(30);
+    expect(a.phase).toMatchObject({ contestName: null, contestPlace: null });
+    // 大会名と場所(2026-12-21)。前後の空白は落とし、長すぎれば切る。空なら消す
+    a = await api<AnalysisState>("/contest", "PUT", { date: addDays(today, 30), name: "  テストカップ ", place: "架" + "空".repeat(40) });
+    expect(a.phase).toMatchObject({ daysToContest: 30, contestName: "テストカップ", contestPlace: "架" + "空".repeat(29) });
+    a = await api<AnalysisState>("/contest", "PUT", { date: null, name: "テストカップ", place: "" });
+    expect(a.phase).toMatchObject({ contest: null, daysToContest: null, contestName: "テストカップ", contestPlace: null });
+    a = await api<AnalysisState>("/contest", "PUT", { date: addDays(today, 30), name: "テストカップ", place: null });
     await expect(api("/phases", "PUT", { start: today, kind: "rest" })).rejects.toThrow("400");
 
     const home = await api<HomeState>("/home");
     expect(home.saburoKg).toBe(10);
-    expect(home.phase).toMatchObject({ tone: "cut", daysToContest: 30 });
+    expect(home.phase).toMatchObject({ tone: "cut", daysToContest: 30, contestName: "テストカップ" });
 
     a = await api<AnalysisState>("/phases", "PUT", { start: addDays(today, -14), kind: null });
     a = await api<AnalysisState>("/contest", "PUT", { date: null });
     expect(a.phases).toEqual([]);
     expect(a.phase.contest).toBeNull();
+    expect(a.phase.contestName).toBeNull();
   });
 
   it("定点写真: JPEG だけ受け付け、本人だけが見られる", async () => {

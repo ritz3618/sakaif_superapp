@@ -14,7 +14,7 @@ import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
 import { mealPanel } from "../src/features/meal/server/widget";
 import type { DayState } from "../src/features/meal/shared/types";
-import { phaseLine, phaseWeightPath, previousRuns } from "../src/features/training/shared/analysis";
+import { contestText, phaseLine, phaseWeightPath, previousRuns } from "../src/features/training/shared/analysis";
 import type { PhaseInfo } from "../src/features/training/shared/types";
 import { coreMigrations } from "../src/core/server/db/core-migrations";
 import { applyMigrations } from "../src/core/server/db/migrate";
@@ -98,19 +98,33 @@ describe("食事記録のパネルの値", () => {
 });
 
 describe("大サイズに重ねたときの上の1行(2026-12-21)", () => {
-  it("筋トレ: 期と何日目・体重の変化(3つの期)・大会までの日数と大会の日。大会が無ければ「大会まで −」。週目は出さない", () => {
-    const base: PhaseInfo = { tone: "bulk", inferred: false, start: "2026-08-16", week: 20, day: 134, contest: "2027-05-10", daysToContest: 140 };
+  it("筋トレ: 期と何日目・体重の変化(3つの期)・大会名まであと何日(月日)@場所。無いところは「大会」「-」。週目は出さない", () => {
+    const base: PhaseInfo = {
+      tone: "bulk",
+      inferred: false,
+      start: "2026-08-16",
+      week: 20,
+      day: 134,
+      contest: "2027-05-10",
+      daysToContest: 140,
+      contestName: null,
+      contestPlace: null,
+    };
     const path = [70.0, 60.2, 66.8];
-    expect(phaseLine(base, path)).toBe("増量期 134日目(70.0kg→60.2kg→66.8kg)・大会まで140日(2027年5月10日)");
+    expect(phaseLine(base, path)).toBe("増量期 134日目(70.0kg→60.2kg→66.8kg)・大会まであと140日(5月10日)@-");
+    expect(phaseLine({ ...base, contestName: "テストクラシック", contestPlace: "架空市民会館" }, path)).toBe(
+      "増量期 134日目(70.0kg→60.2kg→66.8kg)・テストクラシックまであと140日(5月10日)@架空市民会館",
+    );
     // 古い期の体重が無ければ2つ
-    expect(phaseLine(base, [60.2, 66.8])).toBe("増量期 134日目(60.2kg→66.8kg)・大会まで140日(2027年5月10日)");
-    expect(phaseLine(base)).toBe("増量期 134日目・大会まで140日(2027年5月10日)");
-    expect(phaseLine({ ...base, contest: null, daysToContest: null }, path)).toBe("増量期 134日目(70.0kg→60.2kg→66.8kg)・大会まで −");
-    // 過ぎた大会は無いのと同じ
-    expect(phaseLine({ ...base, contest: "2026-11-01", daysToContest: null })).toBe("増量期 134日目・大会まで −");
+    expect(phaseLine(base, [60.2, 66.8])).toBe("増量期 134日目(60.2kg→66.8kg)・大会まであと140日(5月10日)@-");
+    expect(phaseLine(base)).toBe("増量期 134日目・大会まであと140日(5月10日)@-");
+    // 日付が無くても、名前と場所は出す
+    expect(phaseLine({ ...base, contest: null, daysToContest: null, contestPlace: "架空市民会館" }, path)).toBe("増量期 134日目(70.0kg→60.2kg→66.8kg)・大会まであと-日(-月-日)@架空市民会館");
+    // 過ぎた大会は日付が無いのと同じ
+    expect(contestText({ ...base, contest: "2026-11-01", daysToContest: null, contestName: "テストカップ" })).toBe("テストカップまであと-日(-月-日)@-");
     // 本人の期分けが無ければ、体重からの推定
-    expect(phaseLine({ ...base, tone: "bulk", inferred: true, week: null, day: null }, path)).toBe("体重からみて増量中・大会まで140日(2027年5月10日)");
-    expect(phaseLine({ ...base, tone: null, inferred: true, week: null, day: null })).toBe("大会まで140日(2027年5月10日)");
+    expect(phaseLine({ ...base, tone: "bulk", inferred: true, week: null, day: null }, path)).toBe("体重からみて増量中・大会まであと140日(5月10日)@-");
+    expect(phaseLine({ ...base, tone: null, inferred: true, week: null, day: null })).toBe("大会まであと140日(5月10日)@-");
   });
 
   it("体重の変化: 増量期は 前回の増量期の最大 → 直前の減量期(調整期も)の最小 → 最新。減量期はその逆", () => {

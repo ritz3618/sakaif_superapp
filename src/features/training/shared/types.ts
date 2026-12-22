@@ -97,6 +97,9 @@ export interface PhaseInfo {
   day: number | null;
   contest: string | null;
   daysToContest: number | null;
+  /** 大会名と場所(設定。無ければ null。2026-12-21) */
+  contestName: string | null;
+  contestPlace: string | null;
 }
 
 /** 分析の画面(段階6・7。2026-12-17) */
