@@ -35,10 +35,12 @@
  * - 2026-12-21(ユーザー依頼): 大サイズの枠は棒をやめ、「あと何日」と「何日前」を全部の枠で同じ大きさに、間隔の目安「/ 6日毎」を添える。
  *   並びは「名前 …… 8 / 8–12」「あと2日 …… 4日前 / 6日毎」(右の2つは「いまの値 / 目安」でそろえた。Claude の判断)。
  *   上の1行の大会は、設定の大会名と場所を使い「〇〇まであと140日(5月10日)@場所」(無ければ「大会」「-」)。
+ * - 2026-12-21(ユーザー依頼): 絵は部位に少し寄せる(脚なら下半身。描き方は共通部分)。名前はほんの少し小さく。
+ *   塗りは あと2日 → あと1日 → そろそろ の順に濃く(グラデーション)、そろそろから3日たったらサンゴ色で警告(chargeLevel)。
  * - ウィジェットは、使っている本人の記録と設定だけ(家族のタブとは関係ない)。
  */
 import type { WidgetGauge, WidgetPanelValue } from "../../../core/shared/widget";
-import { chargeAlert, chargeLabel, chargeStatus, WIDGET_PARTS_AUTO, WIDGET_PARTS_MAX, type PartCharge } from "../shared/catalog";
+import { chargeAlert, chargeLabel, chargeStatus, daysLeft, WIDGET_PARTS_AUTO, WIDGET_PARTS_MAX, type PartCharge } from "../shared/catalog";
 import { majorLabel } from "../shared/exercises";
 
 export const TRAINING_PANEL_KEY = "week";
@@ -70,8 +72,37 @@ export const PART_ICONS: Record<PartCharge["major"], string> = {
   abs: "body.abs",
 };
 
-/** 塗りの色(アプリの「そろそろ」と同じ黄緑)。そろそろはこの色で塗り、あと1日は薄く重ねる */
+/** 塗りの色(アプリの「そろそろ」と同じ黄緑)。そろそろはこの色で塗り、あと1日・あと2日は薄く重ねる */
 export const ALERT_FILL = "#c6f432";
+/**
+ * そろそろになってから3日たった部位の色(2026-12-21 ユーザー依頼「赤っぽい色の背景で警告。色味は全体の調和がとれるように」)。
+ * 黄緑と同じくらい明るいサンゴ色(中の文字は黒っぽい色のまま読める。真っ赤は黄緑の横で強すぎるため。Claude の判断)
+ */
+export const OVERDUE_FILL = "#ff8a7a";
+/** そろそろになってから何日で警告にするか */
+export const OVERDUE_DAYS = 3;
+
+export type ChargeLevel = "overdue" | "due" | "soon1" | "soon2";
+
+/**
+ * 枠の塗りの段階(2026-12-21 ユーザー依頼「2日前、1日前、そろそろでグラデーション」)。
+ * あと2日 → ごく薄い黄緑、あと1日 → 薄い黄緑、そろそろ(記録なしも) → 黄緑、そろそろから3日 → サンゴ色
+ */
+export function chargeLevel(c: Pick<PartCharge, "daysSince" | "intervalDays" | "due">): ChargeLevel | null {
+  const left = daysLeft(c);
+  if (left !== null && left <= -OVERDUE_DAYS) return "overdue";
+  const alert = chargeAlert(c);
+  if (alert === "due") return "due";
+  if (alert === "soon") return "soon1";
+  return left === 2 ? "soon2" : null;
+}
+
+const LEVEL_FILL: Record<ChargeLevel, { fill: string; fillTone: "solid" | "soft" | "faint" }> = {
+  overdue: { fill: OVERDUE_FILL, fillTone: "solid" },
+  due: { fill: ALERT_FILL, fillTone: "solid" },
+  soon1: { fill: ALERT_FILL, fillTone: "soft" },
+  soon2: { fill: ALERT_FILL, fillTone: "faint" },
+};
 
 /** 枠に入る短い名前。肩は「肩・横」のように、ほかは下の部位の名前だけ(上の部位は枠線の色で分かる)。5文字まで */
 export function shortPartLabel(c: Pick<PartCharge, "major" | "subLabel">): string {
@@ -101,6 +132,7 @@ export function rankCharges(charges: readonly PartCharge[]): PartCharge[] {
 function partGauge(c: PartCharge): WidgetGauge {
   const [lo, hi] = c.weeklySets;
   const alert = chargeAlert(c);
+  const level = chargeLevel(c);
   return {
     label: shortPartLabel(c),
     value: c.sets7,
@@ -116,8 +148,8 @@ function partGauge(c: PartCharge): WidgetGauge {
     color: PART_COLORS[c.major],
     accent: PART_COLORS[c.major],
     icon: PART_ICONS[c.major],
-    fill: alert ? ALERT_FILL : null,
-    fillTone: alert === "soon" ? "soft" : alert ? "solid" : null,
+    fill: level ? LEVEL_FILL[level].fill : null,
+    fillTone: level ? LEVEL_FILL[level].fillTone : null,
     // 押すと、その日の種目の選択を、この部位の所で開く
     subPath: `go/today/?part=${c.major}`,
   };

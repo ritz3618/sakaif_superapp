@@ -1785,11 +1785,28 @@ function bodyPoints(spec, mirror) {
   return pts;
 }
 
+/**
+ * 部位ごとに寄せて描く範囲(2026-12-21 ユーザー依頼「小さくて、ぱっと見分かりにくい。部位にややズーム。脚なら下半身」)。
+ * [左, 上, 一辺](全身は 0〜100 の正方形)。肩と腕は両側が入るように、寄せ方を少し弱くする(片腕だけだと人の形に見えにくいため。Claude の判断)
+ */
+const BODY_VIEWS = {
+  chest: [24, 9, 52],
+  back: [22, 14, 56],
+  shoulders: [16, 2, 68],
+  arms: [16, 8, 68],
+  legs: [24, 52, 52],
+  abs: [26, 20, 48],
+};
+
 function bodyIcon(name, size, accent) {
-  const part = BODY_PARTS[String(name).replace(/^body\./, "")];
+  const key = String(name).replace(/^body\./, "");
+  const part = BODY_PARTS[key];
   if (!part) return null;
   const S = Math.max(1, Math.round(size * 3));
-  const u = S / 100;
+  const [vx, vy, span] = BODY_VIEWS[key] || [0, 0, 100];
+  const u = S / span;
+  const X = (x) => (x - vx) * u;
+  const Y = (y) => (y - vy) * u;
   const ctx = new DrawContext();
   ctx.size = new Size(S, S);
   ctx.opaque = false;
@@ -1798,8 +1815,8 @@ function bodyIcon(name, size, accent) {
     for (const mirror of both ? [false, true] : [false]) {
       const points = bodyPoints(spec, mirror);
       const p = new Path();
-      p.move(new Point(points[0][0] * u, points[0][1] * u));
-      for (const [x, y] of points.slice(1)) p.addLine(new Point(x * u, y * u));
+      p.move(new Point(X(points[0][0]), Y(points[0][1])));
+      for (const [x, y] of points.slice(1)) p.addLine(new Point(X(x), Y(y)));
       p.closeSubpath();
       ctx.addPath(p);
       ctx.fillPath();
@@ -1807,7 +1824,7 @@ function bodyIcon(name, size, accent) {
   };
   const grey = new Color("#8e8e93");
   ctx.setFillColor(grey);
-  ctx.fillEllipse(new Rect(43 * u, 2 * u, 14 * u, 15 * u));
+  ctx.fillEllipse(new Rect(X(43), Y(2), 14 * u, 15 * u));
   fill(BODY_SHAPES.neck, false);
   fill(BODY_SHAPES.arm);
   fill(BODY_SHAPES.leg);
@@ -1818,7 +1835,7 @@ function bodyIcon(name, size, accent) {
   if (name === "body.back") {
     // 背骨の線(後ろから見た形だと分かるように)
     ctx.setFillColor(grey);
-    ctx.fillRect(new Rect(49 * u, 22 * u, 2 * u, 36 * u));
+    ctx.fillRect(new Rect(X(49), Y(22), 2 * u, 36 * u));
   }
   return ctx.getImage();
 }
@@ -1934,7 +1951,7 @@ function renderGaugeGrid(w, panel, data, width, height, c, wide) {
       const cell = row.addStack();
       cell.size = new Size(cellW, cellH);
       if (!g) continue;
-      const solid = !!g.fill && g.fillTone !== "soft";
+      const solid = !!g.fill && g.fillTone !== "soft" && g.fillTone !== "faint";
       const text = solid ? ink : c.text;
       const sub = solid ? inkSub : c.sub;
       cell.layoutHorizontally();
@@ -1943,7 +1960,9 @@ function renderGaugeGrid(w, panel, data, width, height, c, wide) {
         ? c.chip
         : solid
           ? new Color(g.fill)
-          : Color.dynamic(new Color(g.fill, 0.42), new Color(g.fill, 0.26));
+          : g.fillTone === "faint"
+            ? Color.dynamic(new Color(g.fill, 0.2), new Color(g.fill, 0.17))
+            : Color.dynamic(new Color(g.fill, 0.45), new Color(g.fill, 0.3));
       if (g.path) cell.url = itemUrl(data, g.path);
       // 左の細い帯(同じ部位どうしで同じ色)
       const band = cell.addStack();
@@ -1986,7 +2005,7 @@ function renderSmallCell(col, g, innerW, f, ink) {
   if (g.note) {
     col.addSpacer(2);
     // 塗った枠(そろそろ・あと1日)の一言は、太く大きく
-    addLabel(col, g.note, g.fill ? Font.heavySystemFont(f(13)) : Font.semiboldSystemFont(f(12)), ink.text);
+    addLabel(col, g.note, g.fill && g.fillTone !== "faint" ? Font.heavySystemFont(f(13)) : Font.semiboldSystemFont(f(12)), ink.text);
   }
   if (g.note2 || g.goalText) {
     const bottom = col.addStack();
@@ -2004,7 +2023,7 @@ function renderSmallCell(col, g, innerW, f, ink) {
  *   1段目: 名前 …… 「8 / 8–12」(セット数 / 目安)
  *   2段目: 「あと2日」 …… 「4日前 / 6日毎」(前にやった日 / 間隔の目安)
  * 2段目の文字(あと何日・何日前)は、全部の枠で同じ大きさ。いちばん長い枠が入る大きさにする(12pt まで、9.5pt より小さくはしない)。
- * 「/ 目安」は 1.5pt 小さく。1段目の数は2段目より 3pt 大きく、名前は残りの幅と高さに入る大きさ(全部の枠で同じ。15pt まで)
+ * 「/ 目安」は 1.5pt 小さく。1段目の数は2段目より 3pt 大きく、名前は残りの幅と高さに入る大きさ(全部の枠で同じ。14pt まで)
  */
 function wideLayout(gauges, innerW, f, scale, cellH = GRID_WIDE_H) {
   const t = (n) => Math.round(n * Math.max(0.85, scale) * 2) / 2;
@@ -2036,7 +2055,8 @@ function wideLayout(gauges, innerW, f, scale, cellH = GRID_WIDE_H) {
   const countW = (p, v) => measure(p.count, v) + measure(p.goal, goal) + 2;
   const fitW = Math.min(...parts.map((p) => (p.avail - gap - countW(p, value0)) / Math.max(1, measure(p.name, 1))));
   const fitH = (cellH - 2 - lineH(status)) / 1.2;
-  const name = Math.max(11, Math.min(t(15), half(fitW), half(fitH)));
+  // 名前は 14pt まで(2026-12-21 ユーザー依頼「気持ち小さく、ほんとうに少しだけ」: 15 → 14)
+  const name = Math.max(11, Math.min(t(14), half(fitW), half(fitH)));
   const value = Math.min(value0, name);
   return { sizes: { icon, iconGap, name, value, goal, status }, cells: parts };
 }
@@ -2068,7 +2088,7 @@ function renderWideCell(body, g, cell, layout, ink) {
   const bottom = col.addStack();
   bottom.layoutHorizontally();
   bottom.bottomAlignContent();
-  if (cell.status) addLabel(bottom, cell.status, g.fill ? Font.heavySystemFont(sizes.status) : Font.semiboldSystemFont(sizes.status), ink.text);
+  if (cell.status) addLabel(bottom, cell.status, g.fill && g.fillTone !== "faint" ? Font.heavySystemFont(sizes.status) : Font.semiboldSystemFont(sizes.status), ink.text);
   bottom.addSpacer();
   if (cell.days) addLabel(bottom, cell.days, Font.mediumSystemFont(sizes.status), ink.sub);
   if (cell.daysGoal) addLabel(bottom, cell.daysGoal, Font.mediumSystemFont(sizes.goal), ink.sub);
