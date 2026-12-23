@@ -544,6 +544,20 @@
   font-weight: 700;
 }
 
+.meal-slot__totals {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.2;
+}
+
+.meal-slot__pfc {
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
 .meal-slot__kcal {
   min-width: 4.6em;
   text-align: right;
@@ -2763,4 +2777,105 @@
   width: 100%;
   box-sizing: border-box;
   font: inherit;
+}
+
+/* ざっくり記録(2026-12-23) */
+.meal-rough__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.meal-rough__counter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.meal-rough__counter-label {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-sm);
+}
+
+.meal-rough__counter-label small {
+  color: var(--muted);
+  font-size: var(--font-xs);
+}
+
+[data-feature="meal"] .meal-rough__counter button {
+  min-width: 44px;
+  min-height: 40px;
+  padding: 0;
+}
+
+.meal-rough__counter output {
+  min-width: 3em;
+  text-align: center;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-rough__name {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--font-sm);
+}
+
+.meal-rough__values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.meal-rough__value {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--font-sm);
+}
+
+.meal-rough__input {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.meal-rough__input input {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-rough__value--bad input {
+  border-color: var(--alert);
+}
+
+[data-feature="meal"] .meal-rough__reset {
+  margin-top: 8px;
+}
+
+.meal-rough__how {
+  margin-top: 12px;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.meal-rough__bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.meal-rough__summary {
+  margin: 0;
+  text-align: center;
+  font-size: var(--font-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }

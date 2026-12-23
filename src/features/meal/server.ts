@@ -95,6 +95,7 @@ import {
   getFood,
   getPerson,
   insertFood,
+  saveRoughFood,
   insertPerson,
   listHistory,
   saveGoal,
@@ -490,6 +491,18 @@ export default defineFeatureServer({
       if (typeof input === "string") return c.json({ error: input }, 400);
       const id = await insertFood(ctx.db, { ...input, kind: "manual" }, ctx.user.id);
       await linkIfBarcode(ctx, raw.barcode, id);
+      return c.json(await getFood(ctx.db, id));
+    });
+
+    // ざっくり記録(2026-12-23): 画面で見積もった名前と値の食品を作る(同じものなら同じ食品)。記録は、この食品で POST /entries
+    app.post("/foods/rough", async (c) => {
+      const ctx = featureContext(c);
+      const input = await body<Partial<Nutrients & { name: string }>>(c);
+      const name = cleanText(input.name, MAX_NAME);
+      if (!name) return c.json({ error: `名前を${MAX_NAME}文字以内で入れてください` }, 400);
+      const nutrients = nutrientsOf(input);
+      if (!nutrients) return c.json({ error: "カロリーと PFC を数字で入れてください" }, 400);
+      const id = await saveRoughFood(ctx.db, name, nutrients, ctx.user.id);
       return c.json(await getFood(ctx.db, id));
     });
 
