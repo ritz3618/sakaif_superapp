@@ -6,6 +6,7 @@ import { escapeLike, matchTier, normalizeSearch, searchGroups } from "../shared/
 import { MEXT_POPULAR } from "./mext-popular";
 import { recipePerServing } from "../shared/nutrition";
 import { isGoalTemplateId } from "../shared/goal";
+import { ROUGH_BASE_LABEL } from "../shared/rough";
 import type { GoalRecord } from "../shared/plan";
 import type { DayMode, Entry, Food, FoodKind, Goal, HistoryItem, KaloriItem, MenuGroup, Nutrients, PortionItem, Provenance, RecipeDetail, SlotId } from "../shared/types";
 
@@ -250,7 +251,7 @@ export async function searchFoods(db: D1Database, query: string, userId: number,
          (SELECT COUNT(*) FROM meal_entries e WHERE e.food_id = f.id) AS uses,
          (f.kind = 'mext' AND f.source_ref IN (${popular})) AS popular
        FROM meal_foods f
-       WHERE f.deleted_at IS NULL AND ${where}
+       WHERE f.deleted_at IS NULL AND ${where} AND f.kind <> 'rough'
          AND (f.kind <> 'kalori' OR EXISTS (SELECT 1 FROM meal_entries m WHERE m.food_id = f.id AND m.created_by = ?))
        ORDER BY uses DESC, popular DESC, length(f.name), f.id
        LIMIT ?`,
@@ -414,6 +415,25 @@ export interface FoodInput extends Nutrients {
   sourceRef?: string | null;
   sourceUrl?: string | null;
   provenance?: Provenance | null;
+}
+
+/**
+ * ざっくり記録の食品(2026-12-23)。同じ名前・同じ値なら同じ食品を使う(履歴に同じものが並ばないように)。
+ * 消してあっても、同じものなら戻して使う。
+ */
+export async function saveRoughFood(db: D1Database, name: string, nutrients: Nutrients, userId: number): Promise<number> {
+  const at = nowIso();
+  const ref = [name, nutrients.kcal, nutrients.protein, nutrients.fat, nutrients.carbs].join("|");
+  const row = await db
+    .prepare(
+      "INSERT INTO meal_foods (kind, name, brand, base_label, base_grams, kcal, protein, fat, carbs, source_ref, source_url, provenance, search_key, created_by, created_at, updated_at) " +
+        "VALUES ('rough', ?, NULL, ?, NULL, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?) " +
+        "ON CONFLICT(kind, source_ref) WHERE source_ref IS NOT NULL DO UPDATE SET updated_at = excluded.updated_at, deleted_at = NULL RETURNING id",
+    )
+    .bind(name, ROUGH_BASE_LABEL, nutrients.kcal, nutrients.protein, nutrients.fat, nutrients.carbs, ref, foodSearchKey(name, null), userId, at, at)
+    .first<{ id: number }>();
+  if (!row) throw new Error("ざっくり記録の食品を保存できませんでした");
+  return row.id;
 }
 
 export async function insertFood(db: D1Database, input: FoodInput, userId: number): Promise<number> {

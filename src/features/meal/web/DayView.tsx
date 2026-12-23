@@ -593,7 +593,13 @@ export function DayView({
                     記録
                   </button>
                 )}
-                <span className="meal-slot__kcal">{kcal(total.kcal)}kcal</span>
+                {/* カロリーの下に PFC のグラム数(帯が狭いので 1g 単位。2026-12-23 ユーザー指定) */}
+                <span className="meal-slot__totals">
+                  <span className="meal-slot__kcal">{kcal(total.kcal)}kcal</span>
+                  <span className="meal-slot__pfc">
+                    P {Math.round(total.protein)}g ・ F {Math.round(total.fat)}g ・ C {Math.round(total.carbs)}g
+                  </span>
+                </span>
               </div>
               {entries.length > 0 && (
                 <ul className="meal-items">

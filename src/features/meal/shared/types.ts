@@ -29,7 +29,8 @@ export interface Person {
   exerciseMets: number | null;
 }
 
-export type FoodKind = "mext" | "kalori" | "off" | "manual" | "photo" | "menu" | "recipe";
+/** rough はざっくり記録(2026-12-23)。検索・マイメニューには出さず、履歴にだけ出る */
+export type FoodKind = "mext" | "kalori" | "off" | "manual" | "photo" | "menu" | "recipe" | "rough";
 /**
  * kalori の出どころ。official はチェーンの公表値、brand は事業者が kalori に登録した公式の値、
  * estimate は AI 推定、mixed は項目ごとに公式と推定が混ざったもの(estimate と mixed は、推定と分かる表示が要る)

@@ -56,6 +56,7 @@ export const KIND_LABELS: Record<FoodKind, string> = {
   photo: "栄養成分表示の写真",
   menu: "マイメニュー",
   recipe: "レシピ",
+  rough: "ざっくり記録(目安)",
 };
 
 /** 「1食(30g)」 */

@@ -46,6 +46,7 @@ import { dayHref } from "./DayView";
 import { FoodForm } from "./FoodForm";
 import { FoodRow, AddButton, type AddState } from "./FoodRow";
 import { MyMenuTab } from "./MyMenu";
+import { RoughRecord } from "./RoughRecord";
 import { baseText, errorText, grams, kcal, KIND_LABELS, loadCache, queryId, queryParam, saveCache, shortDate, slotForNow, todayJst } from "./format";
 import { BarcodeScanner, barcodeMode, usePhotoBarcode } from "./BarcodeScanner";
 import { OffConfirm } from "./OffConfirm";
@@ -54,14 +55,16 @@ import { amountText, RatioPicker } from "./RatioPicker";
 import { isEstimate, OffSourceLine, PROVENANCE_LABELS, SourceNote } from "./SourceNote";
 
 type Picked = { type: "food"; food: Food } | { type: "kalori"; item: KaloriItem };
-type Tab = "search" | "history" | "my";
+/** rough はざっくり記録(2026-12-23)。探す欄は出さない */
+type Tab = "search" | "history" | "my" | "rough";
+type SearchTab = Exclude<Tab, "rough">;
 
-const SEARCH_PLACEHOLDERS: Record<Tab, string> = {
+const SEARCH_PLACEHOLDERS: Record<SearchTab, string> = {
   my: "マイメニューから探す",
   history: "履歴から探す(例: ごはん)",
   search: "食品名で探す(例: ごはん、サラダチキン)",
 };
-const SEARCH_LABELS: Record<Tab, string> = { my: "マイメニューから探す", history: "履歴から探す", search: "食品名で探す" };
+const SEARCH_LABELS: Record<SearchTab, string> = { my: "マイメニューから探す", history: "履歴から探す", search: "食品名で探す" };
 
 /** 読んだバーコード1つ(探している間は foods が null) */
 interface Scan {
@@ -193,6 +196,7 @@ export function AddFood({
     const asked = queryParam("tab");
     if (!picker && asked === "my") return "my";
     if (asked === "search") return "search";
+    if (!picker && asked === "rough") return "rough";
     // 初めは履歴(カロミルと同じ)。履歴の無い開き方(材料を選ぶ部品で人がいない)は検索
     return personId ? "history" : "search";
   });
@@ -595,6 +599,34 @@ export function AddFood({
   };
   const canQuickAdd = !picker && !!personId;
 
+  /**
+   * ざっくり記録(2026-12-23): 目安の値の食品を作って(同じものなら同じ食品)、選んでいる人に 100% で記録する。
+   * 記録した食品は履歴に出るので、次からは履歴の「＋」で同じものを記録でき、✓ をもう一度押すと取り消せる
+   */
+  const recordRough = async (name: string, nutrients: Nutrients): Promise<boolean> => {
+    if (!personId || noOneChosen) return false;
+    setError(null);
+    try {
+      const food = (await (await apiFetch("/foods/rough", { method: "POST", body: JSON.stringify({ name, ...nutrients }) })).json()) as Food;
+      const portions = portionsOf(choice, people, 100);
+      const view = portions.some((p) => p.personId === personId) || portions.length === 0 ? personId : portions[0]!.personId;
+      const response = await apiFetch("/entries", {
+        method: "POST",
+        body: JSON.stringify({ personId: view, date, slot, ratio: 100, foodId: food.id, ...(portions.length > 0 ? { people: portions } : {}) }),
+      });
+      const next = (await response.json()) as RecordResult;
+      if (view === personId) onAdded?.(next);
+      const ids = portions.map((p) => p.personId);
+      rememberPeople(ids);
+      markAdded(`f${food.id}`, next.created);
+      showToast(`${name}を${slotName}に記録しました${whoText(ids)}`);
+      return true;
+    } catch (e) {
+      setError(errorText(e));
+      return false;
+    }
+  };
+
   /** メニューグループの「＋」: 中身を全部、それぞれの量ですぐ記録して、この画面に残る */
   const quickAddGroup = async (g: MenuGroup) => {
     const key = `g${g.id}`;
@@ -979,9 +1011,10 @@ export function AddFood({
             ["my", "マイメニュー"],
             ["history", "履歴"],
             ["search", "検索"],
+            ["rough", "ざっくり"],
           ] as const
         )
-          .filter(([id]) => id !== "history" || personId)
+          .filter(([id]) => (id !== "history" || personId) && (id !== "rough" || (!picker && personId)))
           .map(([id, label]) => (
           <button
             key={id}
@@ -996,7 +1029,7 @@ export function AddFood({
       </nav>
 
       {/* 探す欄は3つのタブで共通。タブを切り替えても、入れた語は残る(2026-12-11 ユーザー指定) */}
-      {!(tab === "search" && manual) && (
+      {tab !== "rough" && !(tab === "search" && manual) && (
         <div className="meal-search-row">
           <input
             type="search"
@@ -1018,6 +1051,14 @@ export function AddFood({
           </button>
           {photoBarcode.element}
         </div>
+      )}
+
+      {tab === "rough" && (
+        <RoughRecord
+          recordLabel={`${shortDate(date)}の${slotName}に記録する${quickPeople.length > 1 ? `(${quickPeople.length}人)` : ""}`}
+          disabled={noOneChosen}
+          onRecord={recordRough}
+        />
       )}
 
       {tab === "my" && (
