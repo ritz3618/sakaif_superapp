@@ -98,9 +98,9 @@ export interface WidgetGauge {
   fill?: string | null;
   /**
    * 塗り方。solid: その色で塗り、中の文字と棒はライト・ダークどちらでも黒っぽい色(明るい色で塗る前提)。
-   * soft: 薄く重ね、文字はふつうの色。無ければ solid
+   * soft: 薄く重ね、文字はふつうの色。faint: soft よりさらに薄く(2026-12-21。あと2日 → あと1日 → そろそろの濃さの段)。無ければ solid
    */
-  fillTone?: "solid" | "soft" | null;
+  fillTone?: "solid" | "soft" | "faint" | null;
 }
 
 /** パネルのボタン(押すと、機能の中の画面を開く) */
