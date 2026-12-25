@@ -36,7 +36,9 @@
  *   並びは「名前 …… 8 / 8–12」「あと2日 …… 4日前 / 6日毎」(右の2つは「いまの値 / 目安」でそろえた。Claude の判断)。
  *   上の1行の大会は、設定の大会名と場所を使い「〇〇まであと140日(5月10日)@場所」(無ければ「大会」「-」)。
  * - 2026-12-21(ユーザー依頼): 絵は部位に少し寄せる(脚なら下半身。描き方は共通部分)。名前はほんの少し小さく。
- *   塗りは あと2日 → あと1日 → そろそろ の順に濃く(グラデーション)、そろそろから3日たったらサンゴ色で警告(chargeLevel)。
+ *   塗りは あと2日 → あと1日 → そろそろ の順に濃く(グラデーション。chargeLevel)。
+ * - 2026-12-23(ユーザー決定): サンゴ色の警告はやめた。肩の絵はもう少し寄せる(頭は見える)。
+ *   腕の絵は上腕だけを塗る(二頭・三頭で前腕まで色が入っていた)。前腕の部位は前腕を塗る(body.forearm。Claude の判断)。
  * - ウィジェットは、使っている本人の記録と設定だけ(家族のタブとは関係ない)。
  */
 import type { WidgetGauge, WidgetPanelValue } from "../../../core/shared/widget";
@@ -74,23 +76,15 @@ export const PART_ICONS: Record<PartCharge["major"], string> = {
 
 /** 塗りの色(アプリの「そろそろ」と同じ黄緑)。そろそろはこの色で塗り、あと1日・あと2日は薄く重ねる */
 export const ALERT_FILL = "#c6f432";
-/**
- * そろそろになってから3日たった部位の色(2026-12-21 ユーザー依頼「赤っぽい色の背景で警告。色味は全体の調和がとれるように」)。
- * 黄緑と同じくらい明るいサンゴ色(中の文字は黒っぽい色のまま読める。真っ赤は黄緑の横で強すぎるため。Claude の判断)
- */
-export const OVERDUE_FILL = "#ff8a7a";
-/** そろそろになってから何日で警告にするか */
-export const OVERDUE_DAYS = 3;
-
-export type ChargeLevel = "overdue" | "due" | "soon1" | "soon2";
+export type ChargeLevel = "due" | "soon1" | "soon2";
 
 /**
  * 枠の塗りの段階(2026-12-21 ユーザー依頼「2日前、1日前、そろそろでグラデーション」)。
- * あと2日 → ごく薄い黄緑、あと1日 → 薄い黄緑、そろそろ(記録なしも) → 黄緑、そろそろから3日 → サンゴ色
+ * あと2日 → ごく薄い黄緑、あと1日 → 薄い黄緑、そろそろ(記録なしも) → 黄緑。
+ * そろそろから3日たったらサンゴ色で警告、は 2026-12-23 にやめた(ユーザー決定「やっぱりなし。2日、1日、そろそろが分かれば大丈夫」)
  */
 export function chargeLevel(c: Pick<PartCharge, "daysSince" | "intervalDays" | "due">): ChargeLevel | null {
   const left = daysLeft(c);
-  if (left !== null && left <= -OVERDUE_DAYS) return "overdue";
   const alert = chargeAlert(c);
   if (alert === "due") return "due";
   if (alert === "soon") return "soon1";
@@ -98,7 +92,6 @@ export function chargeLevel(c: Pick<PartCharge, "daysSince" | "intervalDays" | "
 }
 
 const LEVEL_FILL: Record<ChargeLevel, { fill: string; fillTone: "solid" | "soft" | "faint" }> = {
-  overdue: { fill: OVERDUE_FILL, fillTone: "solid" },
   due: { fill: ALERT_FILL, fillTone: "solid" },
   soon1: { fill: ALERT_FILL, fillTone: "soft" },
   soon2: { fill: ALERT_FILL, fillTone: "faint" },
@@ -147,7 +140,7 @@ function partGauge(c: PartCharge): WidgetGauge {
     tone: alert === "due" ? "warn" : c.sets7 >= lo && lo > 0 ? "ok" : "normal",
     color: PART_COLORS[c.major],
     accent: PART_COLORS[c.major],
-    icon: PART_ICONS[c.major],
+    icon: c.key === "forearm" ? "body.forearm" : PART_ICONS[c.major],
     fill: level ? LEVEL_FILL[level].fill : null,
     fillTone: level ? LEVEL_FILL[level].fillTone : null,
     // 押すと、その日の種目の選択を、この部位の所で開く

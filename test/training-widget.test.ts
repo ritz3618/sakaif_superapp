@@ -14,7 +14,7 @@ import { generateWidgetKey, type WidgetResponse } from "../src/core/shared/widge
 import { features } from "../src/features/registry";
 import { featureMigrations } from "../src/features/registry.migrations";
 import { featureServers } from "../src/features/registry.server";
-import { ALERT_FILL, chargeLevel, OVERDUE_DAYS, OVERDUE_FILL, rankCharges, shortPartLabel, trainingPanel, widgetCharges } from "../src/features/training/server/widget";
+import { ALERT_FILL, chargeLevel, rankCharges, shortPartLabel, trainingPanel, widgetCharges } from "../src/features/training/server/widget";
 import { chargeAlert, chargeStatus, type PartCharge } from "../src/features/training/shared/catalog";
 import { createFakeD1 } from "./helpers/fake-d1";
 import { runWidgetScript, widgetHtml } from "./helpers/scriptable-mock";
@@ -60,17 +60,17 @@ describe("筋トレのパネルの値", () => {
     const [g0, , g2, g3, g4, , g6] = panel.gauges;
     expect(g3!.accent).toBe(g4!.accent);
     expect(g0!.accent).not.toBe(g3!.accent);
-    // 塗りは あと2日(ごく薄い)→ あと1日(薄い)→ そろそろ(黄緑)、そろそろから3日でサンゴ色(2026-12-21 ユーザー依頼)
+    // 塗りは あと2日(ごく薄い)→ あと1日(薄い)→ そろそろ(黄緑)(2026-12-21 ユーザー依頼。サンゴ色の警告は 2026-12-23 にやめた)
     expect(panel.gauges.map((g) => [g.fill ?? null, g.fillTone ?? null])).toEqual([
       [null, null],
       [ALERT_FILL, "faint"],
-      [OVERDUE_FILL, "solid"],
+      [ALERT_FILL, "solid"],
       [ALERT_FILL, "solid"],
       [ALERT_FILL, "soft"],
       [null, null],
       [ALERT_FILL, "solid"],
     ]);
-    expect(g2!.fill).not.toBe(g6!.fill);
+    expect(g2!.fill).toBe(g6!.fill);
     expect(g2!.tone).toBe("warn");
     // 間隔の目安(大サイズの「4日前 / 6日毎」の右側。2026-12-21)
     expect(g0!.note2Goal).toMatch(/^\d+日毎$/);
@@ -88,10 +88,15 @@ describe("筋トレのパネルの値", () => {
     expect(empty.message).toContain("部位の目標");
   });
 
-  it("塗りの段階: あと2日 → あと1日 → そろそろ(記録なしも)、そろそろから3日で警告(2026-12-21)", () => {
+  it("塗りの段階: あと2日 → あと1日 → そろそろ(記録なしも。どれだけ過ぎても同じ。2026-12-23)", () => {
     const at = (daysSince: number | null) => chargeLevel({ intervalDays: 4, daysSince, due: daysSince === null || daysSince >= 4 });
-    expect([at(1), at(2), at(3), at(4), at(6), at(7), at(30), at(null)]).toEqual([null, "soon2", "soon1", "due", "due", "overdue", "overdue", "due"]);
-    expect(OVERDUE_DAYS).toBe(3);
+    expect([at(1), at(2), at(3), at(4), at(6), at(7), at(30), at(null)]).toEqual([null, "soon2", "soon1", "due", "due", "due", "due", "due"]);
+  });
+
+  it("絵: 腕は上腕(二頭・三頭)、前腕の部位は前腕(2026-12-23)", () => {
+    const forearm = charge({ key: "forearm", major: "arms", subLabel: "前腕" });
+    const triceps = charge({ key: "triceps", major: "arms", subLabel: "三頭" });
+    expect(trainingPanel({ charges: [forearm, triceps], trainedToday: false, widgetParts: ["forearm", "triceps"] }).gauges.map((g) => g.icon)).toEqual(["body.forearm", "body.arms"]);
   });
 
   it("状況の一言と目立たせ方: 記録なし・そろそろ(due)、あと1日(soon)、あと2日以上は無し", () => {
