@@ -65,7 +65,7 @@ export interface WidgetGauge {
   /**
    * 小さな枠の名前の前の絵(2026-12-20)。大サイズにパネルを重ねたときだけ出す(中サイズは場所が無い)。
    * SF Symbols の名前か、「body.<部位>」(人の形に、その部位を accent の色で塗った絵。iPhone 側で描く。2026-12-21)。
-   * 部位は chest(胸)・back(背中)・shoulders(肩)・arms(腕)・legs(脚)・abs(腹)
+   * 部位は chest(胸)・back(背中)・shoulders(肩)・arms(上腕)・forearm(前腕)・legs(脚)・abs(腹)
    */
   icon?: string | null;
   /**
