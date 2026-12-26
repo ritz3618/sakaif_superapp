@@ -86,6 +86,9 @@ export function goalBadge(state: DayState): string | null {
   if (state.dayMode?.mode === "cheat") return "チートデイ";
   if (state.dayMode?.mode === "free") return "切れ食い";
   if (state.goalSource === "weekday") return `${WEEKDAY_LABELS[weekdayOf(state.date)]}曜日の目標`;
+  // 維持モードは日ごとに目標が変わるので、そうと分かるように(2026-12-26)
+  if (state.base?.mode === "maintain") return "維持モード(その日の消費)";
+  if (state.base?.mode === "diet") return "ダイエットモード";
   return null;
 }
 

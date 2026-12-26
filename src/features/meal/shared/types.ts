@@ -1,6 +1,7 @@
 /** 食事記録の画面とサーバーで共通の型(引き継ぎメモ 13 節) */
 import type { BaseEstimate } from "./energy";
 import type { GoalTemplateId } from "./goal";
+import type { PfcRule } from "./goal-modes";
 import type { ActivityLevel } from "./activity";
 import type { HealthIntakeDay } from "./health";
 
@@ -84,20 +85,28 @@ export interface EntryDetail extends Entry {
   people: Person[];
 }
 
-export type GoalMode = "free" | "pro";
+/**
+ * free = 自由に設定、pro = テンプレート(2026-12-26 に「プロモード」から名前を変えた。保存する値は pro のまま)、
+ * maintain = 維持モード(その日の消費の推定が目標)、diet = ダイエットモード(目標体重と日付から逆算)。shared/goal-modes.ts
+ */
+export type GoalMode = "free" | "pro" | "maintain" | "diet";
 
 /** 目標(人ごと) */
 export interface Goal extends Nutrients {
   personId: number;
   effectiveFrom: string;
   mode: GoalMode;
-  /** プロモードで選んだテンプレート(自由に設定するモードでは null。手順6) */
+  /** テンプレート(旧プロモード)で選んだテンプレート(ほかのモードでは null。手順6) */
   template?: GoalTemplateId | null;
   weight: number | null;
   bodyFatTarget: number | null;
   proteinPerKg: number | null;
   /** 目標体重(第二段階の体重予測に使う。共通の目標だけが持つ) */
   targetWeight?: number | null;
+  /** ダイエットモードの「いつまでに」(YYYY-MM-DD) */
+  targetDate?: string | null;
+  /** 維持・ダイエットモードの PFC の決め方 */
+  pfcRule?: PfcRule | null;
   /** -1 は全曜日共通、0(日)〜6(土)は曜日別(第二段階)。省略は共通 */
   weekday?: number;
 }

@@ -6,8 +6,9 @@ import { MEXT_POPULAR } from "./mext-popular";
 import { recipePerServing } from "../shared/nutrition";
 import { isGoalTemplateId } from "../shared/goal";
 import { ROUGH_BASE_LABEL } from "../shared/rough";
+import { parsePfcRule } from "../shared/goal-modes";
 import type { GoalRecord } from "../shared/plan";
-import type { DayMode, Entry, Food, FoodKind, Goal, HistoryItem, KaloriItem, MenuGroup, Nutrients, PortionItem, Provenance, RecipeDetail, SlotId } from "../shared/types";
+import type { DayMode, Entry, Food, FoodKind, Goal, GoalMode, HistoryItem, KaloriItem, MenuGroup, Nutrients, PortionItem, Provenance, RecipeDetail, SlotId } from "../shared/types";
 
 const nowIso = () => new Date().toISOString();
 
@@ -711,21 +712,28 @@ interface GoalRow {
   weight: number | null;
   body_fat_target: number | null;
   protein_per_kg: number | null;
+  target_date: string | null;
+  pfc_rule: string | null;
   kcal: number;
   protein: number;
   fat: number;
   carbs: number;
 }
 
-const GOAL_COLUMNS = "person_id, weekday, effective_from, mode, template, weight, body_fat_target, protein_per_kg, target_weight, kcal, protein, fat, carbs";
+const GOAL_COLUMNS =
+  "person_id, weekday, effective_from, mode, template, weight, body_fat_target, protein_per_kg, target_weight, target_date, pfc_rule, kcal, protein, fat, carbs";
+
+const toGoalMode = (mode: string): GoalMode => (mode === "pro" || mode === "maintain" || mode === "diet" ? mode : "free");
 
 const toGoal = (r: GoalRow): Goal => ({
   personId: r.person_id,
   effectiveFrom: r.effective_from,
-  mode: r.mode === "pro" ? "pro" : "free",
+  mode: toGoalMode(r.mode),
   template: isGoalTemplateId(r.template) ? r.template : null,
   weekday: r.weekday,
   targetWeight: r.target_weight,
+  targetDate: r.target_date,
+  pfcRule: parsePfcRule(r.pfc_rule),
   weight: r.weight,
   bodyFatTarget: r.body_fat_target,
   proteinPerKg: r.protein_per_kg,
@@ -765,11 +773,11 @@ const INHERIT_MODE = "common";
 export async function saveGoal(db: D1Database, goal: Goal, userId: number): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO meal_goals (person_id, weekday, effective_from, mode, template, weight, body_fat_target, protein_per_kg, target_weight, kcal, protein, fat, carbs, updated_by, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO meal_goals (person_id, weekday, effective_from, mode, template, weight, body_fat_target, protein_per_kg, target_weight, target_date, pfc_rule, kcal, protein, fat, carbs, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(person_id, weekday, effective_from) DO UPDATE SET
          mode = excluded.mode, template = excluded.template, weight = excluded.weight, body_fat_target = excluded.body_fat_target, protein_per_kg = excluded.protein_per_kg,
-         target_weight = excluded.target_weight, kcal = excluded.kcal, protein = excluded.protein, fat = excluded.fat, carbs = excluded.carbs,
+         target_weight = excluded.target_weight, target_date = excluded.target_date, pfc_rule = excluded.pfc_rule, kcal = excluded.kcal, protein = excluded.protein, fat = excluded.fat, carbs = excluded.carbs,
          updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     )
     .bind(
@@ -782,6 +790,8 @@ export async function saveGoal(db: D1Database, goal: Goal, userId: number): Prom
       goal.bodyFatTarget,
       goal.proteinPerKg,
       goal.targetWeight ?? null,
+      goal.targetDate ?? null,
+      goal.pfcRule ? JSON.stringify(goal.pfcRule) : null,
       goal.kcal,
       goal.protein,
       goal.fat,
@@ -798,7 +808,7 @@ export async function resetWeekdayGoal(db: D1Database, personId: number, weekday
     .prepare(
       `INSERT INTO meal_goals (person_id, weekday, effective_from, mode, kcal, protein, fat, carbs, updated_by, updated_at)
        VALUES (?, ?, ?, ?, 0, 0, 0, 0, ?, ?)
-       ON CONFLICT(person_id, weekday, effective_from) DO UPDATE SET mode = excluded.mode, template = NULL,
+       ON CONFLICT(person_id, weekday, effective_from) DO UPDATE SET mode = excluded.mode, template = NULL, target_date = NULL, pfc_rule = NULL,
          kcal = 0, protein = 0, fat = 0, carbs = 0, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     )
     .bind(personId, weekday, from, INHERIT_MODE, userId, nowIso())

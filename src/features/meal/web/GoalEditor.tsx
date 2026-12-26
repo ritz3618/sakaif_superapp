@@ -1,7 +1,8 @@
 /**
  * 目標の設定(/<機能ID>/goal/?person=。13-5)。
  * - 自由に設定: 体重 × 倍率でタンパク質を入れる(既定 2 倍)、残りのカロリーを炭水化物にする、の手助けを付ける。
- * - プロモード(手順6): テンプレート(減量・ゆるめの減量・維持)を選び、カロリーを入れると P・F・C が決まる。
+ * - テンプレート(手順6。2026-12-26 に「プロモード」から名前を変えた): テンプレート(減量・ゆるめの減量・維持)を選び、カロリーを入れると P・F・C が決まる。
+ * - 維持モード・ダイエットモード(2026-12-26。共通の目標だけ): GoalModes.tsx。カロリーは自動で、PFC は決め方から出す。
  * - 脂質がカロリーの 20% を下回ると注意を出す(保存はできる。基準は shared/goal.ts)。
  * - 体重は「今の体重」。体重の記録があれば、いちばん新しい値を自動で入れる(ユーザー決定 2026-12-05)。
  * 保存した目標は、今日から有効(過去の日は、その日に有効だった目標で判定する)。
@@ -28,9 +29,12 @@ import {
   type GoalTemplateId,
 } from "../shared/goal";
 import { WEEKDAY_LABELS } from "../shared/plan";
-import type { BodyProfile, Goal, GoalMode, WeightRecord } from "../shared/types";
+import { applyPfcRule, DEFAULT_PFC_RULES, isPfcRule, ruleNeedsWeight, ruleText, type PfcRule } from "../shared/goal-modes";
+import { addDays } from "../shared/analysis";
+import type { BodyProfile, EnergyState, Goal, GoalMode, WeightRecord } from "../shared/types";
 import { BodyEditor } from "./BodyEditor";
-import { errorText, kcal, queryId, queryParam } from "./format";
+import { errorText, grams, kcal, queryId, queryParam, todayJst } from "./format";
+import { DietInfo, dietPlanOf, maintainKcalOf, MaintainInfo, PfcRuleEditor } from "./GoalModes";
 
 type Draft = Record<"weight" | "bodyFatTarget" | "targetWeight" | "kcal" | "protein" | "fat" | "carbs", string>;
 
@@ -62,11 +66,21 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
   /** -1 = 共通、0〜6 = 曜日別 */
   const [weekday, setWeekday] = useState(-1);
   const [notice, setNotice] = useState<string | null>(null);
+  // 維持・ダイエットモード(2026-12-26)
+  const today = todayJst();
+  const [rule, setRule] = useState<PfcRule>(DEFAULT_PFC_RULES.maintain);
+  const [targetDate, setTargetDate] = useState(() => addDays(today, 90));
+  const [energy, setEnergy] = useState<EnergyState | null>(null);
 
   /** 共通か曜日の目標を、入力欄に入れる(曜日に自分の値が無ければ、共通の値から始める) */
   const fill = (res: GoalResponse, day: number) => {
     const goal = (day >= 0 ? res.weekdays[day] : null) ?? res.goal;
-    setMode(goal?.mode === "pro" ? "pro" : "free");
+    // 曜日別には、維持・ダイエットモードは無い(共通が維持・ダイエットなら、その保存した値から自由に設定で始める)
+    const saved = goal?.mode ?? "free";
+    setMode(day >= 0 && (saved === "maintain" || saved === "diet") ? "free" : saved);
+    if (goal?.pfcRule) setRule(goal.pfcRule);
+    else if (saved === "diet" || saved === "maintain") setRule(DEFAULT_PFC_RULES[saved]);
+    if (goal?.targetDate) setTargetDate(goal.targetDate);
     if (goal?.template) setTemplate(goal.template);
     if (goal?.proteinPerKg) setPerKgText(String(goal.proteinPerKg));
     setDraft({
@@ -93,6 +107,23 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
     }
   };
 
+  // 維持・ダイエットモードの計算に使う、今日の消費の推定と維持カロリー
+  useEffect(() => {
+    if (!personId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await apiFetch(`/energy?person=${personId}&date=${today}`);
+        if (!cancelled) setEnergy((await response.json()) as EnergyState);
+      } catch {
+        // 読めなければ、維持・ダイエットモードは「出せません」と出す
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiFetch, personId, today]);
+
   useEffect(() => {
     if (!personId) return;
     void load(-1);
@@ -117,6 +148,14 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
   const proResult = mode === "pro" && proReady ? applyTemplate(chosen, target, weight) : null;
   const perKg = toNumber(perKgText);
   const perKgValid = perKg !== null && Number.isFinite(perKg) && perKg >= PROTEIN_PER_KG_MIN && perKg <= PROTEIN_PER_KG_MAX;
+
+  // 維持・ダイエットモード: カロリーは自動、PFC は決め方から
+  const dynamic = mode === "maintain" || mode === "diet";
+  const plan = dietPlanOf(energy, { today, targetDate, weight, targetWeight: toNumber(draft.targetWeight) });
+  const dynamicKcal = mode === "maintain" ? maintainKcalOf(energy) : mode === "diet" && plan.status === "ok" ? plan.kcal : null;
+  const ruleReady = isPfcRule(rule) && (!ruleNeedsWeight(rule) || !!weight);
+  const dynamicPfc = dynamic && dynamicKcal !== null && dynamicKcal > 0 && ruleReady ? applyPfcRule(rule, dynamicKcal, weight) : null;
+  const canSave = dynamic ? !!dynamicPfc : !!target;
 
   /** プロモード: テンプレートとカロリー・体重から P・F・C を入れる */
   const applyPro = (next: { template?: GoalTemplateId; kcal?: string; weight?: string }) => {
@@ -165,11 +204,11 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
           template: mode === "pro" ? template : null,
           weight,
           bodyFatTarget: weekday === -1 ? toNumber(draft.bodyFatTarget) : (data?.goal?.bodyFatTarget ?? null),
-          proteinPerKg: mode === "pro" ? chosen.proteinPerKg : perKgValid ? perKg : null,
-          kcal: target,
-          protein: p,
-          fat: f,
-          carbs: c,
+          proteinPerKg: mode === "pro" ? chosen.proteinPerKg : mode === "free" && perKgValid ? perKg : null,
+          // 維持モードのカロリーは、今日の値(日ごとの推定が出せない日に使う)
+          ...(dynamic && dynamicPfc
+            ? { kcal: dynamicKcal, protein: dynamicPfc.protein, fat: dynamicPfc.fat, carbs: dynamicPfc.carbs, pfcRule: rule, targetDate: mode === "diet" ? targetDate : null }
+            : { kcal: target, protein: p, fat: f, carbs: c }),
         }),
       });
       navigate(back);
@@ -224,9 +263,13 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
           {(
             [
               ["free", "自由に設定"],
-              ["pro", "プロモード"],
+              ["pro", "テンプレート"],
+              ["maintain", "維持"],
+              ["diet", "ダイエット"],
             ] as const
-          ).map(([id, label]) => (
+          )
+            .filter(([id]) => weekday === -1 || id === "free" || id === "pro")
+            .map(([id, label]) => (
             <button
               key={id}
               type="button"
@@ -236,6 +279,8 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
               onClick={() => {
                 setMode(id);
                 if (id === "pro") applyPro({});
+                // 維持・ダイエットに切り替えたら、保存してある決め方が無ければ、そのモードの初めの値
+                if ((id === "maintain" || id === "diet") && !(data?.goal?.mode === id && data.goal.pfcRule)) setRule(DEFAULT_PFC_RULES[id]);
               }}
             >
               {label}
@@ -276,6 +321,29 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
             </span>
           </label>
         )}
+        {mode === "maintain" && <MaintainInfo energy={energy} />}
+        {mode === "diet" && <DietInfo energy={energy} today={today} targetDate={targetDate} onTargetDate={setTargetDate} plan={plan} />}
+        {dynamic && (
+          <>
+            <h3 className="meal-label">PFC の決め方</h3>
+            <PfcRuleEditor rule={rule} weight={weight} onChange={setRule} />
+            {dynamicPfc ? (
+              <p className="meal-goal-mode__result">
+                {mode === "maintain" ? "今日の目標" : "1日の目標"}: {kcal(dynamicKcal ?? 0)} kcal ・ P {grams(dynamicPfc.protein)}g ・ F {grams(dynamicPfc.fat)}g ・ C{" "}
+                {grams(dynamicPfc.carbs)}g({ruleText(rule)})
+              </p>
+            ) : null}
+            {dynamicPfc && dynamicPfc.shortKcal > 0 && (
+              <p className="message message--error">たんぱく質と脂質だけでカロリーを {kcal(dynamicPfc.shortKcal)} kcal 超えます。決め方を見直してください。</p>
+            )}
+            {dynamicPfc && dynamicKcal !== null && isFatBelowMin(dynamicPfc.fat, dynamicKcal) && (
+              <p className="meal-warning" role="status">
+                脂質がカロリーの {FAT_MIN_PERCENT}% を下回っています({FAT_SOURCE}の目標量は {FAT_MIN_PERCENT}〜{FAT_MAX_PERCENT}%)。このままでも保存できます。
+              </p>
+            )}
+          </>
+        )}
+        {!dynamic && (
         <label className="meal-field">
           <span>基準摂取カロリー</span>
           <span className="meal-field__unit">
@@ -288,6 +356,7 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
             kcal
           </span>
         </label>
+        )}
 
         {mode === "pro" && (
           <>
@@ -327,6 +396,8 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
           </>
         )}
 
+        {!dynamic && (
+          <>
         <h3 className="meal-label">PFC</h3>
         {mode === "free" && (
           <div className="meal-field-row">
@@ -403,9 +474,11 @@ export function GoalEditor({ apiFetch, featureId }: Pick<FeatureScreenProps, "ap
             )。このままでも保存できます。
           </p>
         )}
+          </>
+        )}
         {error && <p className="message message--error">{error}</p>}
         <div className="buttons">
-          <button type="button" disabled={busy || !target} onClick={() => void save()}>
+          <button type="button" disabled={busy || !canSave} onClick={() => void save()}>
             {weekday === -1 ? "保存" : `${WEEKDAY_LABELS[weekday]}曜日の目標として保存`}
           </button>
         </div>
