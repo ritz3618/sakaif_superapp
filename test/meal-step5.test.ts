@@ -201,6 +201,35 @@ describe("家族の分をまとめて記録する(13-15)", () => {
     expect((await api<DayState>(`/day?date=2026-12-06&person=${child.id}`)).entries).toHaveLength(1);
   });
 
+  it("履歴は記録した新しい順(前の日の分をあとから記録しても上)。まだ食べていないマイメニューは、その下(2026-12-26)", async () => {
+    const { api, self, food } = await setup();
+    const other = await api<{ id: number }>("/foods", "POST", { name: "テスト焼きそば", brand: "", baseLabel: "1皿", baseGrams: null, kcal: 500, protein: 15, fat: 18, carbs: 70 });
+    const unrecorded = await api<{ id: number }>("/foods", "POST", { name: "テストみそ汁", brand: "", baseLabel: "1杯", baseGrams: null, kcal: 40, protein: 3, fat: 1, carbs: 4 });
+    await api("/entries", "POST", { personId: self.id, date: "2026-12-10", slot: "lunch", foodId: other.id, ratio: 100 });
+    // あとから、前の日の分を記録
+    await api("/entries", "POST", { personId: self.id, date: "2026-12-08", slot: "dinner", foodId: food.id, ratio: 100 });
+    const history = await api<{ items: HistoryItem[] }>(`/history?person=${self.id}`);
+    expect(history.items.map((h) => [h.food.id, h.date])).toEqual([
+      [food.id, "2026-12-08"],
+      [other.id, "2026-12-10"],
+      [unrecorded.id, null],
+    ]);
+  });
+
+  it("まとめて食事区分を変える(2026-12-26)。日付・量・人はそのまま", async () => {
+    const { api, self, food } = await setup();
+    const one = await api<RecordResult>("/entries", "POST", { personId: self.id, date: "2026-12-09", slot: "breakfast", foodId: food.id, ratio: 80 });
+    const two = await api<RecordResult>("/entries", "POST", { personId: self.id, date: "2026-12-09", slot: "snack", foodId: food.id, ratio: 50 });
+    const result = await api<{ changed: number; day: DayState }>("/entries/slot", "POST", { entryIds: [...one.created, ...two.created], slot: "lunch" });
+    expect(result.changed).toBe(2);
+    expect(result.day.entries.map((e) => [e.slot, e.ratio])).toEqual([
+      ["lunch", 80],
+      ["lunch", 50],
+    ]);
+    await expect(api("/entries/slot", "POST", { entryIds: one.created, slot: "brunch" })).rejects.toThrow("400");
+    await expect(api("/entries/slot", "POST", { entryIds: [], slot: "lunch" })).rejects.toThrow("400");
+  });
+
   it("マイメニューの食品は、まだ食べていなくても履歴に出る(登録した日の新しい順。食べたあとは前回の記録で並ぶ。2026-12-19)", async () => {
     const { api, self, food } = await setup();
     // 登録しただけ(まだ食べていない)→ 履歴の先頭に、date は null で出る。検索語で絞れる

@@ -237,10 +237,10 @@ describe("kalori の記録と履歴(規約 第4条の2)", () => {
     await entry(b, "2026-12-04", "lunch", 100, kal);
     const historyA = await listHistory(db, a, null);
     expect(historyA.map((h) => [h.food.name, h.ratio, h.date])).toEqual([["テスト食品", 150, "2026-12-03"]]);
-    // b はマイメニューの食品(手入力)をまだ食べていないので、登録した日(今日)の位置に「前回なし」で出る(2026-12-19)
+    // b はマイメニューの食品(手入力)をまだ食べていないので、記録したものの下に「前回なし」で出る(2026-12-19・12-26)
     expect((await listHistory(db, b, null)).map((h) => [h.food.kind, h.date])).toEqual([
-      ["manual", null],
       ["kalori", "2026-12-04"],
+      ["manual", null],
     ]);
     expect((await listHistory(db, a, ["breakfast"])).map((h) => h.ratio)).toEqual([50]);
     expect(await listHistory(db, a, ["dinner"])).toEqual([]);

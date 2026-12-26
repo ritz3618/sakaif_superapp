@@ -95,6 +95,7 @@ import {
   getFood,
   getPerson,
   insertFood,
+  changeEntriesSlot,
   saveRoughFood,
   insertPerson,
   listHistory,
@@ -389,6 +390,19 @@ export default defineFeatureServer({
       if (!first) return c.json({ error: "記録が見つかりません" }, 404);
       const moved = await moveEntries(ctx.db, entryIds, person.id, ctx.user.id);
       return c.json({ moved, day: await buildDay(ctx, first.date, first.personId) });
+    });
+
+    // まとめて食事区分を変える(2026-12-26)。返すのは、最初の記録の人と日の1日
+    app.post("/entries/slot", async (c) => {
+      const ctx = featureContext(c);
+      const input = await body<{ entryIds: unknown; slot: unknown }>(c);
+      const entryIds = idList(input.entryIds, COPY_MAX);
+      if (!entryIds) return c.json({ error: `変える記録を1〜${COPY_MAX}件選んでください` }, 400);
+      if (!isSlotId(input.slot)) return c.json({ error: "食事区分が正しくありません" }, 400);
+      const first = await getEntry(ctx.db, entryIds[0]!);
+      if (!first) return c.json({ error: "記録が見つかりません" }, 404);
+      const changed = await changeEntriesSlot(ctx.db, entryIds, input.slot, ctx.user.id);
+      return c.json({ changed, day: await buildDay(ctx, first.date, first.personId) });
     });
 
     app.post("/entries/delete", async (c) => {

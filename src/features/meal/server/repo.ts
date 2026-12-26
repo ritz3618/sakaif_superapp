@@ -1,5 +1,4 @@
 /** 食事記録のテーブルの読み書き(D1)。 */
-import { jstDate } from "../../../core/server/feature-api";
 import { healthIntakeBetween } from "./health";
 import { importedNutrients } from "../shared/health";
 import { escapeLike, matchTier, normalizeSearch, searchGroups } from "../shared/search";
@@ -354,11 +353,10 @@ export async function saveOffFood(
 }
 
 /**
- * 履歴: その人が記録した食品を、新しい順に(同じ食品は、いちばん新しい記録だけ)。
+ * 履歴: その人が記録した食品を、記録した新しい順に(同じ食品は、いちばん新しい記録だけ)。食べた日ではなく記録した順なので、
+ * あとから前の日の分を記録しても上に来る(2026-12-26 ユーザー指定)。
  * slots を渡すと、その食事区分の記録だけ。消した食品も出す(過去に食べたものを、もう一度記録できるように)。
- */
-/**
- * その人が記録した食品(新しい順・同じ食品は最新の1件)。query があれば、検索と同じ決まり(表記ゆれ・複数語)で名前を絞る。
+ * query があれば、検索と同じ決まり(表記ゆれ・複数語)で名前を絞る。その下に、まだ食べていないマイメニューの食品。
  */
 export async function listHistory(
   db: D1Database,
@@ -379,18 +377,18 @@ export async function listHistory(
        FROM (SELECT food_id, MAX(id) AS last_id FROM meal_entries WHERE person_id = ?${slotWhere} GROUP BY food_id) h
        JOIN meal_entries e ON e.id = h.last_id
        JOIN meal_foods f ON f.id = h.food_id${queryWhere}
-       ORDER BY e.date DESC, e.id DESC
+       ORDER BY h.last_id DESC
        LIMIT ?`,
     )
     .bind(personId, ...(slots ?? []), ...queryValues, limit)
     .all<FoodRow & { last_ratio: number; last_date: string }>();
   const eaten: HistoryItem[] = rows.results.map((r) => ({ food: toFood(r), ratio: r.last_ratio, date: r.last_date }));
-  // マイメニューの食品は、まだ食べていなくても履歴に出す(登録した日の位置。2026-12-19 ユーザー指定)。
-  // 食べたことのある食品は、上の「最後に食べた日」で出る。食事区分で絞っていても出す(区分を持たないため)
+  // マイメニューの食品は、まだ食べていなくても履歴に出す(2026-12-19 ユーザー指定)。記録したことのある食品の下に、
+  // 登録の新しい順で並べる(2026-12-26 ユーザー指定)。食べたことのある食品は、上の記録の並びで出る。食事区分で絞っていても出す(区分を持たないため)
   const mine = await db
     .prepare(
       `/* plan-ok: マイメニューの食品(索引 meal_foods_kind)ごとに、索引 meal_entries_person_food で1行だけ確かめる */
-       SELECT ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")}, f.created_at AS created_at
+       SELECT ${FOOD_COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")}
        FROM meal_foods f
        WHERE f.deleted_at IS NULL AND f.kind IN (${MY_FOOD_KINDS.map(() => "?").join(", ")})${groups.length > 0 ? ` AND ${queryCond}` : ""}
          AND NOT EXISTS (SELECT 1 FROM meal_entries e WHERE e.person_id = ? AND e.food_id = f.id)
@@ -398,12 +396,9 @@ export async function listHistory(
        LIMIT ?`,
     )
     .bind(...MY_FOOD_KINDS, ...queryValues, personId, limit)
-    .all<FoodRow & { created_at: string }>();
-  const registered = mine.results.map((r) => ({ item: { food: toFood(r), ratio: 100, date: null } as HistoryItem, day: jstDate(new Date(r.created_at)) }));
-  // 日付の新しい順。同じ日なら、マイメニューに登録したものを先に(登録したばかりのものが上に来るように)
-  const merged = [...registered.map((r) => ({ ...r, mine: 1 })), ...eaten.map((item) => ({ item, day: item.date!, mine: 0 }))];
-  merged.sort((a, b) => (a.day === b.day ? b.mine - a.mine : a.day < b.day ? 1 : -1));
-  return merged.slice(0, limit).map((m) => m.item);
+    .all<FoodRow>();
+  // 記録したものが limit 件あっても、まだ食べていないマイメニューは下に出す(押し出されないように)
+  return [...eaten, ...mine.results.map((r): HistoryItem => ({ food: toFood(r), ratio: 100, date: null }))];
 }
 
 export interface FoodInput extends Nutrients {
@@ -666,6 +661,16 @@ export async function moveEntries(db: D1Database, ids: readonly number[], person
   const result = await db
     .prepare(`UPDATE meal_entries SET person_id = ?, updated_by = ?, updated_at = ? WHERE id IN (${ids.map(() => "?").join(", ")})`)
     .bind(personId, userId, nowIso(), ...ids)
+    .run();
+  return result.meta.changes ?? 0;
+}
+
+/** まとめて食事区分を変える(朝食に記録したものを昼食に、など。2026-12-26 ユーザー要望) */
+export async function changeEntriesSlot(db: D1Database, ids: readonly number[], slot: SlotId, userId: number): Promise<number> {
+  if (ids.length === 0) return 0;
+  const result = await db
+    .prepare(`UPDATE meal_entries SET slot = ?, updated_by = ?, updated_at = ? WHERE id IN (${ids.map(() => "?").join(", ")})`)
+    .bind(slot, userId, nowIso(), ...ids)
     .run();
   return result.meta.changes ?? 0;
 }

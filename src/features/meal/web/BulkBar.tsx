@@ -2,16 +2,17 @@
  * 1日の画面の「まとめて操作」の下の帯(13-3・13-13)。選んだ記録を、
  * - 家族にコピー: 選んだ人に、量もそのまま写す(日付は同じ日が初期値。変えられる)。細かい修正はコピー先で行う。
  * - 食べた人を変更: 選んだ記録を、ほかの1人の記録に移す(間違えて記録したとき。2026-12-18 ユーザー要望)。
+ * - 食事区分を変更: 朝食に記録したものを昼食に、など(2026-12-26 ユーザー要望)。
  * - メニューグループに保存: 選んだ品と量で、メニューグループを作る(マイメニューのタブから、まとめて記録できる)。
  * - 削除: まとめて消す。
  */
 import { useState } from "react";
 import type { FeatureScreenProps } from "../../../core/web/feature-api";
-import { PORTIONS_MAX } from "../shared/nutrition";
-import type { DayState, Entry } from "../shared/types";
+import { PORTIONS_MAX, SLOTS, slotLabel } from "../shared/nutrition";
+import type { DayState, Entry, SlotId } from "../shared/types";
 import { errorText, shortDate } from "./format";
 
-type Panel = "copy" | "move" | "group" | null;
+type Panel = "copy" | "move" | "slot" | "group" | null;
 
 export function BulkBar({
   apiFetch,
@@ -31,6 +32,8 @@ export function BulkBar({
   const [name, setName] = useState("");
   // 移す先(1人)。家族が2人なら、もう1人を選んでおく
   const [moveTo, setMoveTo] = useState<number | null>(() => (others.length === 1 ? others[0]!.id : null));
+  // 変える先の食事区分(選んだ記録がみな同じ区分なら、それ以外から選ぶ)
+  const [slotTo, setSlotTo] = useState<SlotId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const count = entries.length;
@@ -67,6 +70,18 @@ export function BulkBar({
       const who = state.people.find((p) => p.id === moveTo);
       onDone(`${result.moved}件を${who?.isSelf ? "自分" : (who?.name ?? "")}の記録に移しました。`, result.day);
     });
+
+  const changeSlot = () =>
+    run(async () => {
+      const response = await apiFetch("/entries/slot", {
+        method: "POST",
+        body: JSON.stringify({ entryIds: entries.map((e) => e.id), slot: slotTo }),
+      });
+      const result = (await response.json()) as { changed: number; day: DayState };
+      onDone(`${result.changed}件を${slotLabel(slotTo!)}に変更しました。`, result.day);
+    });
+  // 選んだ記録が、みなその区分なら、変える先には選べない
+  const sameSlot = (slot: SlotId) => entries.length > 0 && entries.every((e) => e.slot === slot);
 
   const saveGroup = () =>
     run(async () => {
@@ -159,6 +174,35 @@ export function BulkBar({
           </div>
         </div>
       )}
+      {panel === "slot" && (
+        <div className="meal-bulkbar__panel">
+          <h3 className="meal-label">食事区分を変更</h3>
+          <div className="meal-who__chips" role="radiogroup" aria-label="変える先の食事区分">
+            {SLOTS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                role="radio"
+                aria-checked={slotTo === s.id}
+                disabled={sameSlot(s.id)}
+                className={slotTo === s.id ? "meal-who__chip meal-who__chip--on" : "meal-who__chip"}
+                onClick={() => setSlotTo(s.id)}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+          <p className="note">日付・食べた人・量・時刻はそのままで、食事区分だけ変わります。</p>
+          <div className="buttons">
+            <button type="button" disabled={busy || count === 0 || slotTo === null || sameSlot(slotTo)} onClick={() => void changeSlot()}>
+              {count}件を{slotTo ? slotLabel(slotTo) : "…"}に変更
+            </button>
+            <button type="button" className="button--secondary" onClick={() => setPanel(null)}>
+              戻る
+            </button>
+          </div>
+        </div>
+      )}
       {panel === "group" && (
         <div className="meal-bulkbar__panel">
           <h3 className="meal-label">メニューグループに保存</h3>
@@ -185,6 +229,9 @@ export function BulkBar({
         </button>
         <button type="button" className="button--small button--secondary" disabled={count === 0 || busy} aria-pressed={panel === "move"} onClick={() => setPanel("move")}>
           人を変更
+        </button>
+        <button type="button" className="button--small button--secondary" disabled={count === 0 || busy} aria-pressed={panel === "slot"} onClick={() => setPanel("slot")}>
+          区分を変更
         </button>
         <button type="button" className="button--small button--secondary" disabled={count === 0 || busy} aria-pressed={panel === "group"} onClick={() => setPanel("group")}>
           グループに保存
