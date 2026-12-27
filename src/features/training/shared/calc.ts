@@ -138,14 +138,25 @@ export interface WinTarget {
  * - 前回超え: 前回のいちばんのセットと同じ重さで、1回多く
  * - 自己ベスト更新: 前回の重さで何回やれば推定1RM が自己ベストを超えるか。12回を超えるなら、前回の回数で要る重さ
  */
-export function winTarget(exercise: WinExercise, lastSets: readonly WinSet[], best: number | null): WinTarget | null {
-  const done = lastSets.filter((s): s is WinSet & { reps: number } => s.reps !== null && s.reps > 0);
+/**
+ * いちばんのセット(推定1RM が最大。出せないときは重さ、回数の順で最大)。回数を入れたセットが無ければ null。
+ * 前回の記録にも、今日の記録にも使う(勝ち条件・祝福のポップアップ)
+ */
+export function topSet(exercise: WinExercise, sets: readonly WinSet[]): (WinSet & { reps: number; oneRm: number | null }) | null {
+  const done = sets.filter((s): s is WinSet & { reps: number } => s.reps !== null && s.reps > 0);
   if (done.length === 0) return null;
   const scored = done.map((s) => ({ s, rm: setOneRm(exercise, s) }));
   const withRm = scored.filter((x) => x.rm !== null);
   const pick = withRm.length > 0
     ? withRm.reduce((a, b) => (b.rm! > a.rm! ? b : a))
     : scored.reduce((a, b) => ((b.s.weight ?? 0) > (a.s.weight ?? 0) || ((b.s.weight ?? 0) === (a.s.weight ?? 0) && b.s.reps > a.s.reps) ? b : a));
+  return { ...pick.s, oneRm: pick.rm };
+}
+
+export function winTarget(exercise: WinExercise, lastSets: readonly WinSet[], best: number | null): WinTarget | null {
+  const pickSet = topSet(exercise, lastSets);
+  if (!pickSet) return null;
+  const pick = { s: pickSet, rm: pickSet.oneRm };
   const top = { weight: pick.s.weight, reps: pick.s.reps, oneRm: pick.rm };
   let beatBestReps: number | null = null;
   let beatBestWeight: number | null = null;

@@ -28,12 +28,14 @@
  * - 「前回をコピー」はメモもそのまま記録に残す(重さはこれまでどおり入れ、回数は薄く出す)。回数が空のセットは、薄い回数での RM も薄く出す
  * - メインのセットは回数を入れると「あと0回」。あと何回のボタンはふだん出さず、右へ最後まで払うと出る
  * - タグの右に、種目ごとの共通のメモ(NoteEditor)
+ * 2026-12-27(ユーザー依頼): 勝ち条件を新しく満たして画面を離れたら、その日の画面で祝福のポップアップ(celebrate.ts)
  */
 import { useEffect, useRef, useState } from "react";
 import { RECOMMEND_MARGIN_PCT, RECOMMEND_MIN_BLOCKS, RECOMMEND_MIN_PER_BUCKET, type SetsRecommendation } from "../shared/analysis";
-import { estimate1RM, liftedWeight, weightForReps, winProgress, winTarget } from "../shared/calc";
+import { estimate1RM, liftedWeight, topSet, weightForReps, winProgress, winTarget } from "../shared/calc";
 import { partLabel, RECORD_METHODS, type Exercise } from "../shared/exercises";
 import { canDrop, EXERCISE_NOTE_MAX, SET_KIND_LABEL, SET_KINDS, SET_MEMO_MAX, setLabels, type ExerciseState, type MaxRecord, type SetKind, type TrainingSet } from "../shared/types";
+import { celebrationMessage, newlyWon, queueCelebration } from "./celebrate";
 import { clock, dateLabel, kg } from "./format";
 import { sendCatalogChange, useCatalog } from "./catalog";
 import { PartSelect } from "./PartSelect";
@@ -473,12 +475,72 @@ function RmTable({ oneRm, exercise, bodyKg }: { oneRm: number; exercise: Exercis
   );
 }
 
-/** 今日の勝ち条件(段階3。メモの決定「前回 70.5kg×12 → 13回で更新」) */
-function WinPanel({ state, exercise, today }: { state: ExerciseState; exercise: Exercise; today: string }) {
+/** 勝ち条件と、今日のセットで満たしたか(前回の記録が無ければ null) */
+function winStatus(state: ExerciseState, exercise: Exercise) {
   if (!state.last) return null;
   const target = winTarget(exercise, state.last.sets, state.prevBest);
   if (!target) return null;
-  const done = winProgress(exercise, state.sets, target);
+  return { target, done: winProgress(exercise, state.sets, target) };
+}
+
+/**
+ * 勝ち条件を新しく満たして画面を離れたら、祝福を預ける(2026-12-27。celebrate.ts)。
+ * 開いたとき(タグを変えたら、そのタグで最初に読んだとき)の状態を基準にする。
+ * 「その日」を押した操作で回数の保存が走っていたら、その返事を待ってから決める。
+ */
+function useWinCelebration(state: ExerciseState | null, exercise: Exercise | undefined, date: string) {
+  const base = useRef(new Map<string, { last: boolean; best: boolean }>());
+  const current = useRef<{ state: ExerciseState | null; exercise: Exercise | undefined }>({ state, exercise });
+  const inflight = useRef<Promise<void>>(Promise.resolve());
+  useEffect(() => {
+    current.current = { state, exercise };
+    if (!state || !exercise) return;
+    const key = state.tag ?? "";
+    if (!base.current.has(key)) base.current.set(key, winStatus(state, exercise)?.done ?? { last: false, best: false });
+  }, [state, exercise]);
+  useEffect(
+    () => () => {
+      void inflight.current.then(() => {
+        const { state: s, exercise: ex } = current.current;
+        if (!s || !ex) return;
+        const win = winStatus(s, ex);
+        const baseline = base.current.get(s.tag ?? "");
+        if (!win || !baseline) return;
+        const kind = newlyWon(baseline, win.done);
+        const today = topSet(ex, s.sets);
+        if (!kind || !today) return;
+        queueCelebration({
+          date,
+          exerciseName: ex.name,
+          method: ex.method,
+          kind,
+          last: win.done.last,
+          best: win.done.best,
+          today: { weight: today.weight, reps: today.reps, oneRm: today.oneRm },
+          previous: { weight: win.target.top.weight, reps: win.target.top.reps },
+          prevBest: win.target.best,
+          message: celebrationMessage(kind, ex.name),
+        });
+      });
+    },
+    [date],
+  );
+  return {
+    track: (p: Promise<void>) => {
+      inflight.current = Promise.all([inflight.current, p]).then(() => undefined);
+      return p;
+    },
+    latest: (next: ExerciseState) => {
+      current.current = { ...current.current, state: next };
+    },
+  };
+}
+
+/** 今日の勝ち条件(段階3。メモの決定「前回 70.5kg×12 → 13回で更新」) */
+function WinPanel({ state, exercise, today }: { state: ExerciseState; exercise: Exercise; today: string }) {
+  const win = winStatus(state, exercise);
+  if (!win) return null;
+  const { target, done } = win;
   const time = exercise.method === "time";
   const bodyweight = exercise.method.startsWith("bodyweight");
   const weightText = (w: number | null) => (bodyweight ? (w ? `自重+${kg(w)}kg` : "自重") : `${kg(w ?? 0)}kg`);
@@ -664,6 +726,8 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
   /** 左へ払って「削除」が出ているセット */
   const [openSet, setOpenSet] = useState<number | null>(null);
 
+  const celebrate = useWinCelebration(state, exercise, date);
+
   useEffect(() => {
     let alive = true;
     apiFetch(`/exercise/${date}/${exerciseId}`)
@@ -679,15 +743,21 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
   if (!exercise) return <p className="message message--error">その種目はありません。</p>;
   if (!state) return error ? <p className="message message--error">{error}</p> : <p className="message">読み込み中…</p>;
 
-  const send = async (path: string, init: RequestInit) => {
-    try {
-      setError(null);
-      const r = await apiFetch(path, init);
-      setState((await r.json()) as ExerciseState);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
+  const send = (path: string, init: RequestInit) =>
+    celebrate.track(
+      (async () => {
+        try {
+          setError(null);
+          const r = await apiFetch(path, init);
+          const next = (await r.json()) as ExerciseState;
+          // 画面を離れたあとに返ってきた分も、祝福の判定に使う
+          celebrate.latest(next);
+          setState(next);
+        } catch (e) {
+          setError(e instanceof Error ? e.message : String(e));
+        }
+      })(),
+    );
   const save = (id: number, patch: SetPatch & { restSeconds?: number | null }) =>
     void send(`/sets/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
   const addSet = () => {
