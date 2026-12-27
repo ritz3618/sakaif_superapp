@@ -9,7 +9,7 @@
  *   /<機能ID>/analysis/                 分析(期分け・指標・筋力低下・散布図。2026-12-17)
  *   /<機能ID>/photos/                   定点写真(2026-12-17)
  *   /<機能ID>/go/today/                  ウィジェットの押し先。今日の種目の選択に置き換える(2026-12-19)
- * 家族が2人以上いれば、上に記録する人のタブを出す(2026-12-19。最初は本人。定点写真は本人だけ)。
+ * 家族が2人以上いれば、上に記録する人のタブを出す(2026-12-19。最初は本人。定点写真は本人だけ)。右端に今日のトレーニング時間(2026-12-27)。
  * 設定画面には、部位の表示・自分で足した種目・過去の記録の取り込みを足す(SettingsPanel)。
  */
 import { useMemo, type ReactNode } from "react";
@@ -23,6 +23,7 @@ import { ExerciseView } from "./web/ExerciseView";
 import { HistoryView } from "./web/HistoryView";
 import { GoView } from "./web/GoView";
 import { HomeView } from "./web/HomeView";
+import { withChangeNotice } from "./web/changes";
 import { apiFetchFor, useTrainingPerson } from "./web/person";
 import { PersonTabs } from "./web/PersonTabs";
 import { SelectView } from "./web/SelectView";
@@ -34,13 +35,13 @@ export { SettingsPanel } from "./web/SettingsPanel";
 
 export default function TrainingScreen({ apiFetch: ownFetch, feature, subPath }: FeatureScreenProps) {
   const { family, selected, current } = useTrainingPerson(ownFetch);
-  const apiFetch = useMemo(() => apiFetchFor(ownFetch, selected), [ownFetch, selected]);
+  const apiFetch = useMemo(() => withChangeNotice(apiFetchFor(ownFetch, selected)), [ownFetch, selected]);
   const isPhotos = subPath === "/photos/";
   const tabs = !isPhotos && family && family.length >= 2;
   // 人を切り替えたら、画面を作り直す(読み込んだ記録・入力中の値を、前の人の分のまま使わない)
   const wrap = (screen: ReactNode) => (
     <div className={tabs ? "training-root training-root--tabs" : "training-root"}>
-      {tabs && <PersonTabs family={family} current={current} />}
+      {tabs && <PersonTabs family={family} current={current} apiFetch={apiFetch} />}
       <div key={selected ?? "self"}>{screen}</div>
     </div>
   );

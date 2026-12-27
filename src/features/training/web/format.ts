@@ -49,3 +49,10 @@ export function kg(value: number): string {
 export function clock(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
+
+/** 分 → 「45分」「1時間5分」(2026-12-27。人のタブの行の今日のトレーニング時間) */
+export function minutesLabel(minutes: number): string {
+  const m = Math.round(minutes);
+  if (m < 60) return `${m}分`;
+  return m % 60 === 0 ? `${m / 60}時間` : `${Math.floor(m / 60)}時間${m % 60}分`;
+}

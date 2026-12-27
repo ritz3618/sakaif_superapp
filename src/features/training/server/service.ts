@@ -206,6 +206,31 @@ async function forgetPastTotals(ctx: FeatureRequestContext, dates: readonly stri
 /** ホームの週ごとの負荷量の棒の数(今週から4週前まで。PR #93 で 5週前をやめた。ユーザー依頼) */
 export const HOME_WEEKS = 5;
 
+/** 日付をまたいだトレーニング: 前の日の最後のセットが30分以内なら、その日の続きにする(2026-12-17) */
+function latestDone(ctx: FeatureRequestContext, today: string): Promise<{ date: string; done_at: string } | null> {
+  return ctx.db
+    .prepare("SELECT date, done_at FROM training_sets WHERE user_id = ? AND date >= ? AND done_at IS NOT NULL ORDER BY done_at DESC LIMIT 1")
+    .bind(ctx.user.id, addDays(today, -1))
+    .first<{ date: string; done_at: string }>();
+}
+
+function activeDateOf(today: string, latest: { date: string; done_at: string } | null): string {
+  return trainingDateFor(today, Date.now(), latest ? { at: Date.parse(latest.done_at), date: latest.date } : null);
+}
+
+/**
+ * 今日のトレーニング時間(分。2026-12-27 ユーザー依頼「名前のタブの行の右端に今日のトレーニング時間」)。
+ * 「今日」は、トレーニングを追加する日と同じ(0時を過ぎても続けていれば前の日)。数え方はその日の画面と同じ(dayEnergy)
+ */
+export async function todayTime(ctx: FeatureRequestContext, cat: Catalog, today: string): Promise<{ date: string; minutes: number }> {
+  const date = activeDateOf(today, await latestDone(ctx, today));
+  const rows = await ctx.db
+    .prepare(`SELECT ${COLUMNS} FROM training_sets WHERE user_id = ? AND date = ? AND reps IS NOT NULL`)
+    .bind(ctx.user.id, date)
+    .all<SetRow>();
+  return { date, minutes: dayEnergy(rows.results.map((r) => energySet(cat, r))).minutes };
+}
+
 export async function buildHome(ctx: FeatureRequestContext, today: string, month: string): Promise<Omit<HomeState, "saburoKg" | "phase">> {
   const from42 = addDays(weekStart(today), -7 * (HOME_WEEKS - 1));
   const [monthRows, recentRows, total, latest, activity] = await Promise.all([
@@ -218,11 +243,7 @@ export async function buildHome(ctx: FeatureRequestContext, today: string, month
       .bind(ctx.user.id, from42, today)
       .all<{ date: string; load: number | null }>(),
     lifetimeTotals(ctx, today),
-    // 日付をまたいだトレーニング: 前の日の最後のセットが30分以内なら、その日の続きにする(2026-12-17)
-    ctx.db
-      .prepare("SELECT date, done_at FROM training_sets WHERE user_id = ? AND date >= ? AND done_at IS NOT NULL ORDER BY done_at DESC LIMIT 1")
-      .bind(ctx.user.id, addDays(today, -1))
-      .first<{ date: string; done_at: string }>(),
+    latestDone(ctx, today),
     // 部位の状況(PR #93): 今日までの7日間のセット数と、最後にやった日
     exerciseActivity(ctx.db, ctx.user.id, today),
   ]);
@@ -237,7 +258,7 @@ export async function buildHome(ctx: FeatureRequestContext, today: string, month
   const trainedDates = monthRows.results.map((r) => r.date);
   return {
     today,
-    activeDate: trainingDateFor(today, Date.now(), latest ? { at: Date.parse(latest.done_at), date: latest.date } : null),
+    activeDate: activeDateOf(today, latest),
     month,
     trainedDates,
     load7: sumSince(addDays(today, -6)),
