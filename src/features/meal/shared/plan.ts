@@ -8,7 +8,10 @@
  * - チートデイ: 炭水化物の目標を「体重 × 体重1kgあたりの g」(初期値 7g)にし、増えた分だけカロリーの目標を上げる。
  *   脂質とタンパク質は変えない(確定)。もとの炭水化物の目標より少なくなるときは、もとの目標のまま。
  * - 切れ食い: 目標は変えない。画面で、超えても警告を出さない。
+ * - 維持モード(2026-12-26): その日の消費の推定(energy)があれば、カロリーをそれにして、PFC を決め方から出し直す。
+ *   チートデイは、その上に重ねる。
  */
+import { applyPfcRule, DEFAULT_PFC_RULES } from "./goal-modes";
 import { KCAL_PER_G, round1 } from "./nutrition";
 import type { DayGoal, DayMode, Goal } from "./types";
 
@@ -57,10 +60,26 @@ export function applyDayMode(base: Goal, mode: DayMode | null): Goal {
   return { ...base, carbs, kcal: Math.round(base.kcal + (carbs - base.carbs) * KCAL_PER_G.carbs) };
 }
 
-/** その日の目標 */
-export function resolveGoal(records: readonly GoalRecord[], date: string, mode: DayMode | null): DayGoal {
+/** その日の消費の推定(維持モードの目標に使う)。weight は体重あたりの PFC に使う */
+export interface DayEnergy {
+  kcal: number;
+  weight: number | null;
+}
+
+/** 維持モードの目標に、その日の消費の推定を入れる(ほかのモードや、推定が無ければそのまま) */
+export function applyEnergy(goal: Goal, energy: DayEnergy | null | undefined): Goal {
+  if (goal.mode !== "maintain" || !energy) return goal;
+  const kcal = Math.round(energy.kcal);
+  const weight = energy.weight ?? goal.weight;
+  const { protein, fat, carbs } = applyPfcRule(goal.pfcRule ?? DEFAULT_PFC_RULES.maintain, kcal, weight);
+  return { ...goal, kcal, protein, fat, carbs, weight };
+}
+
+/** その日の目標(energy は維持モードのときに使う、その日の消費の推定) */
+export function resolveGoal(records: readonly GoalRecord[], date: string, mode: DayMode | null, energy?: DayEnergy | null): DayGoal {
   const weekday = weekdayGoalOn(records, date);
-  const base = weekday ?? commonGoalOn(records, date);
+  const saved = weekday ?? commonGoalOn(records, date);
+  const base = saved ? applyEnergy(saved, energy) : null;
   return {
     goal: base ? applyDayMode(base, mode) : null,
     base,

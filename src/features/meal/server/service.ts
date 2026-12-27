@@ -82,9 +82,9 @@ export async function buildDay(
     day === today && new Date(`${today}T00:00:00Z`).getUTCDay() === 1;
   const [entries, plan, weight, review, week, imported, sent, exportFrom] = await Promise.all([
     listEntries(ctx.db, person.id, day),
-    dayGoal(ctx.db, person.id, day),
+    dayGoal(ctx.db, person.id, day, ctx.data),
     latestWeight(ctx.db, person.id),
-    monday ? lastWeekReview(ctx.db, person.id, today) : Promise.resolve(null),
+    monday ? lastWeekReview(ctx.db, person.id, today, ctx.data) : Promise.resolve(null),
     // PFC バランスの「7日平均」: その日の前の7日(その日は途中のことがあるので含めない)
     dailyIntake(ctx.db, person.id, addDays(day, -7), addDays(day, -1)),
     // ヘルスケアとのやりとり(2026-12-10)

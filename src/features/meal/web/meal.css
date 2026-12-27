@@ -2879,3 +2879,46 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+
+/* 目標の維持モード・ダイエットモード(2026-12-26) */
+.meal-goal-mode {
+  margin: 8px 0;
+}
+
+.meal-goal-mode__formula,
+.meal-goal-mode__result {
+  margin: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-goal-mode__result {
+  font-weight: 700;
+}
+
+.meal-pfc-rule {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.meal-pfc-rule__part {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.meal-pfc-rule__label {
+  flex: 0 0 100%;
+  font-size: var(--font-sm);
+  color: var(--muted);
+}
+
+.meal-pfc-rule__by {
+  display: flex;
+  gap: 6px;
+}
+
+.meal-pfc-rule__part .meal-field__unit {
+  max-width: 9em;
+}
