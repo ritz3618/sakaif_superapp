@@ -2526,3 +2526,212 @@
   box-shadow: 0 0 0 2px var(--training-accent-ink);
   border-radius: var(--radius-lg);
 }
+
+/* 勝ち条件を満たしたときの祝福(2026-12-27。CelebrationDialog) */
+.training-cele {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) 20px max(16px, env(safe-area-inset-bottom));
+  background: rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+  animation: training-cele-fade 0.2s ease-out;
+}
+
+.training-cele__panel {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 340px;
+  padding: 22px 20px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--training-hero-bg);
+  color: var(--training-hero-text);
+  text-align: center;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  animation: training-cele-pop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+.training-cele__icon {
+  font-size: 3.4rem;
+  line-height: 1;
+  animation: training-cele-bounce 1.2s ease-in-out 0.4s 2;
+}
+
+.training-cele__panel h2 {
+  margin: 4px 0 0;
+  font-size: 1.6rem;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+}
+
+.training-cele__exercise {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.training-cele__facts {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--training-hero-mark);
+}
+
+.training-cele__facts div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.training-cele__facts dt {
+  font-size: 0.8rem;
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+.training-cele__facts dd {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.training-cele__facts small {
+  font-size: 0.75rem;
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+.training-cele__marks {
+  display: flex;
+  gap: 14px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.training-cele__marks li {
+  opacity: 0.55;
+}
+
+.training-cele__marks .training-cele__mark--on {
+  font-weight: 800;
+  opacity: 1;
+}
+
+.training-cele__message {
+  margin: 6px 0 4px;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+[data-feature="training"] .training-cele__ok {
+  width: 100%;
+  min-height: 46px;
+  margin-top: 4px;
+  border: none;
+  border-radius: 999px;
+  background: var(--training-hero-text);
+  color: var(--training-accent);
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-feature="training"] .training-cele__ok {
+    background: var(--training-accent);
+    color: var(--training-on-accent);
+  }
+}
+
+/* 紙吹雪: 18枚を上から散らす(色と位置は番号から決める) */
+.training-cele__confetti span {
+  --x: calc(var(--i) * 5.6%);
+  position: absolute;
+  top: -16px;
+  left: var(--x);
+  width: 8px;
+  height: 14px;
+  border-radius: 2px;
+  background: #c6f432;
+  opacity: 0;
+  animation: training-cele-fall 1.8s cubic-bezier(0.3, 0.6, 0.5, 1) calc(var(--i) * 45ms) 1 forwards;
+}
+
+.training-cele__confetti span:nth-child(3n + 1) {
+  background: #ffd23f;
+}
+
+.training-cele__confetti span:nth-child(3n + 2) {
+  background: #5ad1ff;
+  width: 6px;
+  height: 10px;
+}
+
+.training-cele__confetti span:nth-child(4n) {
+  background: #ff8fab;
+}
+
+@keyframes training-cele-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes training-cele-pop {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+}
+
+@keyframes training-cele-bounce {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+  30% {
+    transform: translateY(-8px) rotate(-8deg);
+  }
+  60% {
+    transform: translateY(0) rotate(6deg);
+  }
+}
+
+@keyframes training-cele-fall {
+  0% {
+    opacity: 1;
+    transform: translateY(0) rotate(0);
+  }
+  100% {
+    opacity: 0.9;
+    transform: translateY(105vh) translateX(calc((var(--i) - 9) * 6px)) rotate(calc(var(--i) * 70deg + 360deg));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .training-cele,
+  .training-cele__panel,
+  .training-cele__icon {
+    animation: none;
+  }
+
+  .training-cele__confetti {
+    display: none;
+  }
+}

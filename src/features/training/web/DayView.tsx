@@ -4,6 +4,7 @@
  * 下の「共有」で、その日のトレーニングを画像にして共有する(2026-12-16)。
  * 2026-12-17(PR #93。ユーザー依頼): 画面のどこから払っても、前後の日へめくれる(◀ ▶ と同じく1日ずつ。今日より先へは行かない)。
  * 動きはホームのその日と同じ(pageSwipe.ts)。
+ * 2026-12-27(ユーザー依頼): 種目の画面で勝ち条件を新しく満たして戻ったら、祝福のポップアップ(celebrate.ts)。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addDays } from "../../../core/shared/time";
@@ -12,6 +13,8 @@ import { DEFAULT_CATALOG } from "../shared/catalog";
 import { partLabel } from "../shared/exercises";
 import type { DayState, TrainingSet } from "../shared/types";
 import { useCatalog } from "./catalog";
+import { useCelebration } from "./celebrate";
+import { CelebrationDialog } from "./CelebrationDialog";
 import { dateLabel, kg, tons } from "./format";
 import {
   flipIn,
@@ -98,6 +101,9 @@ export function DayView({
     busy.current = false;
     flipIn(el, dir);
   }, [shown]);
+
+  // 種目の画面で勝ち条件を新しく満たして戻ったら、祝福のポップアップ(2026-12-27)
+  const [celebration, closeCelebration] = useCelebration(date);
 
   useEffect(() => {
     let alive = true;
@@ -227,6 +233,7 @@ export function DayView({
       >
         ＋ 種目を選ぶ
       </Link>
+      {celebration && <CelebrationDialog celebration={celebration} onClose={closeCelebration} />}
     </div>
   );
 }

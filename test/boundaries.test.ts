@@ -86,9 +86,14 @@ describe("境界のルール", () => {
       const allowed = [`.${folder}-`, ...ids.map((id) => `[data-feature="${id}"]`)];
       // コメントを除き、「{」の前にある選択子を取り出す(@media などの行は除く)
       const text = readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      // @keyframes は名前を機能のフォルダ名で始め、中の from・to・〇% は選択子として数えない(2026-12-27)
+      for (const m of text.matchAll(/@keyframes\s+([^\s{]+)/g)) {
+        if (!m[1]!.startsWith(`${folder}-`)) violations.push(`${rel.join("/")}: @keyframes ${m[1]}`);
+      }
       for (const m of text.matchAll(/([^{};]+)\{/g)) {
         const selectorText = m[1]!.trim();
         if (selectorText.startsWith("@")) continue;
+        if (/^(from|to|\d+(\.\d+)?%)(\s*,\s*(from|to|\d+(\.\d+)?%))*$/.test(selectorText)) continue;
         for (const selector of selectorText.split(",").map((x) => x.trim())) {
           if (!allowed.some((prefix) => selector.startsWith(prefix))) violations.push(`${rel.join("/")}: ${selector}`);
         }
