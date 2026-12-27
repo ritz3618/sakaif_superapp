@@ -16,7 +16,7 @@ import { featureServers } from "../src/features/registry.server";
 import { weekStart } from "../src/features/training/server/service";
 import { buildCatalog, partCharges, type CatalogData } from "../src/features/training/shared/catalog";
 import type { AnalysisState, DayState, ExerciseState, HistoryState, HomeState, ImportResult, PhotoInfo, SelectState } from "../src/features/training/shared/types";
-import { addLabel, calendarCells, continueLabel } from "../src/features/training/web/format";
+import { addLabel, calendarCells, continueLabel, minutesLabel } from "../src/features/training/web/format";
 import { createFakeD1 } from "./helpers/fake-d1";
 
 let setupCount = 0;
@@ -480,6 +480,24 @@ describe("筋トレ記録", () => {
     home = await api<HomeState>("/home");
     expect(home.activeDate).toBe(today);
     expect(continueLabel("2026-12-16")).toBe("＋ 12月16日(水)のトレーニングを続ける");
+    // 今日のトレーニング時間(人のタブの行の右端。2026-12-27)も、続けている前の日の分
+    await setDoneAt(5);
+    expect(await api<{ date: string; minutes: number }>("/today-time")).toMatchObject({ date: yesterday });
+    await setDoneAt(40);
+    expect(await api<{ date: string; minutes: number }>("/today-time")).toEqual({ date: today, minutes: 0 });
+  });
+
+  it("今日のトレーニング時間: その日の画面と同じ数え方。予定(回数なし)は数えない(2026-12-27)", async () => {
+    const { api } = await setup();
+    const today = jstDate(new Date());
+    expect(await api("/today-time")).toEqual({ date: today, minutes: 0 });
+    await api("/sets", "POST", { date: today, exerciseId: "bench_press", weight: 60, reps: 10, restSeconds: 120 });
+    await api("/sets", "POST", { date: today, exerciseId: "bench_press", weight: 60, reps: null, restSeconds: 120 });
+    const t = await api<{ date: string; minutes: number }>("/today-time");
+    const day = await api<DayState>(`/day/${today}`);
+    expect(t.minutes).toBeCloseTo(2);
+    expect(t.minutes).toBeCloseTo(day.totals.minutes);
+    expect([minutesLabel(0), minutesLabel(44.6), minutesLabel(60), minutesLabel(65)]).toEqual(["0分", "45分", "1時間", "1時間5分"]);
   });
 
   it("RIR: メインのセットは回数を入れると 0(PR #98)。0〜3 に変えられ、回数を消すと消える。誤った値は受け付けない", async () => {

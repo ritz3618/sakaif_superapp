@@ -70,6 +70,7 @@ import {
   setDayTag,
   setExerciseNote,
   TAG_MAX,
+  todayTime,
 } from "./server/service";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -276,6 +277,12 @@ export default defineFeatureServer({
       const q = c.req.query("month");
       const month = q && MONTH.test(q) ? q : today.slice(0, 7);
       return c.json(await buildHistory(featureContext(c), today, month));
+    });
+
+    // 今日のトレーニング時間(人のタブの行の右端。2026-12-27)
+    app.get("/today-time", async (c) => {
+      const ctx = featureContext(c);
+      return c.json(await todayTime(ctx, await loadCatalog(ctx), jstDate(new Date())));
     });
 
     app.get("/day/:date", async (c) => {

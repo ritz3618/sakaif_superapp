@@ -73,14 +73,37 @@
   border-bottom-color: var(--training-accent-ink);
 }
 
-.training-people__note {
+/* 右端: 本人以外の「〇〇の記録」と、今日のトレーニング時間(2026-12-27) */
+.training-people__end {
   margin-left: auto;
   align-self: center;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
   padding-left: 8px;
+  white-space: nowrap;
+}
+
+.training-people__note {
   font-size: 0.8rem;
   font-weight: 700;
   color: var(--training-accent-ink);
-  white-space: nowrap;
+}
+
+.training-people__time {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.training-people__time-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
 }
 
 .training-screen {
