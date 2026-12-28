@@ -1,0 +1,30 @@
+/* さぶリモの画面だけの見た目の調整(クラス名は「kaden-」で始める) */
+.kaden-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.kaden-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.kaden-list .note {
+  margin: 0;
+}
+
+.kaden-fields {
+  margin-top: var(--space-2);
+  font-size: var(--font-sm);
+  overflow-wrap: anywhere;
+}
+
+.kaden-fields summary {
+  min-height: 44px;
+  line-height: 44px;
+}

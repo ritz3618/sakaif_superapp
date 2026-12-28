@@ -5,11 +5,11 @@
  * - 画面用の API: GET /summary、POST /refresh(今すぐ取得)、GET /data-info、POST /import(月ごとのテキストの取り込み)、
  *   GET /day・GET /week(過去の日の表示)、GET /charts(グラフ)、GET /export.csv、GET /room(室温・湿度の状態)、GET /room/devices(SwitchBot の機器の確認)
  */
+import { SwitchBotError } from "../../core/server/feature-api";
 import { jstTime } from "../../core/shared/time";
 import { defineFeatureServer, featureContext, formatMinutesFromIso } from "./server/helpers";
 import { readRoomState, readSyncState } from "./server/repo";
 import { buildRoomSummary, checkDevices, fetchReading } from "./server/room";
-import { SwitchBotError } from "./server/switchbot";
 import { recordsToCsv } from "./server/csv";
 import { buildChartData } from "./server/charts";
 import { invalidateDaily } from "./server/daily";
@@ -116,7 +116,7 @@ export default defineFeatureServer({
     app.get("/room/devices", async (c) => {
       const ctx = featureContext(c);
       try {
-        return c.json(await checkDevices(ctx.settings));
+        return c.json(await checkDevices(ctx.db));
       } catch (error) {
         if (error instanceof SwitchBotError) return c.json({ error: error.message }, 400);
         throw error;

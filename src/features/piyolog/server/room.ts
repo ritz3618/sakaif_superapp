@@ -3,6 +3,12 @@
  * 値は、ほかの機能でも使えるよう共通データ(source = "switchbot")に置き、
  * 使っている機器と取得の状態だけを、この機能のテーブル(piyolog_state の "switchbot")に置く。
  */
+import {
+  listDevices,
+  readSwitchBotCredentials,
+  SwitchBotError,
+  type SwitchBotCredentials,
+} from "../../../core/server/feature-api";
 import type { DataRecordInput, FeatureJobContext, FeatureSettings, SharedData } from "../../../core/server/feature-api";
 import { DAY_MS, MINUTE_MS, jstDate, jstDayStart, jstStartOfDay } from "../../../core/shared/time";
 import { ROOM_SOURCE } from "../shared/records";
@@ -11,15 +17,10 @@ import type { DeviceCheck, Metric, RoomSummary, Thresholds } from "../shared/roo
 import { evaluate } from "../shared/room-thresholds";
 import { readRoomState as readState, writeRoomState as writeState, type RoomState } from "./repo";
 import { alertMetrics, roomAlert } from "./room-alerts";
-import { isHubType, isMeterType, listDevices, meterStatus, SwitchBotError, viaHub, type Credentials } from "./switchbot";
+import { isHubType, isMeterType, meterStatus, viaHub } from "./switchbot";
 
 const METRICS: readonly Metric[] = ["temperature", "humidity"];
 const UNITS: Record<Metric, string> = { temperature: "celsius", humidity: "percent" };
-
-export async function credentials(settings: FeatureSettings): Promise<Credentials | null> {
-  const [token, secret] = await Promise.all([settings.get("switchbotToken"), settings.get("switchbotSecret")]);
-  return typeof token === "string" && token && typeof secret === "string" && secret ? { token, secret } : null;
-}
 
 export async function roomThresholds(settings: FeatureSettings): Promise<Thresholds> {
   const [tl, th, hl, hh] = await Promise.all([
@@ -33,7 +34,7 @@ export async function roomThresholds(settings: FeatureSettings): Promise<Thresho
 }
 
 /** 使う機器を決める(名前の指定があればその名前、なければ最初の温湿度を測れる機器) */
-async function chooseDevice(creds: Credentials, wanted: string, fetcher?: typeof fetch): Promise<NonNullable<RoomState["device"]>> {
+async function chooseDevice(creds: SwitchBotCredentials, wanted: string, fetcher?: typeof fetch): Promise<NonNullable<RoomState["device"]>> {
   const meters = (await listDevices(creds, fetcher)).filter((d) => isMeterType(d.deviceType));
   const device = wanted ? meters.find((d) => d.deviceName === wanted) : meters[0];
   if (!device) {
@@ -72,7 +73,7 @@ export async function fetchReading(
   now: Date,
   fetcher?: typeof fetch,
 ): Promise<boolean> {
-  const creds = await credentials(settings);
+  const creds = await readSwitchBotCredentials(db);
   if (!creds) return false;
   const state = await readState(db);
   const at = now.toISOString();
@@ -208,7 +209,7 @@ export async function roomDayStats(data: SharedData, day: string, until?: Date):
 /** 画面に出すまとめ(データの管理の画面の「室温・湿度」) */
 export async function buildRoomSummary(db: D1Database, data: SharedData, settings: FeatureSettings, now: Date): Promise<RoomSummary> {
   const [creds, state, t, rows] = await Promise.all([
-    credentials(settings),
+    readSwitchBotCredentials(db),
     readState(db),
     roomThresholds(settings),
     data.query(ROOM_SOURCE, { from: new Date(now.getTime() - DAY_MS).toISOString(), order: "desc", limit: 20 }),
@@ -235,8 +236,8 @@ export async function buildRoomSummary(db: D1Database, data: SharedData, setting
 }
 
 /** 温湿度計の確認(SwitchBot に登録されている機器の一覧。ID は画面に出さない) */
-export async function checkDevices(settings: FeatureSettings, fetcher?: typeof fetch): Promise<DeviceCheck> {
-  const creds = await credentials(settings);
+export async function checkDevices(db: D1Database, fetcher?: typeof fetch): Promise<DeviceCheck> {
+  const creds = await readSwitchBotCredentials(db);
   if (!creds) throw new SwitchBotError("トークンとクライアントシークレットが未設定です", "auth");
   const devices = await listDevices(creds, fetcher);
   return {

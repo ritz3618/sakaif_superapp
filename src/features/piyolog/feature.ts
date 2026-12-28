@@ -122,23 +122,7 @@ export default defineFeature({
       min: 30,
       max: 720,
     },
-    {
-      key: "switchbotToken",
-      group: "室温・湿度",
-      label: "SwitchBot のトークン",
-      description:
-        "室温・湿度の表示に使います。SwitchBot のアプリの「プロフィール → 設定 → アプリについて」で、アプリのバージョンを10回たたくと出る「開発者向けオプション」から取得します。パスワードと同じ扱いで、保存後は画面に表示しません。",
-      scope: "shared",
-      type: "secret",
-    },
-    {
-      key: "switchbotSecret",
-      group: "室温・湿度",
-      label: "SwitchBot のクライアントシークレット",
-      description: "トークンと同じ画面にある、もう1つの値です。保存後は画面に表示しません。",
-      scope: "shared",
-      type: "secret",
-    },
+    // SwitchBot のトークンは、ほかの機能でも使うので共通の設定にある(2026-12-29 ユーザー決定。migrations/0003 で移した)
     {
       key: "switchbotDeviceName",
       group: "室温・湿度",
