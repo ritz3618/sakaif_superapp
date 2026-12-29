@@ -5,7 +5,7 @@
  * - 回数の制限: 5分で30回まで。残りは応答のヘッダー X-Rate-Limit-Remaining。超えると HTTP 429。
  * - トークンは、エラーの文やログに含めない。
  */
-import type { KadenItem, ProviderResult } from "../shared/types";
+import type { FoundItem, ProviderFetch } from "./found";
 import { fieldNames, isRaw, roomHints, text, type Raw } from "./raw";
 
 const APPLIANCES_URL = "https://api.nature.global/1/appliances";
@@ -17,9 +17,10 @@ function buttonNames(raw: Raw): string[] {
   return [...new Set([...inner(raw.light), ...inner(raw.tv), ...names(raw.signals)])].filter((n) => n !== "");
 }
 
-export function natureItem(raw: Raw): KadenItem {
+export function natureItem(raw: Raw): FoundItem {
   const model = isRaw(raw.model) ? text(raw.model.name) : "";
   return {
+    externalId: text(raw.id),
     name: text(raw.nickname) || model || "(名前なし)",
     type: text(raw.type) || "不明",
     // 赤外線だと分かっている種類だけに印を付ける(スマートメーターや鍵などには付けない)
@@ -30,8 +31,8 @@ export function natureItem(raw: Raw): KadenItem {
   };
 }
 
-export async function fetchNature(token: string, fetcher: typeof fetch = fetch): Promise<ProviderResult> {
-  const fail = (message: string): ProviderResult => ({ status: "error", message });
+export async function fetchNature(token: string, fetcher: typeof fetch = fetch): Promise<ProviderFetch> {
+  const fail = (message: string): ProviderFetch => ({ status: "error", message });
   let response: Response;
   try {
     response = await fetcher(APPLIANCES_URL, {

@@ -2,7 +2,7 @@ import { defineFeature } from "../../core/shared/feature";
 
 /**
  * さぶリモ(家電リモコン)。SwitchBot と Nature Remo の家電を1つの画面にまとめる(2026-12-29 ユーザー決定)。
- * 今は手順1: 2社の家電の一覧を読むだけ(操作は付けていない)。
+ * 今は手順3の「まず試す版」: 種類ごとに家電を1つ選び、操作が実機で動くかを確かめる(SwitchBot だけ)。
  * ホームのカードは、ダミー4と入れ替えた。
  */
 export default defineFeature({
