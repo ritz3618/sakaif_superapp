@@ -222,13 +222,18 @@ function activeDateOf(today: string, latest: { date: string; done_at: string } |
  * 今日のトレーニング時間(分。2026-12-27 ユーザー依頼「名前のタブの行の右端に今日のトレーニング時間」)。
  * 「今日」は、トレーニングを追加する日と同じ(0時を過ぎても続けていれば前の日)。数え方はその日の画面と同じ(dayEnergy)
  */
-export async function todayTime(ctx: FeatureRequestContext, cat: Catalog, today: string): Promise<{ date: string; minutes: number }> {
+export async function todayTime(ctx: FeatureRequestContext, cat: Catalog, today: string): Promise<{ date: string; minutes: number; targetMinutes: number | null }> {
   const date = activeDateOf(today, await latestDone(ctx, today));
-  const rows = await ctx.db
-    .prepare(`SELECT ${COLUMNS} FROM training_sets WHERE user_id = ? AND date = ? AND reps IS NOT NULL`)
-    .bind(ctx.user.id, date)
-    .all<SetRow>();
-  return { date, minutes: dayEnergy(rows.results.map((r) => energySet(cat, r))).minutes };
+  const [rows, target] = await Promise.all([
+    ctx.db
+      .prepare(`SELECT ${COLUMNS} FROM training_sets WHERE user_id = ? AND date = ? AND reps IS NOT NULL`)
+      .bind(ctx.user.id, date)
+      .all<SetRow>(),
+    // 目安のトレーニング時間(2026-12-29 ユーザー依頼。設定。0 は目安なし)。記録の持ち主の設定を使う
+    ctx.settings.get("targetMinutes", ctx.user.id),
+  ]);
+  const targetMinutes = typeof target === "number" && target > 0 ? target : null;
+  return { date, minutes: dayEnergy(rows.results.map((r) => energySet(cat, r))).minutes, targetMinutes };
 }
 
 export async function buildHome(ctx: FeatureRequestContext, today: string, month: string): Promise<Omit<HomeState, "saburoKg" | "phase">> {

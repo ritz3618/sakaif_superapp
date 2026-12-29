@@ -16,7 +16,7 @@ import { featureServers } from "../src/features/registry.server";
 import { weekStart } from "../src/features/training/server/service";
 import { buildCatalog, partCharges, type CatalogData } from "../src/features/training/shared/catalog";
 import type { AnalysisState, DayState, ExerciseState, HistoryState, HomeState, ImportResult, PhotoInfo, SelectState } from "../src/features/training/shared/types";
-import { addLabel, calendarCells, continueLabel, minutesLabel } from "../src/features/training/web/format";
+import { addLabel, calendarCells, continueLabel, minutesLabel, timeLeft } from "../src/features/training/web/format";
 import { createFakeD1 } from "./helpers/fake-d1";
 
 let setupCount = 0;
@@ -484,13 +484,13 @@ describe("筋トレ記録", () => {
     await setDoneAt(5);
     expect(await api<{ date: string; minutes: number }>("/today-time")).toMatchObject({ date: yesterday });
     await setDoneAt(40);
-    expect(await api<{ date: string; minutes: number }>("/today-time")).toEqual({ date: today, minutes: 0 });
+    expect(await api<{ date: string; minutes: number }>("/today-time")).toEqual({ date: today, minutes: 0, targetMinutes: null });
   });
 
   it("今日のトレーニング時間: その日の画面と同じ数え方。予定(回数なし)は数えない(2026-12-27)", async () => {
     const { api } = await setup();
     const today = jstDate(new Date());
-    expect(await api("/today-time")).toEqual({ date: today, minutes: 0 });
+    expect(await api("/today-time")).toEqual({ date: today, minutes: 0, targetMinutes: null });
     await api("/sets", "POST", { date: today, exerciseId: "bench_press", weight: 60, reps: 10, restSeconds: 120 });
     await api("/sets", "POST", { date: today, exerciseId: "bench_press", weight: 60, reps: null, restSeconds: 120 });
     const t = await api<{ date: string; minutes: number }>("/today-time");
@@ -498,6 +498,27 @@ describe("筋トレ記録", () => {
     expect(t.minutes).toBeCloseTo(2);
     expect(t.minutes).toBeCloseTo(day.totals.minutes);
     expect([minutesLabel(0), minutesLabel(44.6), minutesLabel(60), minutesLabel(65)]).toEqual(["0分", "45分", "1時間", "1時間5分"]);
+  });
+
+  it("目安のトレーニング時間(2026-12-29): 設定の分を返し、0 は目安なし。家族の分はその人の設定。あと何分・超過", async () => {
+    const { api, db, userId } = await setup();
+    await db.prepare("INSERT INTO core_users (id, email, display_name, created_at, last_seen_at) VALUES (900, 'kid@example.invalid', NULL, 'x', 'x')").run();
+    const kid = { "X-Training-Person": "900" };
+    const setTarget = (user: number, v: number) =>
+      db
+        .prepare("INSERT INTO core_settings (namespace, key, user_id, value, updated_at) VALUES ('training', 'targetMinutes', ?, ?, 'x') ON CONFLICT DO UPDATE SET value = excluded.value")
+        .bind(user, String(v))
+        .run();
+    await setTarget(userId, 60);
+    expect((await api<{ targetMinutes: number | null }>("/today-time")).targetMinutes).toBe(60);
+    expect((await api<{ targetMinutes: number | null }>("/today-time", "GET", undefined, kid)).targetMinutes).toBeNull();
+    await setTarget(900, 45);
+    expect((await api<{ targetMinutes: number | null }>("/today-time", "GET", undefined, kid)).targetMinutes).toBe(45);
+    await setTarget(userId, 0);
+    expect((await api<{ targetMinutes: number | null }>("/today-time")).targetMinutes).toBeNull();
+    expect(timeLeft(35.2, 60)).toEqual({ minutes: 25, over: false });
+    expect(timeLeft(59.6, 60)).toEqual({ minutes: 0, over: false });
+    expect(timeLeft(70.4, 60)).toEqual({ minutes: 10, over: true });
   });
 
   it("RIR: メインのセットは回数を入れると 0(PR #98)。0〜3 に変えられ、回数を消すと消える。誤った値は受け付けない", async () => {

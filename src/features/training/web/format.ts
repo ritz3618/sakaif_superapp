@@ -56,3 +56,12 @@ export function minutesLabel(minutes: number): string {
   if (m < 60) return `${m}分`;
   return m % 60 === 0 ? `${m / 60}時間` : `${Math.floor(m / 60)}時間${m % 60}分`;
 }
+
+/**
+ * 目安のトレーニング時間まで、あと何分か(2026-12-29。分に丸めてから比べる)。
+ * 目安ちょうどは「あと0分」、超えたら over で超えた分
+ */
+export function timeLeft(minutes: number, target: number): { minutes: number; over: boolean } {
+  const diff = Math.round(target) - Math.round(minutes);
+  return diff >= 0 ? { minutes: diff, over: false } : { minutes: -diff, over: true };
+}
