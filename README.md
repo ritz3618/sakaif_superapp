@@ -6,6 +6,7 @@
 2つ目の機能は「さぶーる」(天気・気圧)。登録した地点の気圧の予報(Open-Meteo、気象庁のモデル)を1時間ごとに取得して、気圧の変化を判定してグラフに出し、
 症状の記録・記録からの基準の集計・毎日の事前の通知を行う。
 育児ログは、SwitchBot(Hub 2 など)の室温・湿度も5分おきに読み、画面に出す(基準の外なら注意、通知は初期値オフ)。値は共通データ(source "switchbot")に置き、ほかの機能からも使える。
+SwitchBot の接続(トークンと呼び出し)は共通部分にあり、どの機能からも使える(トークンは「共通の設定」。`readSwitchBotCredentials(ctx.db)`)。
 
 - 要件と決定事項: 引き継ぎメモ(Claude Docs)
 - Cloudflare の準備と iPhone での確認: [docs/cloudflare-setup.md](docs/cloudflare-setup.md)
@@ -30,7 +31,8 @@ src/
     meal/              食事記録(β版。カロミル風。食品は家族で共有、食べた記録・目標は記録する人ごと。食品成分表と Kalori で探せる。マイメニュー・レシピ・メニューグループ・家族へのコピー・バーコード(家族の食品に無ければ Open Food Facts)・家族の分をまとめて記録・体重とグラフ・プロモード。Access の外の口 /api/open/meal/ で、体重のショートカットと Claude のコネクタ(写真登録)を受ける)
     stock/             ストック管理(外部のWebアプリを開くカード。行き先を押した人の設定から組み立てる)
     training/          筋トレ記録(段階1の途中。記録は人ごと。カレンダーと負荷量・その日・種目の選択・セットの入力。休憩の終わりは「音と通知」か「時計のタイマー(ショートカット)」を本人が選ぶ)
-    dummy/             ダミー1〜4(ホームのカードを9枚にするための仮の機能)
+    kaden/             さぶリモ(家電リモコン。SwitchBot と Nature Remo。手順1: 2社の家電の一覧を読むだけで、操作はまだ無い)
+    dummy/             ダミー1〜3(ホームのカードを9枚にするための仮の機能)
 src/core/server/widget/scriptable-widget.js   iPhone のウィジェット(Scriptable)の本体。/api/widget/script.js で配信する
 public/sw.js           Service Worker(通知の受信、タップしたときの画面遷移)
 test/                  単体テストと、境界ルールの検査

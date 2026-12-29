@@ -3,7 +3,8 @@ import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { alertMetrics, roomAlert } from "../src/features/piyolog/server/room-alerts";
 import { rollupOldReadings, roomDayStats, toRecords } from "../src/features/piyolog/server/room";
-import { isHubType, isMeterType, listDevices, meterStatus, sign, SwitchBotError, viaHub } from "../src/features/piyolog/server/switchbot";
+import { listDevices, sign, SwitchBotError } from "../src/core/server/switchbot";
+import { isHubType, isMeterType, meterStatus, viaHub } from "../src/features/piyolog/server/switchbot";
 import type { Thresholds } from "../src/features/piyolog/shared/room-api";
 import { evaluate, warningText } from "../src/features/piyolog/shared/room-thresholds";
 

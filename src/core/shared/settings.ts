@@ -181,6 +181,24 @@ export const CORE_SETTINGS: readonly SettingDef[] = [
     type: "boolean",
     default: true,
   },
+  // 複数の機能が同じ接続を使うので、機能の設定ではなくここに置く(2026-12-29 ユーザー決定)
+  {
+    key: "switchbotToken",
+    group: "SwitchBot の接続",
+    label: "SwitchBot のトークン",
+    description:
+      "SwitchBot を使うすべての機能で共通です(夫婦共通)。SwitchBot のアプリの「プロフィール → 設定 → アプリについて」で、アプリのバージョンを10回たたくと出る「開発者向けオプション」から取得します。パスワードと同じ扱いで、保存後は画面に表示しません。",
+    scope: "shared",
+    type: "secret",
+  },
+  {
+    key: "switchbotSecret",
+    group: "SwitchBot の接続",
+    label: "SwitchBot のクライアントシークレット",
+    description: "トークンと同じ画面にある、もう1つの値です。保存後は画面に表示しません。",
+    scope: "shared",
+    type: "secret",
+  },
 ];
 
 /** 通知を送る機能に、自動で付く「この機能の通知を受け取る」設定のキー */

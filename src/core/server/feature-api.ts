@@ -20,6 +20,19 @@ export * from "./time";
 export { JobError, type JobErrorHint } from "./job-error";
 /** base64 の変換(署名などに使う) */
 export { bytesToBase64 } from "./encoding";
+/** SwitchBot の接続(トークンは共通の設定にあり、どの機能からも使える) */
+export {
+  listDevices,
+  parseDevices,
+  parseRemotes,
+  readDeviceLists,
+  readSwitchBotCredentials,
+  SwitchBotError,
+  switchBotGet,
+  type SwitchBotCredentials,
+  type SwitchBotDevice,
+  type SwitchBotRemote,
+} from "./switchbot";
 /**
  * 予約した通知(Durable Objects のアラームで、指定した秒数のあとに送る。休憩のタイマーなど)。
  * 通知を避ける時間帯と通知の一覧は通さない。本人が機能の通知をオフにしていれば予約しない。
