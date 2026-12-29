@@ -179,6 +179,20 @@ export default defineFeature({
       options: SHARE_ASPECTS.map((value) => ({ value, label: SHARE_ASPECT_LABEL[value] })),
     },
     {
+      key: "targetMinutes",
+      group: "トレーニング時間(自分)",
+      label: "目安のトレーニング時間",
+      description:
+        "人のタブの右端に「あと何分(今日何分)」を出します。目安を超えたら「何分超過」を赤で出します。0 にすると、目安を使わず「今日何分」だけを出します。家族の記録を開いているときは、その人の目安を使います。",
+      scope: "user",
+      type: "number",
+      default: 0,
+      unit: "分",
+      min: 0,
+      max: 600,
+      step: 5,
+    },
+    {
       key: "saburoKg",
       group: "換算(家族共通)",
       label: "さぶろーの体重",
