@@ -14,8 +14,13 @@
   overflow-wrap: anywhere;
 }
 
-.kaden-list .note {
+.kaden-list .note,
+.kaden-line .note {
   margin: 0;
+}
+
+.kaden-list select {
+  max-width: 55%;
 }
 
 .kaden-fields {
@@ -29,13 +34,78 @@
   line-height: 44px;
 }
 
-.kaden-state {
-  margin: var(--space-2) 0;
-  font-weight: 600;
+.kaden-grow {
+  flex: 1;
+  min-width: 0;
 }
 
-.kaden-pick {
-  width: 100%;
+.kaden-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  font-size: var(--font-sm);
+}
+
+.kaden-check input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+/* ---- リモコンの画面 ---- */
+.kaden-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.kaden-head h2 {
+  margin: 0;
+}
+
+.kaden-head__buttons {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* 家電のボタンは数が多いので、枠だけの落ち着いた見た目にする */
+.kaden-room button {
+  background: transparent;
+  color: var(--text);
+  border-color: var(--border);
+  font-weight: 600;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.kaden-room button:active:not(:disabled) {
+  border-color: var(--feature-color);
+  background: color-mix(in srgb, var(--feature-color) 18%, transparent);
+}
+
+.kaden-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.kaden-row {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.kaden-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .kaden-buttons {
@@ -43,31 +113,95 @@
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
   gap: var(--space-2);
-  margin: var(--space-2) 0;
+  margin: var(--space-2) 0 0;
+}
+
+.kaden-buttons button {
+  padding: 0 var(--space-1);
+}
+
+.kaden-extras {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
 .kaden-temperature {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: var(--space-4);
+  flex: none;
 }
 
 .kaden-temperature button {
-  min-width: 64px;
+  min-width: 44px;
 }
 
 .kaden-temperature strong {
-  min-width: 80px;
+  min-width: 64px;
   text-align: center;
-  font-size: var(--font-xl);
+  font-size: var(--font-lg);
+}
+
+.kaden-room .kaden-toggle {
+  flex: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  font-size: var(--font-sm);
+  font-weight: 400;
+}
+
+.kaden-details {
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.kaden-lamps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: var(--space-2);
+}
+
+.kaden-room .kaden-lamp {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 56px;
+  padding: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.kaden-lamp small {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.kaden-room .kaden-lamp--on {
+  border-color: #e0b020;
+  background: color-mix(in srgb, #f2c230 28%, transparent);
+}
+
+.kaden-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.kaden-room .kaden-chip[aria-pressed="true"] {
+  border-color: var(--feature-color);
+  background: var(--feature-color);
+  color: #fff;
 }
 
 .kaden-selects {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--space-2);
-  margin: var(--space-2) 0;
   font-size: var(--font-sm);
   color: var(--muted);
 }
@@ -77,17 +211,6 @@
   width: 100%;
 }
 
-.kaden-method {
-  margin: var(--space-3) 0 var(--space-1);
-  font-size: var(--font-md);
-}
-
-.kaden-name {
-  display: flex;
-  gap: var(--space-2);
-}
-
-.kaden-name input {
-  flex: 1;
-  min-width: 0;
+.kaden-outcome:not(:empty) {
+  margin-top: var(--space-2);
 }

@@ -5,11 +5,15 @@ import { applyMigrations } from "../src/core/server/db/migrate";
 import type { FeatureSettings } from "../src/core/server/settings";
 import { readSwitchBotCredentials } from "../src/core/server/switchbot";
 import { fetchSwitchBot, readKadenList } from "../src/features/kaden/server/list";
-import { ControlError, readBulb, sendCommand } from "../src/features/kaden/server/control";
+import { ControlError, readBulbs, sendAll } from "../src/features/kaden/server/control";
 import { withoutIds } from "../src/features/kaden/server/found";
 import { fetchNature } from "../src/features/kaden/server/nature";
-import { listDevices } from "../src/features/kaden/server/repo";
-import { buildCommand, kindOf } from "../src/features/kaden/shared/commands";
+import { placeDevice, readState, saveRooms } from "../src/features/kaden/server/repo";
+import { parseRooms } from "../src/features/kaden/server";
+import { buildCommand, initialAircon, kindOf, type CommandTarget } from "../src/features/kaden/shared/commands";
+import { guessRoom, roomViews, shortName } from "../src/features/kaden/shared/rooms";
+import type { KadenDevice, Provider } from "../src/features/kaden/shared/types";
+import { outcomeOf } from "../src/features/kaden/shared/outcome";
 import { featureMigrations } from "../src/features/registry.migrations";
 import { createFakeD1 } from "./helpers/fake-d1";
 
@@ -144,108 +148,295 @@ describe("SwitchBot のトークンの引っ越し(育児ログの設定 → 共
   });
 });
 
-describe("SwitchBot の命令", () => {
-  const device = (type: string) => ({ kind: kindOf("switchbot", type), diy: type.startsWith("DIY") });
-  const sent = (type: string, input: unknown) => {
-    const built = buildCommand(device(type), input);
-    return built && [built.command.commandType, built.command.command, built.command.parameter, built.label];
-  };
+const AC_RANGE = {
+  modes: {
+    warm: { temp: ["20", "20.5", "21", "22"], vol: ["1", "2", "3", "auto"], dir: ["swing", "auto"] },
+    dry: { temp: ["-1", "0", "1"], vol: ["auto"], dir: ["1"] },
+  },
+  unit: "c",
+  dir: "swing",
+};
 
-  it("操作できる種類を見分ける(Nature はまだ操作しない)", () => {
+describe("操作 → 2社の命令", () => {
+  const target = (provider: Provider, type: string, more: Partial<CommandTarget> = {}): CommandTarget => ({
+    provider,
+    kind: kindOf(provider, type)!,
+    buttons: [],
+    nature: null,
+    ...more,
+  });
+  const sent = (t: CommandTarget, input: unknown) => {
+    const built = buildCommand(t, input);
+    if (!built) return null;
+    return [...(built.send.via === "nature" ? [built.send.path, built.send.params] : [built.send.command, built.send.parameter]), built.label, built.power];
+  };
+  const bulb = target("switchbot", "Color Bulb");
+  const aircon = target("switchbot", "Air Conditioner");
+  const natureAc = target("nature", "AC", { nature: AC_RANGE });
+  const natureLight = target("nature", "LIGHT", { buttons: ["on", "off", "night", "bright-up"] });
+
+  it("操作できる種類を見分ける", () => {
     expect(["Color Bulb", "Air Conditioner", "DIY Light", "Light", "DIY TV", "Hub 2", "Motion Sensor"].map((t) => kindOf("switchbot", t))).toEqual([
       "bulb", "aircon", "light", "light", "tv", null, null,
     ]);
-    expect(kindOf("nature", "LIGHT")).toBeNull();
+    expect(["AC", "LIGHT", "TV", "IR", "toString"].map((t) => kindOf("nature", t))).toEqual(["aircon", "light", "tv", null, null]);
   });
 
-  it("公式の形の命令にする", () => {
-    expect(sent("Color Bulb", { action: "on" })).toEqual(["command", "turnOn", "default", "つける"]);
-    expect(sent("Color Bulb", { action: "brightness", value: 50 })).toEqual(["command", "setBrightness", 50, "明るさ 50%"]);
-    expect(sent("Air Conditioner", { action: "aircon", power: true, temperature: 22, mode: "heat", fan: "auto" })).toEqual(["command", "setAll", "22,5,1,on", "暖房 22℃"]);
-    expect(sent("Air Conditioner", { action: "aircon", power: false, temperature: 26, mode: "cool", fan: "high" })).toEqual(["command", "setAll", "26,2,4,off", "止める"]);
-    expect(sent("DIY Light", { action: "button", name: " ON " })).toEqual(["customize", "ON", "default", "ボタン「ON」"]);
+  it("SwitchBot: 公式の形の命令にする", () => {
+    expect(sent(bulb, { action: "on" })).toEqual(["turnOn", "default", "つける", "on"]);
+    expect(sent(bulb, { action: "brightness", value: 50 })).toEqual(["setBrightness", 50, "明るさ 50%", null]);
+    expect(sent(aircon, { action: "aircon", power: true, temperature: 22, mode: "heat", fan: "auto" })).toEqual(["setAll", "22,5,1,on", "暖房 22℃", "on"]);
+    expect(sent(aircon, { action: "aircon", power: false, temperature: 26, mode: "cool", fan: "high" })).toEqual(["setAll", "26,2,4,off", "止める", "off"]);
+    expect(sent(target("switchbot", "DIY Light"), { action: "brightnessUp" })).toEqual(["brightnessUp", "default", "明るく", null]);
+    expect(sent(target("switchbot", "DIY TV"), { action: "power" })).toEqual(["turnOn", "default", "電源", null]);
+  });
+
+  it("Nature: 一覧から取れたボタンと、選べる範囲の中の値だけを送る", () => {
+    expect(sent(natureLight, { action: "off" })).toEqual(["light", { button: "off" }, "消す", "off"]);
+    expect(sent(natureLight, { action: "night" })).toEqual(["light", { button: "night" }, "常夜灯", null]);
+    expect(sent(natureLight, { action: "brightnessDown" })).toBeNull();
+    expect(sent(natureAc, { action: "aircon", power: true, temperature: 21, mode: "heat", fan: "medium" })).toEqual([
+      "aircon_settings",
+      { temperature: "21", temperature_unit: "c", operation_mode: "warm", air_volume: "2", air_direction: "swing", button: "" },
+      "暖房 21℃",
+      "on",
+    ]);
+    // 温度を選べない運転では目安の 0 を送り、今の風向きがその運転で使えなければ自動にする
+    expect(sent(natureAc, { action: "aircon", power: false, temperature: 21, mode: "dry", fan: "high" })).toEqual([
+      "aircon_settings",
+      { temperature: "0", temperature_unit: "c", operation_mode: "dry", air_volume: "auto", air_direction: "", button: "power-off" },
+      "止める",
+      "off",
+    ]);
+    expect(sent(natureAc, { action: "aircon", power: true, temperature: 25, mode: "heat", fan: "auto" })).toBeNull();
+    expect(sent(natureAc, { action: "aircon", power: true, temperature: 21, mode: "cool", fan: "auto" })).toBeNull();
+    expect(sent(target("nature", "AC"), { action: "aircon", power: true, temperature: 21, mode: "heat", fan: "auto" })).toBeNull();
   });
 
   it("その家電で使えない操作と、範囲の外の値は送らない", () => {
-    const bad: [string, unknown][] = [
-      ["Color Bulb", null],
-      ["Color Bulb", { action: "unlock" }],
-      ["Color Bulb", { action: "brightness", value: 0 }],
-      ["Color Bulb", { action: "brightness", value: "50" }],
-      ["Color Bulb", { action: "button", name: "ON" }],
-      ["Air Conditioner", { action: "on" }],
-      ["Air Conditioner", { action: "aircon", power: true, temperature: 31, mode: "heat", fan: "auto" }],
-      ["Air Conditioner", { action: "aircon", power: true, temperature: 22, mode: "toString", fan: "auto" }],
-      ["DIY TV", { action: "button", name: " " }],
-      ["Hub 2", { action: "on" }],
+    const bad: [CommandTarget, unknown][] = [
+      [bulb, null],
+      [bulb, { action: "unlock" }],
+      [bulb, { action: "brightness", value: 0 }],
+      [bulb, { action: "brightness", value: "50" }],
+      [bulb, { action: "power" }],
+      [aircon, { action: "on" }],
+      [aircon, { action: "aircon", power: true, temperature: 31, mode: "heat", fan: "auto" }],
+      [aircon, { action: "aircon", power: true, temperature: 22, mode: "toString", fan: "auto" }],
+      [target("switchbot", "DIY TV"), { action: "off" }],
     ];
-    for (const [type, input] of bad) expect(buildCommand(device(type), input)).toBeNull();
+    for (const [t, input] of bad) expect(buildCommand(t, input)).toBeNull();
+  });
+
+  it("エアコンの最初の設定は、その家電で選べる範囲に直す", () => {
+    expect(initialAircon({ aircon: null, temps: { heat: [16, 30] } })).toEqual({ temperature: 16, mode: "heat", fan: "auto" });
+    expect(initialAircon({ aircon: { temperature: 26, mode: "cool", fan: "low" }, temps: { dry: [] } })).toEqual({ temperature: 26, mode: "dry", fan: "low" });
+  });
+});
+
+describe("部屋", () => {
+  const ROOMS = [
+    { id: 1, name: "リビング", linked: true },
+    { id: 2, name: "寝室", linked: false },
+    { id: 3, name: "洋室", linked: false },
+    { id: 6, name: "廊下・玄関", linked: false },
+  ];
+  const device = (id: number, kind: KadenDevice["kind"], roomId: number | null, hidden = false): KadenDevice => ({
+    id, name: `家電${id}`, kind, roomId, hidden, last: null, aircon: null, temps: null, extras: [],
+  });
+
+  it("最初の割り当ては、名前にある部屋、無ければ聞いた置き場所で決める", () => {
+    const guess = (provider: Provider, kind: KadenDevice["kind"], name: string) => guessRoom({ provider, kind, name }, ROOMS);
+    expect(guess("switchbot", "bulb", "玄関の電球")).toBe(6);
+    expect(guess("nature", "aircon", "リビング用")).toBe(1);
+    expect([guess("nature", "light", "照明"), guess("switchbot", "tv", "画面"), guess("switchbot", "light", "照明")]).toEqual([2, 1, 3]);
+    expect(guess("switchbot", "bulb", "電球")).toBeNull();
+  });
+
+  it("グループの部屋の電球は代表の1つにまとめ、出さない家電は除き、決まっていない家電は最後に出す", () => {
+    const views = roomViews(ROOMS, [device(1, "bulb", 1), device(2, "bulb", 1), device(3, "light", 1), device(4, "bulb", 6), device(5, "bulb", 6), device(6, "tv", 3, true), device(7, "tv", null)]);
+    expect(views.map((v) => [v.name, v.units.map((u) => [u.device.id, u.count])])).toEqual([
+      ["リビング", [[1, 2], [3, 1]]],
+      ["廊下・玄関", [[4, 1], [5, 1]]],
+      ["部屋が決まっていない家電", []],
+    ]);
+  });
+
+  it("カードの中では、名前から部屋の名前を省く", () => {
+    expect([shortName("リビングエアコン", "リビング"), shortName("洋室の電気", "洋室"), shortName("玄関", "玄関"), shortName("玄関", "廊下・玄関")]).toEqual([
+      "エアコン", "電気", "玄関", "玄関",
+    ]);
+  });
+
+  it("部屋の一覧の入力を調べる", () => {
+    const known = new Set([1, 2]);
+    expect(parseRooms({ rooms: [{ id: 2, name: " 書斎 " }, { id: null, name: "客間", linked: true }] }, known)).toEqual([
+      { id: 2, name: "書斎", linked: false },
+      { id: null, name: "客間", linked: true },
+    ]);
+    const bad: unknown[] = [null, { rooms: [] }, { rooms: [{ id: 1, name: " " }] }, { rooms: [{ id: 9, name: "A" }] }, { rooms: [{ id: 1, name: "A" }, { id: 1, name: "B" }] }, { rooms: [{ id: 1, name: "A" }, { id: null, name: "A" }] }];
+    for (const input of bad) expect(() => parseRooms(input, known)).toThrow(ControlError);
   });
 });
 
 describe("家電の保存と操作", () => {
   const NOW = new Date("2026-12-29T05:00:00Z");
-  type Call = { url: string; method: string; body: unknown };
+  type Call = { url: string; body: unknown };
+  const HOME_SWITCHBOT = {
+    statusCode: 100,
+    body: {
+      deviceList: ["A", "B"].map((n) => ({ deviceId: `ID-${n}`, deviceName: `リビング${n}`, deviceType: "Color Bulb" })).concat({ deviceId: "ID-HUB", deviceName: "ハブ", deviceType: "Hub 2" }),
+      infraredRemoteList: [
+        { deviceId: "ID-AC", deviceName: "エアコンA", remoteType: "Air Conditioner" },
+        { deviceId: "ID-IR", deviceName: "照明C", remoteType: "DIY Light" },
+      ],
+    },
+  };
+  const HOME_NATURE = [
+    { id: "ID-NL", nickname: "照明N", type: "LIGHT", light: { buttons: [{ name: "on" }, { name: "off" }] } },
+    {
+      id: "ID-NA",
+      nickname: "冷暖房N",
+      type: "AC",
+      settings: { temp: "21", temp_unit: "c", mode: "warm", vol: "auto", dir: "swing", dirh: "", button: "power-off" },
+      aircon: { range: { modes: AC_RANGE.modes, fixedButtons: [] }, tempUnit: "c" },
+    },
+  ];
+  const ok = () => reply({ statusCode: 100, body: {} });
 
-  /** 一覧を保存した状態。command と status の返事は差し替えられる */
-  async function ready(answer: () => Response = () => reply({ statusCode: 100, body: {} })) {
+  /** 一覧を保存した状態。操作と状態の返事は差し替えられる */
+  async function ready(answer: (url: string) => Response = ok) {
     const db = createFakeD1();
     await applyMigrations(db, [...coreMigrations, ...featureMigrations]);
     await saveTokens(db, "core", "t");
     const calls: Call[] = [];
     const fetcher = (async (url: string, init?: RequestInit) => {
-      if (url.endsWith("/devices")) return reply(SWITCHBOT);
-      calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
-      return answer();
+      if (url.endsWith("/devices")) return reply(HOME_SWITCHBOT);
+      if (url.endsWith("/appliances")) return reply(HOME_NATURE);
+      const body = String(init?.body ?? "");
+      calls.push({ url, body: body.startsWith("{") ? JSON.parse(body) : Object.fromEntries(new URLSearchParams(body)) });
+      return answer(url);
     }) as unknown as typeof fetch;
-    const list = await readKadenList(db, settings(null), NOW, fetcher);
-    const id = (name: string) => list.devices.find((d) => d.name === name)!.id;
-    return { db, calls, fetcher, list, id };
+    const list = await readKadenList(db, settings("n-token"), NOW, fetcher);
+    const id = (name: string) => list.state.devices.find((d) => d.name === name)!.id;
+    const send = (items: [string, unknown][], repeat = false) =>
+      sendAll(db, "n-token", { items: items.map(([name, command]) => ({ id: id(name), command })), repeat }, fetcher);
+    return { db, calls, fetcher, list, id, send };
   }
+  const on = { action: "on" };
 
-  it("一覧を保存し、画面に返す中身に ID を入れない。取り直しても番号と最後の操作は変わらず、消えた家電は出さない", async () => {
-    const { db, list, id, fetcher } = await ready();
+  it("一覧を保存し、部屋の案を入れる。画面に返す中身に ID を入れず、操作できない機器は出さない", async () => {
+    const { list } = await ready();
     expect(JSON.stringify(list)).not.toContain("ID-");
-    const bulb = id("電球A");
-    await sendCommand(db, bulb, { action: "on" }, fetcher);
-    const without = { ...SWITCHBOT, body: { ...SWITCHBOT.body, infraredRemoteList: [] } };
-    await readKadenList(db, settings(null), new Date(NOW.getTime() + 1000), always(() => reply(without)));
-    const after = await listDevices(db);
-    expect(after.map((d) => d.name).sort()).toEqual(["(名前なし)", "電球A"]);
-    expect(after.find((d) => d.id === bulb)?.last?.label).toBe("つける");
-    // 一覧を読めなかったときは、保存してある分を消さない
-    const failed = await readKadenList(db, settings(null), new Date(NOW.getTime() + 2000), always(() => reply({}, 500)));
-    expect(failed.devices).toHaveLength(2);
-  });
-
-  it("命令を1回だけ送り、エアコンの設定を覚える", async () => {
-    const { db, calls, fetcher, id } = await ready();
-    const command = { action: "aircon", power: true, temperature: 21, mode: "heat", fan: "low" };
-    const result = await sendCommand(db, id("エアコンA"), command, fetcher);
-    expect(calls).toEqual([
-      { url: "https://api.switch-bot.com/v1.1/devices/ID-AC/commands", method: "POST", body: { command: "setAll", parameter: "21,5,2,on", commandType: "command" } },
+    const { state } = list;
+    const room = (id: number | null) => state.rooms.find((r) => r.id === id)?.name ?? null;
+    expect(state.devices.map((d) => [d.name, room(d.roomId)]).sort()).toEqual([
+      ["エアコンA", null], ["リビングA", "リビング"], ["リビングB", "リビング"], ["冷暖房N", "寝室"], ["照明C", "洋室"], ["照明N", "寝室"],
     ]);
-    expect(result.device.aircon).toEqual({ temperature: 21, mode: "heat", fan: "low" });
-    expect((await listDevices(db)).find((d) => d.name === "エアコンA")).toEqual(result.device);
+    expect(state.needsRefresh).toBe(false);
+    // Nature に残っている設定を、最初の設定にする
+    expect(state.devices.find((d) => d.name === "冷暖房N")).toMatchObject({ aircon: { temperature: 21, mode: "heat" }, temps: { heat: [20, 21, 22], dry: [] } });
   });
 
-  it("失敗したら送り直さず、最後の操作も変えない", async () => {
-    const lost = await ready(() => {
-      throw new Error("timeout");
+  it("取り直しても、番号・部屋・最後の操作は変わらない。消えた家電は出さず、読めなかった会社の分は残す", async () => {
+    const { db, id, send } = await ready();
+    const lamp = id("リビングA");
+    await send([["リビングA", on]]);
+    await placeDevice(db, lamp, null, true);
+    const later = (n: number) => new Date(NOW.getTime() + n * 1000);
+    const without = { ...HOME_SWITCHBOT, body: { ...HOME_SWITCHBOT.body, infraredRemoteList: [] } };
+    const fetcher = (async (url: string) => (url.includes("nature") ? reply({}, 500) : reply(without))) as unknown as typeof fetch;
+    const { state } = await readKadenList(db, settings("n-token"), later(1), fetcher);
+    expect(state.devices.map((d) => d.name).sort()).toEqual(["リビングA", "リビングB", "冷暖房N", "照明N"]);
+    expect(state.devices.find((d) => d.id === lamp)).toMatchObject({ hidden: true, roomId: null, last: { label: "つける" } });
+  });
+
+  it("前の版で保存した家電にも部屋の案を入れ、Nature のエアコンは一覧の取り直しを求める", async () => {
+    const db = createFakeD1();
+    const all = [...coreMigrations, ...featureMigrations];
+    await applyMigrations(db, all.filter((m) => m.id !== "kaden/0002_rooms.sql"));
+    const insert = "INSERT INTO kaden_devices (provider, external_id, name, type, seen_at, last_label, last_at) VALUES (?, ?, ?, ?, ?, ?, ?)";
+    await db.prepare(insert).bind("nature", "ID-NA", "冷暖房N", "AC", NOW.toISOString(), null, null).run();
+    await db.prepare(insert).bind("switchbot", "ID-IR", "照明C", "DIY Light", NOW.toISOString(), "つける", new Date().toISOString()).run();
+    expect(await applyMigrations(db, all)).toEqual(["kaden/0002_rooms.sql"]);
+    const state = await readState(db);
+    expect(state.needsRefresh).toBe(true);
+    expect(state.devices.every((d) => d.roomId !== null)).toBe(true);
+    expect(await readState(db)).toEqual(state);
+    // 前の版で送った「つける」も覚えている
+    await saveTokens(db, "core", "t");
+    const res = await sendAll(db, null, { items: [{ id: state.devices.find((d) => d.kind === "light")!.id, command: on }] }, always(ok));
+    expect(res.results[0]!.status).toBe("skipped");
+  });
+
+  it("まとめて、渡した順に1台1回ずつ送る。1台が失敗しても残りは送り、失敗した家電の最後の操作は変えない", async () => {
+    const { calls, send } = await ready((url) => (url.includes("ID-IR") ? reply({ statusCode: 171 }) : ok()));
+    const heat = { action: "aircon", power: true, temperature: 22, mode: "heat", fan: "low" };
+    const items: [string, unknown][] = [["リビングA", on], ["照明C", on], ["照明N", on], ["冷暖房N", heat]];
+    const res = await send(items);
+    expect(calls).toEqual([
+      { url: "https://api.switch-bot.com/v1.1/devices/ID-A/commands", body: { command: "turnOn", parameter: "default", commandType: "command" } },
+      { url: "https://api.switch-bot.com/v1.1/devices/ID-IR/commands", body: { command: "turnOn", parameter: "default", commandType: "command" } },
+      { url: "https://api.nature.global/1/appliances/ID-NL/light", body: { button: "on" } },
+      {
+        url: "https://api.nature.global/1/appliances/ID-NA/aircon_settings",
+        body: { temperature: "22", temperature_unit: "c", operation_mode: "warm", air_volume: "1", air_direction: "swing", button: "" },
+      },
+    ]);
+    expect(res.results.map((r) => r.status)).toEqual(["sent", "failed", "sent", "sent"]);
+    expect(res.devices.find((d) => d.name === "照明C")?.last).toBeNull();
+    expect(res.devices.find((d) => d.name === "冷暖房N")).toMatchObject({ last: { label: "暖房 22℃" }, aircon: { temperature: 22, mode: "heat", fan: "low" } });
+    const outcome = outcomeOf(items.map(([name]) => ({ id: res.devices.find((d) => d.name === name)!.id, command: { action: "on" as const } })), res);
+    expect(outcome.lines.map((l) => l.text)).toEqual([expect.stringContaining("3台に送りました"), "照明C: ハブがオフラインです(171)"]);
+    expect(outcome.again).toMatchObject([{ label: "失敗した分を送り直す", items: [{}] }]);
+  });
+
+  it("赤外線の照明は、少し前に「つける」を送っていたら、確かめるまで送らない。消したあとと電球には送る", async () => {
+    const { calls, db, send } = await ready();
+    const status = async (items: [string, unknown][], repeat?: boolean) => (await send(items, repeat)).results.map((r) => r.status);
+    expect(await status([["照明C", on]])).toEqual(["sent"]);
+    expect(await status([["照明C", { action: "brightnessUp" }]])).toEqual(["sent"]);
+    expect(await status([["照明C", on], ["リビングA", on]])).toEqual(["skipped", "sent"]);
+    expect(await status([["リビングA", on]])).toEqual(["sent"]);
+    expect(await status([["照明C", on]], true)).toEqual(["sent"]);
+    expect(await status([["照明C", { action: "off" }]])).toEqual(["sent"]);
+    expect(await status([["照明C", on]])).toEqual(["sent"]);
+    // 本物のリモコンで消すこともあるので、半日たったら忘れる
+    await db.prepare("UPDATE kaden_devices SET last_at = ? WHERE name = '照明C'").bind(new Date(Date.now() - 13 * 3600_000).toISOString()).run();
+    expect(await status([["照明C", on]])).toEqual(["sent"]);
+    expect(calls).toHaveLength(8);
+  });
+
+  it("返事が無くても送り直さない。おかしな操作が1つでもあれば、何も送らない", async () => {
+    const { calls, id, db, fetcher, send } = await ready(() => {
+      throw new Error("n-token timeout");
     });
-    const error = await sendCommand(lost.db, lost.id("電球A"), { action: "on" }, lost.fetcher).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(ControlError);
-    expect((error as Error).message).toContain("届いていることもある");
-    expect(lost.calls).toHaveLength(1);
-    expect((await listDevices(lost.db)).every((d) => d.last === null)).toBe(true);
-    const refused = await ready(() => reply({ statusCode: 160 }));
-    await expect(sendCommand(refused.db, refused.id("電球A"), { action: "on" }, refused.fetcher)).rejects.toThrow("使えない命令");
-    await expect(sendCommand(refused.db, 9999, { action: "on" }, refused.fetcher)).rejects.toThrow("見つかりません");
+    const res = await send([["リビングA", on], ["照明N", on]]);
+    expect(res.results.map((r) => r.message)).toEqual([expect.stringContaining("届いていることもある"), expect.stringContaining("届いていることもある")]);
+    expect(JSON.stringify(res)).not.toContain("n-token");
+    expect(calls).toHaveLength(2);
+    const lamp = { id: id("リビングA"), command: on };
+    const bad: unknown[] = [null, { items: [] }, { items: [lamp, lamp] }, { items: [lamp, { id: 9999, command: on }] }, { items: [lamp, { id: id("照明N"), command: { action: "unlock" } }] }];
+    for (const input of bad) await expect(sendAll(db, "n-token", input, fetcher)).rejects.toThrow(ControlError);
+    expect(calls).toHaveLength(2);
+    expect((await sendAll(db, null, { items: [{ id: id("照明N"), command: on }] }, fetcher)).results[0]!.message).toContain("未設定");
   });
 
-  it("電球の状態を読む。電球のほかは読まない", async () => {
-    const { db, fetcher, id } = await ready(() => reply({ statusCode: 100, body: { power: "on", brightness: 80, colorTemperature: 0 } }));
-    expect(await readBulb(db, id("電球A"), fetcher)).toEqual({ on: true, brightness: 80, colorTemperature: null });
-    await expect(readBulb(db, id("エアコンA"), fetcher)).rejects.toThrow("電球だけ");
+  it("電球の状態は、グループなら代表だけを読む。読めなければ null", async () => {
+    const { db, calls, fetcher, id } = await ready(() => reply({ statusCode: 100, body: { power: "on", brightness: 80, colorTemperature: 0 } }));
+    expect(await readBulbs(db, fetcher)).toEqual({ [id("リビングA")]: { on: true, brightness: 80, colorTemperature: null } });
+    expect(calls).toHaveLength(1);
+    const { rooms } = await readState(db);
+    await saveRooms(db, rooms.map((r) => ({ ...r, linked: false })));
+    expect(await readBulbs(db, always(() => reply({ statusCode: 161 })))).toEqual({ [id("リビングA")]: null, [id("リビングB")]: null });
+  });
+
+  it("部屋を並べ替え・追加・削除できる。消した部屋の家電は「決まっていない」に戻り、案では戻らない", async () => {
+    const { db } = await ready();
+    const { rooms } = await readState(db);
+    await saveRooms(db, [{ id: null, name: "書斎", linked: false }, ...rooms.filter((r) => r.name !== "寝室").reverse()]);
+    const after = await readState(db);
+    expect(after.rooms.map((r) => r.name)).toEqual(["書斎", "廊下・通路・玄関", "キッチン", "ダイニング", "洋室", "リビング"]);
+    expect(after.devices.find((d) => d.name === "照明N")?.roomId).toBeNull();
   });
 });

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { ApiError, Button, Link, Note, Panel, type FeatureScreenProps } from "../../../core/web/feature-api";
 import { jstTime } from "../../../core/shared/time";
-import type { KadenDevice, KadenItem, KadenList, ProviderResult } from "../shared/types";
+import type { KadenItem, KadenList, KadenState, ProviderResult } from "../shared/types";
 
 function ItemRow({ item }: { item: KadenItem }) {
   return (
@@ -73,7 +73,7 @@ function ProviderPanel({
 }
 
 /** 2社の一覧の取り直しと、直前に取った結果 */
-export function ListPanels({ apiFetch, feature, onDevices }: FeatureScreenProps & { onDevices(devices: KadenDevice[]): void }) {
+export function ListPanels({ apiFetch, feature, onState }: FeatureScreenProps & { onState(next: KadenState): void }) {
   const [list, setList] = useState<KadenList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -84,7 +84,7 @@ export function ListPanels({ apiFetch, feature, onDevices }: FeatureScreenProps 
     try {
       const next = (await (await apiFetch("/refresh", { method: "POST" })).json()) as KadenList;
       setList(next);
-      onDevices(next.devices);
+      onState(next.state);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "一覧を読めませんでした");
     } finally {
@@ -95,7 +95,7 @@ export function ListPanels({ apiFetch, feature, onDevices }: FeatureScreenProps 
   return (
     <>
       <Panel title="家電の一覧">
-        <Note>SwitchBot と Nature に登録した家電を読み込んで、保存します。家電を足したときや、名前を変えたときに押してください。</Note>
+        <Note>SwitchBot と Nature に登録した家電を読み込んで、保存します。家電を足したとき、名前を変えたとき、登録し直したときに押してください。</Note>
         <Button variant="secondary" disabled={busy} onClick={load}>
           {busy ? "取得中…" : "家電の一覧を取得"}
         </Button>
