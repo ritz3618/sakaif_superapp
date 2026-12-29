@@ -1,4 +1,4 @@
-/** 2社の家電の一覧を読む。片方が失敗しても、もう片方は返す。一覧はまだ保存しない(実データを見て表の形を決めるため)。 */
+/** 2社の家電の一覧を読み、D1 に保存する。片方が失敗しても、もう片方は返す。 */
 import {
   parseDevices,
   parseRemotes,
@@ -8,7 +8,9 @@ import {
   type FeatureSettings,
   type SwitchBotCredentials,
 } from "../../../core/server/feature-api";
-import type { KadenItem, KadenList, ProviderResult } from "../shared/types";
+import type { KadenList } from "../shared/types";
+import { withoutIds, type FoundItem, type ProviderFetch } from "./found";
+import { listDevices, saveDevices } from "./repo";
 import { fetchNature } from "./nature";
 import { fieldNames, isRaw, roomHints, text, type Raw } from "./raw";
 
@@ -21,13 +23,14 @@ function buttonNames(raw: Raw): string[] {
     .filter((n) => n !== "");
 }
 
-export async function fetchSwitchBot(credentials: SwitchBotCredentials, fetcher?: typeof fetch): Promise<ProviderResult> {
+export async function fetchSwitchBot(credentials: SwitchBotCredentials, fetcher?: typeof fetch): Promise<ProviderFetch> {
   try {
     const { devices, remotes } = await readDeviceLists(credentials, fetcher);
     const extras = (raw: Raw) => ({ buttons: buttonNames(raw), roomHints: roomHints(raw), hub: null });
-    const items: KadenItem[] = [
+    const items: FoundItem[] = [
       ...devices.flatMap((raw) =>
         parseDevices([raw]).map((d) => ({
+          externalId: d.deviceId,
           // 共通部分は、名前が無いと ID を名前にする。ID は画面に出さない
           name: d.deviceName === d.deviceId ? "(名前なし)" : d.deviceName,
           type: d.deviceType || "不明",
@@ -36,7 +39,7 @@ export async function fetchSwitchBot(credentials: SwitchBotCredentials, fetcher?
         })),
       ),
       ...remotes.flatMap((raw) =>
-        parseRemotes([raw]).map((d) => ({ name: d.deviceName, type: d.remoteType || "不明", infrared: true, ...extras(raw) })),
+        parseRemotes([raw]).map((d) => ({ externalId: d.deviceId, name: d.deviceName, type: d.remoteType || "不明", infrared: true, ...extras(raw) })),
       ),
     ];
     return { status: "ok", items, fields: fieldNames([...devices, ...remotes]), remaining: null };
@@ -47,10 +50,13 @@ export async function fetchSwitchBot(credentials: SwitchBotCredentials, fetcher?
 
 export async function readKadenList(db: D1Database, settings: FeatureSettings, now: Date, fetcher?: typeof fetch): Promise<KadenList> {
   const [credentials, natureToken] = await Promise.all([readSwitchBotCredentials(db), settings.get("natureToken")]);
-  const unconfigured: ProviderResult = { status: "unconfigured" };
+  const unconfigured: ProviderFetch = { status: "unconfigured" };
   const [switchbot, nature] = await Promise.all([
     credentials ? fetchSwitchBot(credentials, fetcher) : unconfigured,
     typeof natureToken === "string" && natureToken ? fetchNature(natureToken, fetcher) : unconfigured,
   ]);
-  return { fetchedAt: now.toISOString(), switchbot, nature };
+  // 読めなかった会社の分は、保存してある一覧をそのまま残す
+  if (switchbot.status === "ok") await saveDevices(db, "switchbot", switchbot.items, now);
+  if (nature.status === "ok") await saveDevices(db, "nature", nature.items, now);
+  return { devices: await listDevices(db), fetchedAt: now.toISOString(), switchbot: withoutIds(switchbot), nature: withoutIds(nature) };
 }

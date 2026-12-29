@@ -63,9 +63,34 @@ export async function readSwitchBotCredentials(db: D1Database): Promise<SwitchBo
 }
 
 /** SwitchBot の API を1回呼び、body を返す */
-export async function switchBotGet<T>(
+export function switchBotGet<T>(credentials: SwitchBotCredentials, path: string, fetcher?: typeof fetch): Promise<T> {
+  return request<T>(credentials, path, undefined, fetcher);
+}
+
+/** 機器に送る命令。登録したボタンの名前を指定するときは commandType を "customize" にする */
+export interface SwitchBotCommand {
+  command: string;
+  parameter: string | number;
+  commandType: "command" | "customize";
+}
+
+/**
+ * 機器に命令を1回送る。成功は「SwitchBot が受け付けた」という意味で、赤外線の家電が動いたかまでは分からない。
+ * 返事が無いときも届いていることがあるので、自動では送り直さない(電源の切り替えが2回になるため)。
+ */
+export async function sendSwitchBotCommand(
+  credentials: SwitchBotCredentials,
+  deviceId: string,
+  command: SwitchBotCommand,
+  fetcher?: typeof fetch,
+): Promise<void> {
+  await request<unknown>(credentials, `/devices/${encodeURIComponent(deviceId)}/commands`, command, fetcher);
+}
+
+async function request<T>(
   credentials: SwitchBotCredentials,
   path: string,
+  payload: unknown,
   fetcher: typeof fetch = fetch,
 ): Promise<T> {
   const t = String(Date.now());
@@ -73,6 +98,7 @@ export async function switchBotGet<T>(
   let response: Response;
   try {
     response = await fetcher(`${BASE}${path}`, {
+      ...(payload === undefined ? {} : { method: "POST", body: JSON.stringify(payload) }),
       headers: {
         Authorization: credentials.token,
         t,
@@ -99,6 +125,9 @@ export async function switchBotGet<T>(
   switch (json.statusCode) {
     case 100:
       return json.body as T;
+    case 151:
+    case 160:
+      throw new SwitchBotError(`この機器では使えない命令です(${json.statusCode})`, "server");
     case 152:
       throw new SwitchBotError("機器が見つかりません(152)", "not_found");
     case 161:

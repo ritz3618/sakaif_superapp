@@ -31,7 +31,7 @@ src/
     meal/              食事記録(β版。カロミル風。食品は家族で共有、食べた記録・目標は記録する人ごと。食品成分表と Kalori で探せる。マイメニュー・レシピ・メニューグループ・家族へのコピー・バーコード(家族の食品に無ければ Open Food Facts)・家族の分をまとめて記録・体重とグラフ・プロモード。Access の外の口 /api/open/meal/ で、体重のショートカットと Claude のコネクタ(写真登録)を受ける)
     stock/             ストック管理(外部のWebアプリを開くカード。行き先を押した人の設定から組み立てる)
     training/          筋トレ記録(段階1の途中。記録は人ごと。カレンダーと負荷量・その日・種目の選択・セットの入力。休憩の終わりは「音と通知」か「時計のタイマー(ショートカット)」を本人が選ぶ)
-    kaden/             さぶリモ(家電リモコン。SwitchBot と Nature Remo。手順1: 2社の家電の一覧を読むだけで、操作はまだ無い)
+    kaden/             さぶリモ(家電リモコン。SwitchBot と Nature Remo。手順3の「まず試す版」: SwitchBot の家電を種類ごとに1つ選んで操作を試す)
     dummy/             ダミー1〜3(ホームのカードを9枚にするための仮の機能)
 src/core/server/widget/scriptable-widget.js   iPhone のウィジェット(Scriptable)の本体。/api/widget/script.js で配信する
 public/sw.js           Service Worker(通知の受信、タップしたときの画面遷移)
