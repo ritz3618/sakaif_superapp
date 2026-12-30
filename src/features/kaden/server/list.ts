@@ -10,11 +10,11 @@ import {
 } from "../../../core/server/feature-api";
 import type { KadenList } from "../shared/types";
 import { withoutIds, type FoundItem, type ProviderFetch } from "./found";
-import { listDevices, saveDevices } from "./repo";
+import { readState, saveDevices } from "./repo";
 import { fetchNature } from "./nature";
 import { fieldNames, isRaw, roomHints, text, type Raw } from "./raw";
 
-/** SwitchBot の一覧に、自分で登録したボタンの名前が入っていれば拾う(公式の説明には無い項目。手順2の確認用) */
+/** SwitchBot の一覧に、自分で登録したボタンの名前が入っていれば拾う(公式の説明には無い項目。確認用) */
 function buttonNames(raw: Raw): string[] {
   return Object.entries(raw)
     .filter(([key, value]) => /button|key|command|signal/i.test(key) && Array.isArray(value))
@@ -58,5 +58,5 @@ export async function readKadenList(db: D1Database, settings: FeatureSettings, n
   // 読めなかった会社の分は、保存してある一覧をそのまま残す
   if (switchbot.status === "ok") await saveDevices(db, "switchbot", switchbot.items, now);
   if (nature.status === "ok") await saveDevices(db, "nature", nature.items, now);
-  return { devices: await listDevices(db), fetchedAt: now.toISOString(), switchbot: withoutIds(switchbot), nature: withoutIds(nature) };
+  return { state: await readState(db), fetchedAt: now.toISOString(), switchbot: withoutIds(switchbot), nature: withoutIds(nature) };
 }
