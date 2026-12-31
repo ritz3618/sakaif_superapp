@@ -29,6 +29,7 @@
  * - メインのセットは回数を入れると「あと0回」。あと何回のボタンはふだん出さず、右へ最後まで払うと出る
  * - タグの右に、種目ごとの共通のメモ(NoteEditor)
  * 2026-12-27(ユーザー依頼): 勝ち条件を新しく満たして画面を離れたら、その日の画面で祝福のポップアップ(celebrate.ts)
+ * 2026-12-31(ユーザー依頼): 休憩のタイマーを画面の下に固定し、秒数のボタンを押すとすぐ始まる形に。セットごとの「休憩」ボタンはやめた
  */
 import { useEffect, useRef, useState } from "react";
 import { RECOMMEND_MARGIN_PCT, RECOMMEND_MIN_BLOCKS, RECOMMEND_MIN_PER_BUCKET, type SetsRecommendation } from "../shared/analysis";
@@ -62,17 +63,21 @@ function useNow(active: boolean): number {
   return now;
 }
 
+/**
+ * 休憩のタイマー(2026-12-31 ユーザー依頼で、画面の下に固定し、秒数のボタンを押すとすぐ始まる形にした。
+ * 前はセットごとの「休憩」ボタンで始めていた)。押した秒数は、このあとに回数を入れたセットの休憩の秒数として残す。
+ */
 function RestBar({
   exercise,
   buttons,
   seconds,
-  onSeconds,
+  onStart,
   apiFetch,
 }: {
   exercise: Exercise;
   buttons: readonly number[];
   seconds: number;
-  onSeconds(s: number): void;
+  onStart(s: number): void;
   apiFetch: ApiFetch;
 }) {
   const [rest, setRest] = useState<RestState | null>(null);
@@ -90,9 +95,15 @@ function RestBar({
           : null;
   return (
     <div className="training-restbar">
-      <div className="training-restbar__buttons" role="group" aria-label="休憩の秒数">
+      <div className="training-restbar__buttons" role="group" aria-label="休憩を始める(秒)">
         {buttons.map((s, i) => (
-          <button key={`${i}-${s}`} type="button" className={s === seconds ? "training-restbar__sec training-restbar__sec--on" : "training-restbar__sec button--secondary"} onClick={() => onSeconds(s)}>
+          <button
+            key={`${i}-${s}`}
+            type="button"
+            className={s === seconds ? "training-restbar__sec training-restbar__sec--on" : "training-restbar__sec button--secondary"}
+            aria-label={`${s}秒の休憩を始める`}
+            onClick={() => onStart(s)}
+          >
             {s}
           </button>
         ))}
@@ -108,7 +119,7 @@ function RestBar({
           )}
         </div>
       )}
-      {!active && <p className="training-restbar__hint">{exercise.restSeconds}秒が初期値。回数を入れて「休憩」を押すと始まります</p>}
+      {!active && <p className="training-restbar__hint">秒数を押すと休憩が始まります({exercise.restSeconds}秒が初期値)</p>}
     </div>
   );
 }
@@ -156,7 +167,6 @@ function SetRow({
   bodyKg,
   sources,
   onSave,
-  onRest,
   onDelete,
   open,
   onOpen,
@@ -170,7 +180,6 @@ function SetRow({
   bodyKg: number | null;
   sources: FieldSources;
   onSave(id: number, patch: SetPatch): void;
-  onRest(set: TrainingSet, reps: number): void;
   onDelete(id: number): void;
   /** 左へ払って「削除」が出ている */
   open: boolean;
@@ -273,15 +282,6 @@ function SetRow({
           />
           <span className="training-field__unit">{time ? "秒" : "回"}</span>
         </FieldTools>
-        <button
-          type="button"
-          className="training-set__rest"
-          disabled={repsNum === null}
-          onPointerDown={() => (editing.current = false)}
-          onClick={() => repsNum !== null && onRest(set, repsNum)}
-        >
-          休憩
-        </button>
         <div className="training-set__extra">
           {SET_KINDS.map((k) => (
             <button
@@ -758,8 +758,9 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
         }
       })(),
     );
+  // 回数を入れたら、選んでいる休憩の秒数(最後に押したタイマー。押していなければ種目の初期値)も残す(トレーニング時間の終わりに使う)
   const save = (id: number, patch: SetPatch & { restSeconds?: number | null }) =>
-    void send(`/sets/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+    void send(`/sets/${id}`, { method: "PATCH", body: JSON.stringify(patch.reps !== undefined && patch.reps !== null ? { restSeconds: seconds, ...patch } : patch) });
   const addSet = () => {
     const lastSet = state.sets.at(-1);
     void send("/sets", { method: "POST", body: JSON.stringify({ date, exerciseId, weight: lastSet?.weight ?? null, reps: null, tag: state.tag }) });
@@ -768,10 +769,10 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
     if (tag === state.tag) return;
     void send("/tag", { method: "PUT", body: JSON.stringify({ date, exerciseId, tag }) });
   };
-  const rest = (set: TrainingSet, reps: number) => {
-    // 押した操作の中で、先に休憩を始める(音・ショートカットは操作の外では始められない)
-    startRest({ seconds, mode: state.restAlert, exerciseName: exercise.name, exerciseId, date, apiFetch });
-    save(set.id, { reps, restSeconds: seconds });
+  const startTimer = (s: number) => {
+    // 押した操作の中で始める(音・ショートカットは操作の外では始められない)
+    setSeconds(s);
+    startRest({ seconds: s, mode: state.restAlert, exerciseName: exercise.name, exerciseId, date, apiFetch });
   };
   const time = exercise.method === "time";
   const labels = setLabels(state.sets);
@@ -804,7 +805,6 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
       )}
       {editPart && <PartEditor apiFetch={apiFetch} exercise={exercise} onDone={() => setEditPart(false)} />}
       {showMax && <MaxPanel state={state} exercise={exercise} />}
-      <RestBar exercise={exercise} buttons={state.timerButtons} seconds={seconds} onSeconds={setSeconds} apiFetch={apiFetch} />
       {state.last && (
         <section className="training-last">
           <h3>
@@ -845,7 +845,6 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
               above: i > 0 ? state.sets[i - 1]! : null,
             }}
             onSave={save}
-            onRest={rest}
             onDelete={(id) => {
               setOpenSet(null);
               void send(`/sets/${id}`, { method: "DELETE" });
@@ -860,6 +859,9 @@ export function ExerciseView({ apiFetch, date, today, exerciseId }: { apiFetch: 
       </button>
       <TrendChart points={state.trend} date={date} />
       <RecommendPanel apiFetch={apiFetch} exerciseId={exerciseId} todaySets={state.sets.filter((x) => x.reps !== null && x.kind === null).length} />
+      {/* 下に固定したタイマーの分だけ空ける(いちばん下まで読めるように) */}
+      <div className="training-restbar-space" aria-hidden="true" />
+      <RestBar exercise={exercise} buttons={state.timerButtons} seconds={seconds} onStart={startTimer} apiFetch={apiFetch} />
     </div>
   );
 }

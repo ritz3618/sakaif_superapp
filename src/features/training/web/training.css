@@ -812,17 +812,35 @@
 }
 
 /* 下へスクロールしても、共通ヘッダーの下に残す(PR #97。top: 0 だとヘッダーの裏に隠れていた) */
+/* 休憩のタイマー: 画面の下に固定(2026-12-31 ユーザー依頼。前は上に付けていた) */
 .training-restbar {
-  position: sticky;
-  top: calc(var(--header-h) + var(--training-tabs-h, 0px));
-  z-index: 5;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  box-sizing: border-box;
+  max-width: 720px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px;
-  border-radius: var(--radius-lg);
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   background: var(--surface);
-  border: 2px solid var(--training-accent-ink);
+  border-top: 2px solid var(--training-accent-ink);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.12);
+}
+
+/* タイマーの高さ(ボタン + 1行 + 余白)の分だけ、画面のいちばん下を空ける */
+.training-restbar-space {
+  height: calc(118px + env(safe-area-inset-bottom));
+}
+
+[data-feature="training"] .training-restbar__sec {
+  min-height: 44px;
+  font-size: var(--font-lg, 1.1rem);
+  font-weight: 700;
 }
 
 .training-restbar__buttons {
@@ -843,6 +861,7 @@
 }
 
 .training-restbar__state {
+  min-height: 32px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -998,8 +1017,8 @@
   position: relative;
   z-index: 1;
   display: grid;
-  /* 番号・重さ・回数・休憩。2行目はアップとドロップとメモ・RM(PR #98) */
-  grid-template-columns: 1.4em minmax(0, 1fr) minmax(0, 1fr) 3.6em;
+  /* 番号・重さ・回数・RM。2行目はアップとドロップとメモ(PR #98。2026-12-31 に「休憩」ボタンをやめ、RM をその場所に) */
+  grid-template-columns: 1.4em minmax(0, 1fr) minmax(0, 1fr) 4.2em;
   align-items: center;
   gap: 4px 6px;
   padding: 6px 8px;
@@ -1112,6 +1131,8 @@
 }
 
 .training-set__rm {
+  grid-row: 1;
+  grid-column: 4;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -1154,13 +1175,6 @@
   display: none;
 }
 
-[data-feature="training"] .training-set__rest {
-  padding: 0 4px;
-  font-size: var(--font-sm);
-  background: var(--training-accent);
-  border-color: var(--training-accent);
-  color: var(--training-on-accent);
-}
 
 
 /* アップ・ドロップとメモ(PR #96)。ドロップは直前のセットに付くので、右に寄せて上の行に寄せる */
@@ -1180,7 +1194,7 @@
 }
 
 .training-set__extra {
-  grid-column: 2 / 4;
+  grid-column: 2 / -1;
   display: flex;
   align-items: center;
   gap: 6px;
