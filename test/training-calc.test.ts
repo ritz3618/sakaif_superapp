@@ -31,6 +31,8 @@ import {
   trainingDateFor,
   trainingMinutes,
   trainingSessions,
+  trainingSpan,
+  liveTrainingMinutes,
 } from "../src/features/training/shared/calc";
 import { importChunks, parseImportFile } from "../src/features/training/shared/import";
 
@@ -495,7 +497,7 @@ describe("トレーニング時間", () => {
     expect(trainingMinutes(sets)).toBeCloseTo(9 + 1.5);
   });
 
-  it("30分以上空いたら別の回。空いた時間は入らない", () => {
+  it("30分以上空いても区切らない。その日の最初の記録から最後の入力 + タイマーの秒数まで(2026-12-31 ユーザー決定)", () => {
     const sets = [
       { at: T0 + 10 * MIN, restSeconds: 60 },
       { at: T0, restSeconds: 120 },
@@ -507,7 +509,27 @@ describe("トレーニング時間", () => {
     expect(sessions[0]).toMatchObject({ start: T0, sets: 2 });
     expect(sessions[0]!.minutes).toBeCloseTo(10 + 1);
     expect(sessions[1]!.minutes).toBeCloseTo(5 + 4);
-    expect(trainingMinutes(sets)).toBeCloseTo(20);
+    // 区切り(trainingSessions)は日付をまたぐ判定のために残すが、時間は区切らない
+    expect(trainingMinutes(sets)).toBeCloseTo(55 + 4);
+  });
+
+  it("起点は、セットの行を作った時刻(1セット目をこなしている時間も入る。2026-12-31)", () => {
+    const sets = [
+      { at: T0 + 2 * MIN, restSeconds: 60, createdAt: T0 },
+      { at: T0 + 5 * MIN, restSeconds: 60, createdAt: T0 + 1 * MIN },
+    ];
+    expect(trainingMinutes(sets)).toBeCloseTo(5 + 1);
+    expect(trainingSpan(sets)).toEqual({ start: T0, lastAt: T0 + 5 * MIN, end: T0 + 6 * MIN });
+    // 作った時刻が無い(古い記録)ときは、回数を入れた時刻
+    expect(trainingMinutes([{ at: T0, restSeconds: 60 }, { at: T0 + 3 * MIN, restSeconds: 60 }])).toBeCloseTo(4);
+  });
+
+  it("トレーニング中(最後の入力から30分以内)は今まで数え、30分あいたら記録した分で止まる(2026-12-31)", () => {
+    expect(liveTrainingMinutes(10, T0, T0 + 8 * MIN, T0 + 20 * MIN)).toBeCloseTo(20);
+    // 記録した分(最後のセット + タイマー)より短くはしない
+    expect(liveTrainingMinutes(10, T0, T0 + 8 * MIN, T0 + 9 * MIN)).toBe(10);
+    expect(liveTrainingMinutes(10, T0, T0 + 8 * MIN, T0 + 38 * MIN)).toBe(10);
+    expect(liveTrainingMinutes(0, null, null, T0)).toBe(0);
   });
 
   it("ちょうど30分空いたら別の回、29分なら続き", () => {

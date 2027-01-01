@@ -10,7 +10,7 @@
 import { addDays, jstDate, nowIso, type FeatureRequestContext } from "../../../core/server/feature-api";
 import { actorContext } from "./person";
 import { ALL_MAJORS, buildCatalog, WIDGET_PARTS_MAX, type Catalog, type CatalogData } from "../shared/catalog";
-import { dayEnergy, estimate1RM, liftedWeight, oneRmTrend, RM_MAX_REPS, setLoad, trainingDateFor, type EnergySet } from "../shared/calc";
+import { dayEnergy, estimate1RM, liftedWeight, oneRmTrend, RM_MAX_REPS, setLoad, trainingDateFor, trainingSpan, type EnergySet } from "../shared/calc";
 import { DEFAULT_TIMER_BUTTONS, isRecordMethod, parsePartKey, parseTargetOverrides, type Exercise, type MajorPartId, type TargetOverrides } from "../shared/exercises";
 import { parseShareAspect, type DayState, type ExerciseState, type HistoryState, type HomeState, type ImportDay, type ImportResult, type MaxRecord, type RestAlert, type SelectState, type SetKind, type TrainingSet } from "../shared/types";
 
@@ -34,9 +34,10 @@ interface SetRow {
   rir: number | null;
   kind: string | null;
   memo: string | null;
+  created_at: string;
 }
 
-const COLUMNS = "id, date, exercise_id, seq, weight, reps, body_kg, body_date, load, rest_seconds, done_at, tag, rir, kind, memo";
+const COLUMNS = "id, date, exercise_id, seq, weight, reps, body_kg, body_date, load, rest_seconds, done_at, tag, rir, kind, memo, created_at";
 
 /** 保存した種類を読む(知らない値はふつうのセット) */
 const kindOf = (v: string | null): SetKind | null => (v === "up" || v === "drop" ? v : null);
@@ -222,7 +223,11 @@ function activeDateOf(today: string, latest: { date: string; done_at: string } |
  * 今日のトレーニング時間(分。2026-12-27 ユーザー依頼「名前のタブの行の右端に今日のトレーニング時間」)。
  * 「今日」は、トレーニングを追加する日と同じ(0時を過ぎても続けていれば前の日)。数え方はその日の画面と同じ(dayEnergy)
  */
-export async function todayTime(ctx: FeatureRequestContext, cat: Catalog, today: string): Promise<{ date: string; minutes: number; targetMinutes: number | null }> {
+export async function todayTime(
+  ctx: FeatureRequestContext,
+  cat: Catalog,
+  today: string,
+): Promise<{ date: string; minutes: number; targetMinutes: number | null; startAt: number | null; lastAt: number | null }> {
   const date = activeDateOf(today, await latestDone(ctx, today));
   const [rows, target] = await Promise.all([
     ctx.db
@@ -233,7 +238,10 @@ export async function todayTime(ctx: FeatureRequestContext, cat: Catalog, today:
     ctx.settings.get("targetMinutes", ctx.user.id),
   ]);
   const targetMinutes = typeof target === "number" && target > 0 ? target : null;
-  return { date, minutes: dayEnergy(rows.results.map((r) => energySet(cat, r))).minutes, targetMinutes };
+  const sets = rows.results.map((r) => energySet(cat, r));
+  // トレーニング中は今まで数える(画面側。liveTrainingMinutes)ための、起点と最後に回数を入れた時刻(2026-12-31)
+  const span = trainingSpan(sets.filter((s) => s.at !== null).map((s) => ({ at: s.at!, restSeconds: s.restSeconds ?? 0, createdAt: s.createdAt })));
+  return { date, minutes: dayEnergy(sets).minutes, targetMinutes, startAt: span?.start ?? null, lastAt: span?.lastAt ?? null };
 }
 
 export async function buildHome(ctx: FeatureRequestContext, today: string, month: string): Promise<Omit<HomeState, "saburoKg" | "phase">> {
@@ -863,6 +871,7 @@ function energySet(cat: Catalog, r: SetRow): EnergySet {
     major: part ? (parsePartKey(part)?.major ?? null) : null,
     at: r.done_at ? Date.parse(r.done_at) : null,
     restSeconds: r.rest_seconds,
+    createdAt: r.created_at ? Date.parse(r.created_at) : null,
   };
 }
 
@@ -905,8 +914,9 @@ export async function writeDaySummaries(ctx: FeatureRequestContext, cat: Catalog
  * 時間とメッツの数え方の版。数え方を変えたら上げる。
  * 本人の記録の版がこれより古ければ、ホームを開いたときに、すべての日の時間とメッツを書き直す(サカミルの消費カロリーに効く)。
  * - 2026-12-17: ビッグ3以外のメッツを上の部位ごとに、過去の記録の休憩を 90秒 → 120秒(ユーザー決定)
+ * - 2026-12-31: トレーニング時間の起点を、その日の最初のセットを作った時刻に。30分あいても区切らない(ユーザー決定)
  */
-export const ENERGY_VERSION = "2026-12-17";
+export const ENERGY_VERSION = "2026-12-31";
 
 export async function refreshDaySummariesIfOld(ctx: FeatureRequestContext): Promise<boolean> {
   const row = await ctx.db

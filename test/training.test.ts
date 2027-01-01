@@ -484,13 +484,13 @@ describe("筋トレ記録", () => {
     await setDoneAt(5);
     expect(await api<{ date: string; minutes: number }>("/today-time")).toMatchObject({ date: yesterday });
     await setDoneAt(40);
-    expect(await api<{ date: string; minutes: number }>("/today-time")).toEqual({ date: today, minutes: 0, targetMinutes: null });
+    expect(await api<{ date: string; minutes: number }>("/today-time")).toMatchObject({ date: today, minutes: 0, targetMinutes: null });
   });
 
   it("今日のトレーニング時間: その日の画面と同じ数え方。予定(回数なし)は数えない(2026-12-27)", async () => {
     const { api } = await setup();
     const today = jstDate(new Date());
-    expect(await api("/today-time")).toEqual({ date: today, minutes: 0, targetMinutes: null });
+    expect(await api("/today-time")).toEqual({ date: today, minutes: 0, targetMinutes: null, startAt: null, lastAt: null });
     await api("/sets", "POST", { date: today, exerciseId: "bench_press", weight: 60, reps: 10, restSeconds: 120 });
     await api("/sets", "POST", { date: today, exerciseId: "bench_press", weight: 60, reps: null, restSeconds: 120 });
     const t = await api<{ date: string; minutes: number }>("/today-time");
@@ -498,6 +498,20 @@ describe("筋トレ記録", () => {
     expect(t.minutes).toBeCloseTo(2);
     expect(t.minutes).toBeCloseTo(day.totals.minutes);
     expect([minutesLabel(0), minutesLabel(44.6), minutesLabel(60), minutesLabel(65)]).toEqual(["0分", "45分", "1時間", "1時間5分"]);
+  });
+
+  it("トレーニング時間の起点は、その日の最初のセットの行を作った時刻(2026-12-31)。起点と最後の入力の時刻も返す", async () => {
+    const { api, db, userId } = await setup();
+    const today = jstDate(new Date());
+    const s = await api<ExerciseState>("/sets", "POST", { date: today, exerciseId: "bench_press", weight: 60, reps: null });
+    const created = Date.now() - 10 * 60_000;
+    await db.prepare("UPDATE training_sets SET created_at = ? WHERE user_id = ?").bind(new Date(created).toISOString(), userId).run();
+    await api(`/sets/${s.sets[0]!.id}`, "PATCH", { reps: 10, restSeconds: 60 });
+    const t = await api<{ minutes: number; startAt: number; lastAt: number }>("/today-time");
+    expect(t.startAt).toBe(created);
+    expect(t.lastAt).toBeGreaterThan(created);
+    expect(t.minutes).toBeCloseTo((t.lastAt - created) / 60_000 + 1, 1);
+    expect(t.minutes).toBeGreaterThan(10.9);
   });
 
   it("目安のトレーニング時間(2026-12-29): 設定の分を返し、0 は目安なし。家族の分はその人の設定。あと何分・超過", async () => {

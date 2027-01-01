@@ -220,6 +220,8 @@ export interface DoneSet {
   at: number;
   /** そのときに選んでいたタイマーの秒数 */
   restSeconds: number;
+  /** セットの行を作った時刻(ミリ秒。「＋ セットを追加」「前回をコピー」。2026-12-31 からトレーニング時間の起点) */
+  createdAt?: number | null;
 }
 
 export interface TrainingSession {
@@ -254,9 +256,34 @@ export function trainingSessions(sets: readonly DoneSet[]): TrainingSession[] {
   });
 }
 
-/** その日のトレーニング時間(分。各回の合計) */
+/**
+ * その日のトレーニング時間(分。2026-12-31 ユーザー決定で数え方を変えた):
+ * - 起点は、その日のいちばん最初の記録。回数を入れたセットの、行を作った時刻(無ければ回数を入れた時刻)のいちばん早いもの。
+ *   1セット目をこなしている時間も入る。回数を入れなかった予定のセットは数えない
+ * - 終わりは、最後に回数を入れたセット + そのとき選んでいたタイマーの秒数。途中で30分以上あいても区切らない
+ * - トレーニング中(最後の入力から30分以内)に「今」まで数えるのは、画面の表示だけ(liveTrainingMinutes)
+ * 前は、回数を入れた時刻から数え、30分以上あいたら別の回として足していた(trainingSessions。日付をまたぐ判定には今も使う)
+ */
 export function trainingMinutes(sets: readonly DoneSet[]): number {
-  return trainingSessions(sets).reduce((sum, s) => sum + s.minutes, 0);
+  const span = trainingSpan(sets);
+  return span ? (span.end - span.start) / 60_000 : 0;
+}
+
+/** その日のトレーニングの起点・最後に回数を入れた時刻・終わり(ミリ秒)。セットが無ければ null */
+export function trainingSpan(sets: readonly DoneSet[]): { start: number; lastAt: number; end: number } | null {
+  if (sets.length === 0) return null;
+  const start = Math.min(...sets.map((s) => Math.min(s.at, s.createdAt ?? s.at)));
+  const last = sets.reduce((a, b) => (b.at > a.at ? b : a));
+  return { start, lastAt: last.at, end: last.at + last.restSeconds * 1000 };
+}
+
+/**
+ * 画面に出す今のトレーニング時間(分。2026-12-31 ユーザー決定「トレーニング中は今まで」)。
+ * 最後に回数を入れてから30分以内は、起点から今までを数える(記録した分より短くはしない)。30分あいたら、記録した分で止まる
+ */
+export function liveTrainingMinutes(recorded: number, startAt: number | null, lastAt: number | null, now: number): number {
+  if (startAt === null || lastAt === null || now - lastAt >= SESSION_GAP_MS) return recorded;
+  return Math.max(recorded, (now - startAt) / 60_000);
 }
 
 /**
@@ -308,6 +335,8 @@ export interface EnergySet {
   at: number | null;
   /** そのときに選んでいたタイマーの秒数 */
   restSeconds: number | null;
+  /** セットの行を作った時刻(ミリ秒。トレーニング時間の起点) */
+  createdAt?: number | null;
 }
 
 export interface DayEnergy {
@@ -319,13 +348,13 @@ export interface DayEnergy {
 
 /**
  * その日のトレーニング時間とメッツ(2026-12-16)。
- * - 時刻のあるセットは、これまでどおり時刻から出す(trainingMinutes)。
+ * - 時刻のあるセットは、時刻から出す(trainingMinutes。2026-12-31 から、最初のセットを作った時刻が起点)。
  * - 時刻の無いセット(取り込んだ過去の記録)は、1セット = 動いている時間 + 休憩 で数える。種目の間の休憩は足さない(ユーザー決定)。
  * - メッツは、1セットの時間(動いている時間 + 休憩)で重みをつけた、種目のメッツの平均(Claude の判断)。
  */
 export function dayEnergy(sets: readonly EnergySet[]): DayEnergy {
   if (sets.length === 0) return { minutes: 0, mets: null };
-  const timed = sets.filter((s) => s.at !== null).map((s) => ({ at: s.at!, restSeconds: s.restSeconds ?? 0 }));
+  const timed = sets.filter((s) => s.at !== null).map((s) => ({ at: s.at!, restSeconds: s.restSeconds ?? 0, createdAt: s.createdAt ?? null }));
   const untimed = sets.filter((s) => s.at === null);
   const minutes = trainingMinutes(timed) + untimed.reduce((sum, s) => sum + (WORK_SECONDS + pastRestSeconds(s.exerciseId)) / 60, 0);
   let weight = 0;
